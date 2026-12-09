@@ -1,0 +1,774 @@
+package com.aistudio.govinto.vendor.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import com.aistudio.govinto.vendor.data.OrderStatus
+import com.aistudio.govinto.vendor.data.PriceFormat
+import com.aistudio.govinto.vendor.data.Shop
+import com.aistudio.govinto.vendor.data.ShopProduct
+import com.aistudio.govinto.vendor.data.VendorOrder
+import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
+import com.aistudio.govinto.vendor.ui.theme.SuccessGreen
+import java.io.File
+
+@Composable
+fun VendorApp(viewModel: VendorViewModel = viewModel()) {
+    val lang by viewModel.lang.collectAsState()
+    val screen by viewModel.screen.collectAsState()
+    val user by viewModel.user.collectAsState()
+    val shop by viewModel.shop.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val newArrived by viewModel.newOrderArrived.collectAsState()
+    val newCount by viewModel.newOrderCount.collectAsState()
+    val busy by viewModel.busy.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+
+    // MJ-2: system back walks back one step (order detail -> orders,
+    // product edit -> products) instead of exiting the app.
+    BackHandler(enabled = screen == VendorScreen.ORDER_DETAIL || screen == VendorScreen.PRODUCT_EDIT) {
+        if (screen == VendorScreen.ORDER_DETAIL) viewModel.goTo(VendorScreen.ORDERS)
+        else viewModel.goTo(VendorScreen.PRODUCTS)
+    }
+
+    Scaffold(
+        topBar = {
+            VendorTopBar(
+                title = when (screen) {
+                    VendorScreen.LOGIN -> s("loginTitle")
+                    VendorScreen.SHOP -> s("myShop")
+                    VendorScreen.ORDERS -> s("orders")
+                    VendorScreen.ORDER_DETAIL -> s("orderDetail")
+                    VendorScreen.PRODUCTS -> s("products")
+                    VendorScreen.PRODUCT_EDIT -> s("editProduct")
+                },
+                showBack = screen == VendorScreen.ORDER_DETAIL || screen == VendorScreen.PRODUCT_EDIT,
+                onBack = {
+                    if (screen == VendorScreen.ORDER_DETAIL) viewModel.goTo(VendorScreen.ORDERS)
+                    else viewModel.goTo(VendorScreen.PRODUCTS)
+                },
+                lang = lang,
+                onToggleLang = { viewModel.setLanguage(if (lang == "hi") "en" else "hi") },
+                showSignOut = user != null,
+                onSignOut = { viewModel.signOut() }
+            )
+        },
+        bottomBar = {
+            if (user != null && shop != null) {
+                VendorBottomBar(
+                    screen = screen,
+                    newCount = newCount,
+                    lang = lang,
+                    onOrders = { viewModel.goTo(VendorScreen.ORDERS) },
+                    onProducts = { viewModel.goTo(VendorScreen.PRODUCTS) },
+                    onShop = { viewModel.goTo(VendorScreen.SHOP) }
+                )
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (screen) {
+                VendorScreen.LOGIN -> LoginScreen(viewModel, lang)
+                VendorScreen.SHOP -> ShopScreen(viewModel, lang)
+                VendorScreen.ORDERS -> OrdersScreen(viewModel, lang, newArrived)
+                VendorScreen.ORDER_DETAIL -> OrderDetailScreen(viewModel, lang)
+                VendorScreen.PRODUCTS -> ProductsScreen(viewModel, lang)
+                VendorScreen.PRODUCT_EDIT -> ProductEditScreen(viewModel, lang)
+            }
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
+        }
+    }
+
+    message?.let { text ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissMessage() },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissMessage() }) {
+                    Text(s("ok"))
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VendorTopBar(
+    title: String,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    lang: String,
+    onToggleLang: () -> Unit,
+    showSignOut: Boolean,
+    onSignOut: () -> Unit
+) {
+    TopAppBar(
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        navigationIcon = {
+            if (showBack) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            }
+        },
+        actions = {
+            TextButton(onClick = onToggleLang) {
+                Text(if (lang == "hi") "EN" else "हिंदी")
+            }
+            if (showSignOut) {
+                IconButton(onClick = onSignOut) {
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign out")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun VendorBottomBar(
+    screen: VendorScreen,
+    newCount: Int,
+    lang: String,
+    onOrders: () -> Unit,
+    onProducts: () -> Unit,
+    onShop: () -> Unit
+) {
+    val s = { key: String -> VendorStrings.s(key, lang) }
+    NavigationBar {
+        NavigationBarItem(
+            selected = screen == VendorScreen.ORDERS || screen == VendorScreen.ORDER_DETAIL,
+            onClick = onOrders,
+            icon = {
+                BadgedBox(
+                    badge = { if (newCount > 0) Badge { Text(newCount.toString()) } }
+                ) { Icon(Icons.Default.ShoppingCart, contentDescription = s("orders")) }
+            },
+            label = { Text(s("orders")) }
+        )
+        NavigationBarItem(
+            selected = screen == VendorScreen.PRODUCTS || screen == VendorScreen.PRODUCT_EDIT,
+            onClick = onProducts,
+            icon = { Icon(Icons.Default.Inventory, contentDescription = s("products")) },
+            label = { Text(s("products")) }
+        )
+        NavigationBarItem(
+            selected = screen == VendorScreen.SHOP,
+            onClick = onShop,
+            icon = { Icon(Icons.Default.Store, contentDescription = s("myShop")) },
+            label = { Text(s("myShop")) }
+        )
+    }
+}
+
+@Composable
+private fun LoginScreen(viewModel: VendorViewModel, lang: String) {
+    val s = { key: String -> VendorStrings.s(key, lang) }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(s("loginTitle"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Text(s("loginSubtitle"), style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(32.dp))
+        Button(onClick = { viewModel.signIn() }, modifier = Modifier.fillMaxWidth()) {
+            Text(s("signInGoogle"))
+        }
+    }
+}
+
+fun statusLabel(status: OrderStatus, lang: String): String = when (status) {
+    OrderStatus.PLACED -> VendorStrings.s("statusNew", lang)
+    OrderStatus.ACCEPTED -> VendorStrings.s("statusAccepted", lang)
+    OrderStatus.PACKED -> VendorStrings.s("statusPacked", lang)
+    OrderStatus.OUT_FOR_DELIVERY -> VendorStrings.s("statusOut", lang)
+    OrderStatus.DELIVERED -> VendorStrings.s("statusDelivered", lang)
+    OrderStatus.CANCELLED -> VendorStrings.s("statusCancelled", lang)
+}
+
+fun statusColor(status: OrderStatus): Color = when (status) {
+    OrderStatus.PLACED -> NewOrderRed
+    OrderStatus.ACCEPTED -> Color(0xFF8A6D00)
+    OrderStatus.PACKED -> Color(0xFF1565C0)
+    OrderStatus.OUT_FOR_DELIVERY -> Color(0xFF6A1B9A)
+    OrderStatus.DELIVERED -> SuccessGreen
+    OrderStatus.CANCELLED -> Color.Gray
+}
+
+fun formatTime(millis: Long): String =
+    android.text.format.DateFormat.format("dd MMM yyyy, hh:mm a", java.util.Date(millis)).toString()
+
+@Composable
+private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
+    val shop by viewModel.shop.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+    // Keyed on the shop id so the form refills when the live shop loads.
+    var nameEn by remember(shop?.cloudId) { mutableStateOf(shop?.nameEn.orEmpty()) }
+    var nameHi by remember(shop?.cloudId) { mutableStateOf(shop?.nameHi.orEmpty()) }
+    var ownerName by remember(shop?.cloudId) { mutableStateOf(shop?.ownerName.orEmpty()) }
+    var phone by remember(shop?.cloudId) { mutableStateOf(shop?.phone.orEmpty()) }
+    var area by remember(shop?.cloudId) { mutableStateOf(shop?.area.orEmpty()) }
+    var address by remember(shop?.cloudId) { mutableStateOf(shop?.address.orEmpty()) }
+    var category by remember(shop?.cloudId) { mutableStateOf(shop?.category.orEmpty()) }
+    var isOpen by remember(shop?.cloudId) { mutableStateOf(shop?.isOpen ?: true) }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (shop == null) {
+            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+        }
+        OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text(s("ownerName")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(s("phone")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s("area")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(s("address")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(s("category")) }, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s("openShop"), modifier = Modifier.weight(1f))
+            Switch(checked = isOpen, onCheckedChange = { isOpen = it })
+        }
+        if (!isOpen) {
+            Text(s("closedNote"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
+        }
+        Button(
+            onClick = {
+                val existing = shop
+                viewModel.saveShop(
+                    Shop(
+                        id = existing?.id ?: 0,
+                        cloudId = existing?.cloudId.orEmpty(),
+                        ownerUid = existing?.ownerUid.orEmpty(),
+                        nameEn = nameEn.trim(),
+                        nameHi = nameHi.trim(),
+                        ownerName = ownerName.trim(),
+                        phone = phone.trim(),
+                        area = area.trim(),
+                        address = address.trim(),
+                        category = category.trim(),
+                        isOpen = isOpen,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                    )
+                )
+            },
+            enabled = nameEn.isNotBlank() || nameHi.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(s("saveShop"))
+        }
+    }
+}
+
+@Composable
+private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: Boolean) {
+    val orders by viewModel.orders.collectAsState()
+    val shop by viewModel.shop.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+
+    if (shop == null) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text(s("liveNote"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        if (newArrived) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NewOrderRed),
+                modifier = Modifier.fillMaxWidth().clickable { viewModel.dismissNewOrderBanner() }
+            ) {
+                Text(
+                    s("newOrder"),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (orders.isEmpty()) {
+            Text(s("noOrders"), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(orders, key = { it.cloudId }) { order ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { viewModel.openOrderDetail(order) }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    order.customerName.ifBlank { s("customer") },
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    statusLabel(order.orderStatus, lang),
+                                    color = statusColor(order.orderStatus),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(PriceFormat.formatPaise(order.totalPaise), style = MaterialTheme.typography.titleMedium)
+                            Text(formatTime(order.createdAt), style = MaterialTheme.typography.bodySmall)
+                            if (order.orderStatus == OrderStatus.PLACED) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    s("newOrder"),
+                                    color = NewOrderRed,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
+    val order by viewModel.selectedOrder.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+    val context = LocalContext.current
+    var showHandoverDialog by remember { mutableStateOf(false) }
+    var showDeliveryDialog by remember { mutableStateOf(false) }
+    var riderName by remember { mutableStateOf("") }
+    var otpInput by remember { mutableStateOf("") }
+
+    val current = order ?: run {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(s("noOrders"))
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s("customer"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(statusLabel(current.orderStatus, lang), color = statusColor(current.orderStatus), fontWeight = FontWeight.Bold)
+        }
+        Text(current.customerName, style = MaterialTheme.typography.titleMedium)
+        if (current.customerPhone.isNotBlank()) Text(current.customerPhone)
+        if (current.deliveryAddress.isNotBlank()) Text(current.deliveryAddress)
+        Text(formatTime(current.createdAt), style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        Text(s("orderItems"), fontWeight = FontWeight.Bold)
+        for (item in current.items) {
+            val name = if (lang == "hi") item.nameHi.takeIf { it.isNotBlank() } ?: item.nameEn
+                else item.nameEn.takeIf { it.isNotBlank() } ?: item.nameHi
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text("$name x ${item.quantity}", modifier = Modifier.weight(1f))
+                Text(PriceFormat.formatPaise(item.totalPaise))
+            }
+        }
+        HorizontalDivider()
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(s("total"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(PriceFormat.formatPaise(current.totalPaise), fontWeight = FontWeight.Bold)
+        }
+        if (current.pickupOtp.isNotBlank() &&
+            (current.orderStatus == OrderStatus.ACCEPTED || current.orderStatus == OrderStatus.PACKED)
+        ) {
+            Text("${s("pickupOtp")}: ${current.pickupOtp}", fontWeight = FontWeight.Bold)
+        }
+        if (current.deliveryOtp.isNotBlank() &&
+            (current.orderStatus == OrderStatus.PACKED || current.orderStatus == OrderStatus.OUT_FOR_DELIVERY)
+        ) {
+            Text("${s("deliveryOtp")}: ${current.deliveryOtp}", fontWeight = FontWeight.Bold)
+        }
+        if (current.riderName.isNotBlank()) {
+            Text("${s("riderName")}: ${current.riderName}")
+        }
+
+        when (current.orderStatus) {
+            OrderStatus.PLACED -> {
+                Button(onClick = { viewModel.acceptOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("accept"))
+                }
+                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("cancelOrder"))
+                }
+            }
+            OrderStatus.ACCEPTED -> {
+                Button(onClick = { viewModel.packOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("pack"))
+                }
+                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("cancelOrder"))
+                }
+            }
+            OrderStatus.PACKED -> {
+                Button(onClick = { showHandoverDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("handover"))
+                }
+                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("cancelOrder"))
+                }
+            }
+            OrderStatus.OUT_FOR_DELIVERY -> {
+                Button(onClick = { showDeliveryDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("markDelivered"))
+                }
+            }
+            OrderStatus.DELIVERED, OrderStatus.CANCELLED -> { /* terminal: no actions */ }
+        }
+
+        OutlinedButton(
+            onClick = {
+                viewModel.whatsAppLinkFor(current)?.let { link ->
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                }
+            },
+            enabled = current.customerPhone.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Share, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(s("shareWhatsApp"))
+        }
+    }
+
+    if (showHandoverDialog) {
+        AlertDialog(
+            onDismissRequest = { showHandoverDialog = false },
+            title = { Text(s("handover")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = riderName,
+                        onValueChange = { riderName = it },
+                        label = { Text(s("riderName")) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = otpInput,
+                        onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(4) },
+                        label = { Text(s("enterPickupOtp")) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHandoverDialog = false
+                        viewModel.handoverToRider(current, riderName, otpInput)
+                        riderName = ""
+                        otpInput = ""
+                    },
+                    enabled = riderName.isNotBlank() && otpInput.length == 4
+                ) { Text(s("confirm")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHandoverDialog = false }) { Text(s("cancel")) }
+            }
+        )
+    }
+
+    if (showDeliveryDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeliveryDialog = false },
+            title = { Text(s("markDelivered")) },
+            text = {
+                OutlinedTextField(
+                    value = otpInput,
+                    onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(4) },
+                    label = { Text(s("enterDeliveryOtp")) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeliveryDialog = false
+                        viewModel.markDelivered(current, otpInput)
+                        otpInput = ""
+                    },
+                    enabled = otpInput.length == 4
+                ) { Text(s("confirm")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeliveryDialog = false }) { Text(s("cancel")) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
+    val products by viewModel.products.collectAsState()
+    val shop by viewModel.shop.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+    var productToDelete by remember { mutableStateOf<ShopProduct?>(null) }
+
+    if (shop == null) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Button(onClick = { viewModel.openProductEdit(null) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(s("addProduct"))
+        }
+        Spacer(Modifier.height(12.dp))
+        if (products.isEmpty()) {
+            Text(s("noProducts"), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(products, key = { it.cloudId }) { product ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (product.imageUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = product.imageUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(56.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                val name = if (lang == "hi") product.nameHi.takeIf { it.isNotBlank() } ?: product.nameEn
+                                    else product.nameEn.takeIf { it.isNotBlank() } ?: product.nameHi
+                                Text(name, fontWeight = FontWeight.Bold)
+                                Text("${PriceFormat.formatPaise(product.pricePaise)} / ${product.unit}")
+                                Text("${s("stock")}: ${product.stockQty}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = product.isAvailable,
+                                onCheckedChange = { viewModel.setProductAvailable(product, it) }
+                            )
+                            IconButton(onClick = { viewModel.openProductEdit(product) }) {
+                                Icon(Icons.Default.Edit, contentDescription = s("editProduct"))
+                            }
+                            IconButton(onClick = { productToDelete = product }) {
+                                Icon(Icons.Default.Delete, contentDescription = s("deleteProduct"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    productToDelete?.let { product ->
+        AlertDialog(
+            onDismissRequest = { productToDelete = null },
+            text = { Text(s("confirmDelete")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    productToDelete = null
+                    viewModel.deleteProduct(product)
+                }) { Text(s("confirm")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { productToDelete = null }) { Text(s("cancel")) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
+    val product by viewModel.editingProduct.collectAsState()
+    val shop by viewModel.shop.collectAsState()
+    val s = { key: String -> VendorStrings.s(key, lang) }
+
+    var nameEn by remember(product?.cloudId) { mutableStateOf(product?.nameEn.orEmpty()) }
+    var nameHi by remember(product?.cloudId) { mutableStateOf(product?.nameHi.orEmpty()) }
+    var priceText by remember(product?.cloudId) {
+        mutableStateOf(
+            product?.let {
+                val rupees = it.pricePaise / 100
+                val remainder = (it.pricePaise % 100).toInt()
+                if (remainder == 0) rupees.toString()
+                else "$rupees.${remainder.toString().padStart(2, '0')}"
+            }.orEmpty()
+        )
+    }
+    var unit by remember(product?.cloudId) { mutableStateOf(product?.unit.orEmpty()) }
+    var stockText by remember(product?.cloudId) {
+        mutableStateOf(product?.stockQty?.toString().orEmpty())
+    }
+    var isAvailable by remember(product?.cloudId) { mutableStateOf(product?.isAvailable ?: true) }
+    var pickedImageUri by remember(product?.cloudId) { mutableStateOf<Uri?>(null) }
+    var cameraUri by remember(product?.cloudId) { mutableStateOf<Uri?>(null) }
+
+    val context = LocalContext.current
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        pickedImageUri = uri
+    }
+    // Camera: same TakePicture + FileProvider flow as the customer app's
+    // sell screen — the photo lands in the app cache and is uploaded to
+    // Cloudinary exactly like a gallery photo when the product is saved.
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) cameraUri?.let { pickedImageUri = it }
+    }
+
+    val pricePaise = PriceFormat.parseRupeesToPaise(priceText)
+    val stockQty = stockText.toIntOrNull()
+    val valid = (nameEn.isNotBlank() || nameHi.isNotBlank()) && pricePaise != null
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("productNameEn")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("productNameHi")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = priceText,
+            onValueChange = { priceText = it },
+            label = { Text(s("priceRupees")) },
+            isError = priceText.isNotBlank() && pricePaise == null,
+            supportingText = { if (priceText.isNotBlank() && pricePaise == null) Text(s("invalidPrice")) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = stockText, onValueChange = { stockText = it.filter { ch -> ch.isDigit() } }, label = { Text(s("stock")) }, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s("available"), modifier = Modifier.weight(1f))
+            Switch(checked = isAvailable, onCheckedChange = { isAvailable = it })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s("gallery"))
+            }
+            OutlinedButton(
+                onClick = {
+                    val file = File(context.cacheDir, "camera/${System.currentTimeMillis()}.jpg")
+                        .apply { parentFile?.mkdirs() }
+                    val newUri = FileProvider.getUriForFile(
+                        context, "${context.packageName}.fileprovider", file
+                    )
+                    cameraUri = newUri
+                    takePhoto.launch(newUri)
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.PhotoCamera, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s("takePhoto"))
+            }
+        }
+        val previewUrl = pickedImageUri?.toString() ?: product?.imageUrl.orEmpty()
+        if (previewUrl.isNotBlank()) {
+            AsyncImage(
+                model = previewUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(200.dp)
+            )
+        }
+        Button(
+            onClick = {
+                viewModel.saveProduct(
+                    ShopProduct(
+                        id = product?.id ?: 0,
+                        cloudId = product?.cloudId.orEmpty(),
+                        shopId = shop?.cloudId.orEmpty(),
+                        nameEn = nameEn.trim(),
+                        nameHi = nameHi.trim(),
+                        pricePaise = pricePaise ?: 0L,
+                        unit = unit.trim(),
+                        stockQty = stockQty ?: 0,
+                        imageUrl = product?.imageUrl.orEmpty(),
+                        isAvailable = isAvailable,
+                        createdAt = product?.createdAt ?: System.currentTimeMillis()
+                    ),
+                    pickedImageUri?.toString().orEmpty()
+                )
+            },
+            enabled = valid,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(s("saveProduct"))
+        }
+    }
+}

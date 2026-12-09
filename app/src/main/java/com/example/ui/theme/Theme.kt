@@ -43,7 +43,7 @@ private val LightColorScheme = lightColorScheme(
 )
 
 @Composable
-fun MyApplicationTheme(
+fun GoVintoTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
