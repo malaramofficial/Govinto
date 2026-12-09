@@ -38,6 +38,9 @@ class VendorRepository(
         return saved
     }
 
+    /** Saves this device's FCM token on the shop document (see FirebaseVendorService). */
+    suspend fun saveFcmToken(token: String) = firebase.saveFcmToken(token)
+
     /** Live shop document; every update is cached in Room. */
     fun myShopFlow(): Flow<Shop?> = firebase.myShopFlow().onEach { shop ->
         if (shop != null) dao.insertShop(shop)

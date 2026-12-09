@@ -13,6 +13,7 @@ import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.data.VendorRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 enum class VendorScreen { LOGIN, SHOP, ORDERS, ORDER_DETAIL, PRODUCTS, PRODUCT_EDIT }
 
@@ -71,6 +73,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     private var previousNewIds: Set<String> = emptySet()
     private var syncStarted = false
+    private var fcmTokenSaved = false
     private var ordersJob: Job? = null
     private var productsJob: Job? = null
     private var shopJob: Job? = null
@@ -113,10 +116,27 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                 if (shop != null) {
                     _shop.value = shop
                     startProductsAndOrders(shop.cloudId)
+                    refreshFcmToken()
                 }
             }
         }
-        loaded?.let { startProductsAndOrders(it.cloudId) }
+        loaded?.let { startProductsAndOrders(it.cloudId); refreshFcmToken() }
+    }
+
+    /**
+     * Sends this device's FCM token to the shop document once per session,
+     * so the push sender can target this device when a new order arrives.
+     * Token refreshes are handled by VendorMessagingService.onNewToken.
+     */
+    private fun refreshFcmToken() {
+        if (fcmTokenSaved) return
+        fcmTokenSaved = true
+        viewModelScope.launch {
+            runCatching {
+                val token = FirebaseMessaging.getInstance().token.await()
+                repository.saveFcmToken(token)
+            }
+        }
     }
 
     private fun startProductsAndOrders(shopId: String) {
@@ -197,6 +217,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                     _message.value = VendorStrings.s("shopSaved", _lang.value)
                     _screen.value = VendorScreen.ORDERS
                     startProductsAndOrders(it.cloudId)
+                    refreshFcmToken()
                 }
                 .onFailure { _message.value = it.message }
             _busy.value = false

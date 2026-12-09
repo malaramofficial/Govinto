@@ -16,9 +16,10 @@ import kotlinx.coroutines.tasks.await
  * "shops/{shopId}/products" and top-level "orders". Firestore is the source
  * of truth; Room only caches what the listener delivers.
  *
- * NOTE: there is no true background push here. Orders arrive instantly only
- * while the app is open (snapshot listener). A closed-app notification needs
- * Firebase Cloud Messaging — deliberately NOT in this pass (see README).
+ * Closed-app notifications: VendorMessagingService (FCM client) shows a
+ * notification when a push arrives and saves the device token on the shop
+ * document ("fcmToken"). The SERVER side that sends the push is still
+ * missing — see vendor/README.md "FCM server follow-up".
  */
 class FirebaseVendorService {
     private val auth = FirebaseAuth.getInstance()
@@ -55,6 +56,25 @@ class FirebaseVendorService {
         val uid = auth.currentUser?.uid ?: return null
         val doc = shopsCollection.document(uid).get().await()
         return if (doc.exists()) documentToShop(doc) else null
+    }
+
+    /**
+     * Saves this device's FCM token on the shopkeeper's shop document
+     * ("fcmToken") so the push sender can target this device. Only when
+     * the shop document already exists — a token saved before shop
+     * registration must not create a half-empty shop document. No rules
+     * change was needed: the owner may already update their own shop doc.
+     */
+    suspend fun saveFcmToken(token: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val ref = shopsCollection.document(uid)
+        if (!ref.get().await().exists()) return
+        ref.update(
+            mapOf(
+                "fcmToken" to token,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        ).await()
     }
 
     /** Live shop document (open/closed flips from another device show up). */
