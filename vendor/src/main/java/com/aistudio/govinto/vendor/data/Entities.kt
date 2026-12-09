@@ -34,7 +34,16 @@ data class Shop(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /** Firestore document id — equals ownerUid. */
-    val cloudId: String = ""
+    val cloudId: String = "",
+    /**
+     * Service-area gate: GPS point where this shop was registered.
+     * Null for shops registered before the gate — the customer app cannot
+     * judge distance for them until a location is saved here.
+     */
+    val shopLat: Double? = null,
+    val shopLng: Double? = null,
+    /** Delivery radius in km from [shopLat]/[shopLng]. Default 8 km. */
+    val deliveryRadiusKm: Double = 8.0
 )
 
 /** A product sold by a shop. Firestore: shops/{shopId}/products/{productId}. */

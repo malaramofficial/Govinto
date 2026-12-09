@@ -47,8 +47,13 @@ class FirebaseVendorService {
             "category" to shop.category,
             "isOpen" to shop.isOpen,
             "createdAt" to shop.createdAt,
-            "updatedAt" to now
+            "updatedAt" to now,
+            "deliveryRadiusKm" to shop.deliveryRadiusKm
         )
+        // Service-area gate: only write the GPS point when we have one —
+        // a null here would delete the field under merge().
+        if (shop.shopLat != null) data["shopLat"] = shop.shopLat
+        if (shop.shopLng != null) data["shopLng"] = shop.shopLng
         // MJ-16 fix: merge, don't replace — a plain set() wiped the shop's
         // fcmToken (and any other field another writer stored) on every save.
         shopsCollection.document(uid).set(data, SetOptions.merge()).await()
@@ -112,7 +117,11 @@ class FirebaseVendorService {
             category = doc.getString("category").orEmpty(),
             isOpen = doc.getBoolean("isOpen") ?: true,
             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
-            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis()
+            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis(),
+            // Service-area gate: registered GPS point + radius.
+            shopLat = doc.getDouble("shopLat"),
+            shopLng = doc.getDouble("shopLng"),
+            deliveryRadiusKm = doc.getDouble("deliveryRadiusKm") ?: 8.0
         )
     }
 
