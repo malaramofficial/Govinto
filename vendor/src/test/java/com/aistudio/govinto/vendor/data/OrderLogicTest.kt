@@ -26,7 +26,7 @@ class OrderLogicTest {
 
     @Test
     fun transitions_followTheFlow() {
-        assertTrue(OrderLogic.canTransition(OrderStatus.NEW, OrderStatus.ACCEPTED))
+        assertTrue(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.ACCEPTED))
         assertTrue(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.PACKED))
         assertTrue(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY))
         assertTrue(OrderLogic.canTransition(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED))
@@ -34,17 +34,17 @@ class OrderLogicTest {
 
     @Test
     fun transitions_rejectSkipsAndBackwards() {
-        assertFalse(OrderLogic.canTransition(OrderStatus.NEW, OrderStatus.DELIVERED))
-        assertFalse(OrderLogic.canTransition(OrderStatus.NEW, OrderStatus.PACKED))
-        assertFalse(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.NEW))
+        assertFalse(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.DELIVERED))
+        assertFalse(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.PACKED))
+        assertFalse(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.PLACED))
         assertFalse(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.ACCEPTED))
         assertFalse(OrderLogic.canTransition(OrderStatus.DELIVERED, OrderStatus.CANCELLED))
-        assertFalse(OrderLogic.canTransition(OrderStatus.CANCELLED, OrderStatus.NEW))
+        assertFalse(OrderLogic.canTransition(OrderStatus.CANCELLED, OrderStatus.PLACED))
     }
 
     @Test
     fun transitions_allowCancelBeforeDelivery() {
-        assertTrue(OrderLogic.canTransition(OrderStatus.NEW, OrderStatus.CANCELLED))
+        assertTrue(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.CANCELLED))
         assertTrue(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.CANCELLED))
         assertTrue(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.CANCELLED))
         assertFalse(OrderLogic.canTransition(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.CANCELLED))
