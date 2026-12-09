@@ -1,13 +1,18 @@
 package com.aistudio.govinto.vendor.data
 
-/** Order status flow: NEW -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED. */
+/**
+ * Order status flow (CR-1 fix — ONE canonical contract, shared with the
+ * customer app, UPPERCASE):
+ * PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED.
+ * The customer app's OrderStatus must stay identical to this enum.
+ */
 enum class OrderStatus {
-    NEW, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
+    PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
 }
 
 object OrderLogic {
     private val allowed: Map<OrderStatus, Set<OrderStatus>> = mapOf(
-        OrderStatus.NEW to setOf(OrderStatus.ACCEPTED, OrderStatus.CANCELLED),
+        OrderStatus.PLACED to setOf(OrderStatus.ACCEPTED, OrderStatus.CANCELLED),
         OrderStatus.ACCEPTED to setOf(OrderStatus.PACKED, OrderStatus.CANCELLED),
         OrderStatus.PACKED to setOf(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.CANCELLED),
         OrderStatus.OUT_FOR_DELIVERY to setOf(OrderStatus.DELIVERED),

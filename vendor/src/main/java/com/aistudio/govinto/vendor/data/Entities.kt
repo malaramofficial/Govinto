@@ -295,8 +295,8 @@ data class VendorOrder(
     /** OrderItem list as JSON (see OrderItemsJson). */
     val itemsJson: String = "[]",
     val totalPaise: Long = 0,
-    /** One of OrderStatus.name — NEW, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED. */
-    val status: String = OrderStatus.NEW.name,
+    /** One of OrderStatus.name — PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED. */
+    val status: String = OrderStatus.PLACED.name,
     /** 4-digit code generated on Accept; the rider states it at pickup. */
     val pickupOtp: String = "",
     /** 4-digit code generated on Pack; the customer states it at delivery. */
@@ -309,5 +309,7 @@ data class VendorOrder(
 ) {
     val items: List<OrderItem> get() = OrderItemsJson.decode(itemsJson)
     val orderStatus: OrderStatus
-        get() = runCatching { OrderStatus.valueOf(status) }.getOrDefault(OrderStatus.NEW)
+        // Legacy "NEW" (pre-CR-1 vendor builds) maps to PLACED.
+        get() = runCatching { OrderStatus.valueOf(if (status == "NEW") "PLACED" else status) }
+            .getOrDefault(OrderStatus.PLACED)
 }

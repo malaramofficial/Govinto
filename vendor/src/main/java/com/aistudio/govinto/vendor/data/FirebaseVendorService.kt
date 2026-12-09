@@ -5,6 +5,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -48,7 +49,9 @@ class FirebaseVendorService {
             "createdAt" to shop.createdAt,
             "updatedAt" to now
         )
-        shopsCollection.document(uid).set(data).await()
+        // MJ-16 fix: merge, don't replace — a plain set() wiped the shop's
+        // fcmToken (and any other field another writer stored) on every save.
+        shopsCollection.document(uid).set(data, SetOptions.merge()).await()
         return shop.copy(cloudId = uid, ownerUid = uid, updatedAt = now)
     }
 
@@ -181,7 +184,7 @@ class FirebaseVendorService {
             nameHi = doc.getString("nameHi").orEmpty(),
             pricePaise = pricePaise,
             unit = doc.getString("unit").orEmpty(),
-            stockQty = (doc.getLong("stockQty") ?: 0L).toInt(),
+            stockQty = (doc.getLong("stockQty") ?: doc.getLong("stock") ?: 0L).toInt(),
             imageUrl = doc.getString("imageUrl").orEmpty(),
             isAvailable = doc.getBoolean("isAvailable") ?: true,
             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
@@ -283,14 +286,17 @@ class FirebaseVendorService {
         val items = (doc.get("items") as? List<*>)?.mapNotNull { raw ->
             (raw as? Map<String, Any>)?.let { map ->
                 OrderItem(
-                    nameEn = map["nameEn"] as? String ?: "",
+                    // Canonical keys (CR-3): nameEn/nameHi/quantity/unit.
+                    // Legacy fallback: orders written before the fix used name/qty.
+                    nameEn = (map["nameEn"] as? String).orEmpty()
+                        .ifBlank { map["name"] as? String ?: "" },
                     nameHi = map["nameHi"] as? String ?: "",
                     pricePaise = when (val p = map["pricePaise"]) {
                         is Long -> p
                         is Number -> p.toLong()
                         else -> 0L
                     },
-                    quantity = when (val q = map["quantity"]) {
+                    quantity = when (val q = map["quantity"] ?: map["qty"]) {
                         is Long -> q.toInt()
                         is Number -> q.toInt()
                         else -> 1
@@ -301,18 +307,22 @@ class FirebaseVendorService {
         }.orEmpty()
         val totalPaise = doc.getLong("totalPaise")
             ?: OrderLogic.orderTotal(items)
+        // Legacy "NEW" status (pre-CR-1 vendor builds) maps to PLACED.
+        val rawStatus = doc.getString("status") ?: OrderStatus.PLACED.name
+        val status = if (rawStatus == "NEW") OrderStatus.PLACED.name else rawStatus
         return VendorOrder(
             cloudId = doc.id,
             shopId = doc.getString("shopId").orEmpty(),
-            shopNameEn = doc.getString("shopNameEn").orEmpty(),
+            // Canonical header keys; fall back to the legacy single fields.
+            shopNameEn = (doc.getString("shopNameEn") ?: doc.getString("shopName")).orEmpty(),
             shopNameHi = doc.getString("shopNameHi").orEmpty(),
             customerUid = doc.getString("customerUid").orEmpty(),
             customerName = doc.getString("customerName").orEmpty(),
             customerPhone = doc.getString("customerPhone").orEmpty(),
-            deliveryAddress = doc.getString("deliveryAddress").orEmpty(),
+            deliveryAddress = (doc.getString("deliveryAddress") ?: doc.getString("customerAddress")).orEmpty(),
             itemsJson = OrderItemsJson.encode(items),
             totalPaise = totalPaise,
-            status = doc.getString("status") ?: OrderStatus.NEW.name,
+            status = status,
             pickupOtp = doc.getString("pickupOtp").orEmpty(),
             deliveryOtp = doc.getString("deliveryOtp").orEmpty(),
             riderName = doc.getString("riderName").orEmpty(),
