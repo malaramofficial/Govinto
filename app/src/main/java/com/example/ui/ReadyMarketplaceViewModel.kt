@@ -6,10 +6,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.Cart
 import com.example.data.ChatMessage
+import com.example.data.CustomerOrder
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
-import com.example.data.PriceFormat
+import com.example.data.SHOP_CATEGORIES
+import com.example.data.Shop
+import com.example.data.ShopProduct
 import com.example.data.UserSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,77 +39,82 @@ data class ChatConversation(
 class ReadyMarketplaceViewModel(application: Application, private val repository: GoVintoRepository) : AndroidViewModel(application) {
     val userSession: StateFlow<UserSession> = repository.userSession.map { it ?: UserSession() }.stateIn(viewModelScope, SharingStarted.Eagerly, UserSession())
     val listings: StateFlow<List<Listing>> = repository.allListings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val search = MutableStateFlow("")
-    val category = MutableStateFlow("All")
     private val _screen = MutableStateFlow("home")
     val screen: StateFlow<String> = _screen.asStateFlow()
-    private val _detailId = MutableStateFlow<Int?>(null)
-    val detailId: StateFlow<Int?> = _detailId.asStateFlow()
-    val detail: StateFlow<Listing?> = _detailId.flatMapLatest { id -> if (id == null) flowOf(null) else repository.getListingById(id) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     private val _chatId = MutableStateFlow<Int?>(null)
     val chatId: StateFlow<Int?> = _chatId.asStateFlow()
     val chatListing: StateFlow<Listing?> = _chatId.flatMapLatest { id -> if (id == null) flowOf(null) else repository.getListingById(id) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val messages: StateFlow<List<ChatMessage>> = _chatId.flatMapLatest { id -> if (id == null) flowOf<List<ChatMessage>>(emptyList()) else repository.getChatMessages(id) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val filteredListings: StateFlow<List<Listing>> = combine(listings, search, category) { all, q, cat -> all.filter { item -> (cat == "All" || item.category == cat) && (q.isBlank() || listOf(item.titleEn, item.titleHi, item.descEn, item.descHi).any { it.contains(q, true) }) } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val sellTitle = MutableStateFlow("")
-    val sellTitleHi = MutableStateFlow("")
-    val sellPrice = MutableStateFlow("")
-    val sellDescription = MutableStateFlow("")
-    val sellDescriptionHi = MutableStateFlow("")
-    val sellCategory = MutableStateFlow("Clothes")
-    val sellImageUri = MutableStateFlow("")
-    val sellError = MutableStateFlow("")
-    val sellSuccess = MutableStateFlow("")
-    val sellLoading = MutableStateFlow(false)
+    // ---- Shops (Home) ----
+    val shopSearch = MutableStateFlow("")
+    val shopCategory = MutableStateFlow("All")
+    val shops: StateFlow<List<Shop>> = repository.allShops.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory) { all, q, cat ->
+        all.filter { shop ->
+            (cat == "All" || shop.category == cat) &&
+                (q.isBlank() || listOf(shop.name, shop.area, shop.address, shop.category)
+                    .any { it.contains(q, true) })
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val shopCategories: List<String> = SHOP_CATEGORIES
+
+    private val _selectedShop = MutableStateFlow<Shop?>(null)
+    val selectedShop: StateFlow<Shop?> = _selectedShop.asStateFlow()
+    val shopProducts: StateFlow<List<ShopProduct>> = _selectedShop.flatMapLatest { shop ->
+        if (shop == null) flowOf(emptyList()) else repository.getProductsForShop(shop.shopId)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ---- Cart + checkout ----
+    val cart = MutableStateFlow(Cart())
+    val checkoutOpen = MutableStateFlow(false)
+    val checkoutName = MutableStateFlow("")
+    val checkoutPhone = MutableStateFlow("")
+    val checkoutAddress = MutableStateFlow("")
+    val paymentMethod = MutableStateFlow("COD") // "COD" or "UPI"
+    val orderError = MutableStateFlow("")
+    val orderSuccess = MutableStateFlow("")
+    val placingOrder = MutableStateFlow(false)
+
+    // ---- My orders ----
+    val myOrders: StateFlow<List<CustomerOrder>> = repository.allOrders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val authError = MutableStateFlow("")
     val authLoading = MutableStateFlow(false)
-    /** Last cloud-sync problem, shown on Home. Never swallowed silently. */
+    /** Last cloud-sync problem, shown on Home / Orders. Never swallowed silently. */
     val syncError = MutableStateFlow("")
     /** Chat problems (room could not be opened, message could not be sent). */
     val chatError = MutableStateFlow("")
     val conversations = MutableStateFlow<List<ChatConversation>>(emptyList())
     private val _chatRoomId = MutableStateFlow<String?>(null)
     val chatRoomId: StateFlow<String?> = _chatRoomId.asStateFlow()
-    /** True when the last sync page was full, so an older page may exist. */
-    val hasMoreListings = MutableStateFlow(false)
     private var chatListenerJob: Job? = null
+    private var orderListenerJob: Job? = null
 
     init {
-        viewModelScope.launch { refreshListings() }
+        viewModelScope.launch { refreshShops() }
     }
 
-    /** Loads the latest page from Firestore into Room. Errors are surfaced, not swallowed. */
-    suspend fun refreshListings() {
+    /** Loads the shop list from Firestore into Room. Errors are surfaced, not swallowed. */
+    suspend fun refreshShops() {
         try {
-            val count = repository.syncListingsFromCloud()
-            hasMoreListings.value = count >= 50
+            repository.syncShopsFromCloud()
             syncError.value = ""
         } catch (e: Exception) {
-            syncError.value = "लिस्टिंग अपडेट नहीं हो सकी: ${e.message ?: "Network/Firebase error"}"
+            syncError.value = "दुकानें अपडेट नहीं हो सकीं: ${e.message ?: "Network/Firebase error"}"
         }
     }
 
-    fun retrySync() = viewModelScope.launch { refreshListings() }
-
-    fun loadMoreListings() = viewModelScope.launch {
-        val oldest = listings.value.minOfOrNull { it.createdAt } ?: return@launch
-        try {
-            val count = repository.syncListingsFromCloud(afterCreatedAt = oldest)
-            hasMoreListings.value = count >= 50
-        } catch (e: Exception) {
-            syncError.value = "और लिस्टिंग लोड नहीं हो सकी: ${e.message ?: "Network/Firebase error"}"
-        }
-    }
-
+    fun retrySync() = viewModelScope.launch { refreshShops() }
     fun clearSyncError() { syncError.value = "" }
     fun clearChatError() { chatError.value = "" }
+    fun clearOrderMessages() { orderError.value = ""; orderSuccess.value = "" }
 
     fun chooseLanguage(lang: String) = viewModelScope.launch { repository.saveUserSession(userSession.value.copy(selectedLanguage = lang)) }
 
     // NOTE: there is deliberately no manual name/email sign-in. Only Google Sign-In
-    // creates a Firebase user, and publishing a listing requires that user — a manual
-    // login used to let people in and then fail at Sell with "Google login required".
+    // creates a Firebase user, and placing an order requires that user — a manual
+    // login used to let people in and then fail with "Google login required".
 
     fun signInWithGoogle(context: Context) {
         if (authLoading.value) return
@@ -120,7 +129,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     val photo = user.photoUrl?.toString().orEmpty()
                     viewModelScope.launch {
                         repository.saveUserSession(userSession.value.copy(displayName = name, email = email, photoUrl = photo, isLoggedIn = true))
-                        refreshListings()
+                        refreshShops()
                     }
                 }.onFailure { e -> authError.value = e.message ?: "Google sign-in failed" }
             } finally {
@@ -131,32 +140,162 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun signOut() = viewModelScope.launch {
         stopChatListener()
+        stopOrderListener()
         try { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() } catch (_: Exception) {}
         // Keep the chosen language: signing out must not force language selection again.
         repository.saveUserSession(UserSession(selectedLanguage = userSession.value.selectedLanguage))
         _screen.value = "home"
-        _detailId.value = null
+        _selectedShop.value = null
+        checkoutOpen.value = false
+        cart.value = Cart()
         _chatId.value = null
         _chatRoomId.value = null
     }
 
     fun setScreen(value: String) {
         _screen.value = value
-        if (value != "home") _detailId.value = null
+        if (value != "home") {
+            _selectedShop.value = null
+            checkoutOpen.value = false
+        }
         if (value != "messages") {
             _chatId.value = null
             _chatRoomId.value = null
             stopChatListener()
         }
         if (value == "messages") loadConversations()
-        if (value == "sell") {
-            sellError.value = ""
-            sellSuccess.value = ""
+        if (value == "orders") refreshMyOrders()
+        if (value != "orders") stopOrderListener()
+    }
+
+    // ---- Shops / catalogue ----
+
+    fun openShop(shop: Shop) {
+        _selectedShop.value = shop
+        clearOrderMessages()
+        viewModelScope.launch {
+            try {
+                repository.syncProductsFromCloud(shop.shopId)
+            } catch (e: Exception) {
+                syncError.value = "दुकान का सामान लोड नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+            }
         }
     }
 
-    fun openDetail(id: Int) { _detailId.value = id }
-    fun closeDetail() { _detailId.value = null }
+    fun closeShop() {
+        _selectedShop.value = null
+        checkoutOpen.value = false
+    }
+
+    // ---- Cart ----
+
+    fun addToCart(product: ShopProduct, qty: Int = 1) {
+        cart.value = cart.value.add(product, qty)
+    }
+
+    fun setCartQty(productId: String, qty: Int) {
+        cart.value = cart.value.setQty(productId, qty)
+    }
+
+    fun removeFromCart(productId: String) {
+        cart.value = cart.value.remove(productId)
+    }
+
+    fun clearCart() {
+        cart.value = Cart()
+    }
+
+    fun openCheckout() {
+        if (cart.value.isEmpty) return
+        if (checkoutName.value.isBlank()) checkoutName.value = userSession.value.displayName
+        orderError.value = ""
+        checkoutOpen.value = true
+    }
+
+    fun closeCheckout() {
+        checkoutOpen.value = false
+    }
+
+    fun placeOrder() {
+        if (placingOrder.value) return
+        orderError.value = ""
+        orderSuccess.value = ""
+        val shop = selectedShop.value
+        val currentCart = cart.value
+        if (shop == null || currentCart.isEmpty) {
+            orderError.value = "कार्ट खाली है। पहले सामान चुनें।"
+            return
+        }
+        val name = checkoutName.value.trim()
+        val phone = checkoutPhone.value.trim()
+        val address = checkoutAddress.value.trim()
+        if (name.length < 2) { orderError.value = "कृपया सही नाम लिखें।"; return }
+        if (!phone.matches(Regex("\\d{10}"))) { orderError.value = "कृपया सही 10 अंकों का मोबाइल नंबर लिखें।"; return }
+        if (address.length < 10) { orderError.value = "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।"; return }
+
+        placingOrder.value = true
+        viewModelScope.launch {
+            try {
+                val order = repository.placeOrder(
+                    cart = currentCart,
+                    shop = shop,
+                    customerName = name,
+                    customerPhone = phone,
+                    customerAddress = address,
+                    paymentMethod = paymentMethod.value
+                )
+                cart.value = Cart()
+                checkoutOpen.value = false
+                _selectedShop.value = null
+                orderSuccess.value = "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(6)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।"
+                _screen.value = "orders"
+                refreshMyOrders()
+            } catch (e: Exception) {
+                orderError.value = "ऑर्डर नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+            } finally {
+                placingOrder.value = false
+            }
+        }
+    }
+
+    // ---- My orders ----
+
+    fun refreshMyOrders() = viewModelScope.launch {
+        try {
+            repository.syncMyOrdersFromCloud()
+            syncError.value = ""
+        } catch (e: Exception) {
+            syncError.value = "ऑर्डर अपडेट नहीं हो सके: ${e.message ?: "Network/Firebase error"}"
+        }
+    }
+
+    /** Listens live to one order so the customer sees status changes without refreshing. */
+    fun watchOrder(order: CustomerOrder) {
+        stopOrderListener()
+        orderListenerJob = viewModelScope.launch {
+            try {
+                repository.orderUpdatesFlow(order.orderId).collect { }
+            } catch (_: Exception) {
+                // Live updates are a bonus; the list still refreshes on open.
+            }
+        }
+    }
+
+    private fun stopOrderListener() {
+        orderListenerJob?.cancel()
+        orderListenerJob = null
+    }
+
+    fun cancelOrder(order: CustomerOrder) = viewModelScope.launch {
+        try {
+            repository.cancelOrder(order)
+            orderSuccess.value = "ऑर्डर रद्द कर दिया गया।"
+        } catch (e: Exception) {
+            orderError.value = "ऑर्डर रद्द नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+        }
+    }
+
+    // ---- Chat (kept for existing conversations; old listings data is untouched) ----
 
     fun openChat(listing: Listing) {
         clearChatError()
@@ -197,7 +336,6 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         _chatId.value = listing.id
         _chatRoomId.value = roomId
         _screen.value = "messages"
-        _detailId.value = null
         chatListenerJob = viewModelScope.launch {
             try {
                 // Activate the flow: its onEach in the repository caches
@@ -249,64 +387,6 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 chatError.value = "संदेश नहीं भेजा जा सका: ${e.message ?: "Network/Firebase error"}"
             }
         }
-    }
-
-    fun postListing() {
-        if (sellLoading.value) return
-        sellError.value = ""
-        sellSuccess.value = ""
-        val title = sellTitle.value.trim()
-        val titleHi = sellTitleHi.value.trim()
-        val pricePaise = PriceFormat.parseRupeesToPaise(sellPrice.value)
-        val desc = sellDescription.value.trim()
-        val descHi = sellDescriptionHi.value.trim()
-        if (title.length < 3) { sellError.value = "कृपया सही उत्पाद नाम लिखें।"; return }
-        if (pricePaise == null) { sellError.value = "कृपया सही कीमत दर्ज करें। (जैसे 750 या 99.50)"; return }
-        if (desc.length < 10) { sellError.value = "विवरण कम से कम 10 अक्षरों का रखें।"; return }
-
-        sellLoading.value = true
-        viewModelScope.launch {
-            try {
-                val name = userSession.value.displayName.trim().ifBlank { "GoVinto User" }
-                repository.publishListing(
-                    Listing(
-                        category = sellCategory.value,
-                        titleEn = title,
-                        titleHi = titleHi,
-                        pricePaise = pricePaise,
-                        descEn = desc,
-                        descHi = descHi,
-                        sellerNameEn = name,
-                        sellerNameHi = name,
-                        // No rating yet: a new seller shows "New seller", never a fake 5.0.
-                        sellerRating = 0f,
-                        isUploadedByUser = true,
-                        customImageUri = sellImageUri.value,
-                        createdAt = System.currentTimeMillis()
-                    )
-                )
-                sellTitle.value = ""
-                sellTitleHi.value = ""
-                sellPrice.value = ""
-                sellDescription.value = ""
-                sellDescriptionHi.value = ""
-                sellImageUri.value = ""
-                sellSuccess.value = "लिस्टिंग ऑनलाइन प्रकाशित हो गई।"
-                _screen.value = "home"
-            } catch (e: Exception) {
-                sellError.value = "लिस्टिंग ऑनलाइन सेव नहीं हो सकी: ${e.message ?: "Network/Firebase error"}"
-            } finally {
-                sellLoading.value = false
-            }
-        }
-    }
-
-    fun deleteListing(item: Listing) = viewModelScope.launch {
-        try { repository.deleteListing(item) } catch (e: Exception) { syncError.value = "लिस्टिंग हटाई नहीं जा सकी: ${e.message ?: "Network/Firebase error"}" }
-    }
-
-    fun toggleSold(item: Listing) = viewModelScope.launch {
-        try { repository.toggleSold(item) } catch (e: Exception) { syncError.value = "स्टेटस बदला नहीं जा सका: ${e.message ?: "Network/Firebase error"}" }
     }
 }
 
