@@ -38,6 +38,12 @@ interface GoVintoDao {
     @Query("DELETE FROM listings WHERE cloudId = :cloudId")
     suspend fun deleteListingByCloudId(cloudId: String)
 
+    @Query("SELECT cloudId FROM listings WHERE cloudId != ''")
+    suspend fun getAllCloudIds(): List<String>
+
+    @Query("DELETE FROM listings WHERE cloudId != '' AND cloudId NOT IN (:cloudIds)")
+    suspend fun deleteStaleCloudListings(cloudIds: List<String>)
+
     @Query("SELECT * FROM chat_messages WHERE listingId = :listingId ORDER BY timestamp ASC")
     fun getChatMessages(listingId: Int): Flow<List<ChatMessage>>
 
