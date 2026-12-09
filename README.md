@@ -87,3 +87,19 @@ app/src/main/java/com/example/
 - Chat सिर्फ तभी काम करता है जब दोनों users Google से signed in हों।
 - Release build में minify (R8) बंद है — पहले एक real release build verify करके ही on करना है।
 - Source package अभी भी `com.example` है (applicationId `com.aistudio.govinto.ufwzqd` सही है)। Package move Android Studio में Refactor → Rename से करना है, जहाँ build तुरंत verify हो सके — इस PR में blind move नहीं किया गया।
+
+## Vendor app (दुकानदार) — `vendor/` module
+
+Govinto customer-only रहता है; दुकानदारों के लिए अलग ऐप **`vendor/` module** में है (applicationId `com.aistudio.govinto.vendor`, वही Firebase project `govinto-3b4ca`)। अलग repo (`Govinto-Vendor`) GitHub App से बनाया नहीं जा सका (403), इसलिए vendor app इसी repo में second module के रूप में है — बाद में अलग repo में ले जाया जा सकता है।
+
+- दुकान रजिस्टर करें, सामान जोड़ें (Hindi + English नाम, कीमत paise में, फोटो Cloudinary से)
+- लाइव ऑर्डर: ऐप खुला हो तो नया ऑर्डर तुरंत दिखता है, badge + banner के साथ
+- ऑर्डर flow: नया → स्वीकार करें (पिकअप OTP) → पैक कर दिया (डिलीवरी OTP) → राइडर को दें (पिकअप OTP) → डिलीवर हो गया (डिलीवरी OTP); WhatsApp पर ऑर्डर सारांश भेजा जा सकता है
+- **ऐप बंद हो तो कोई push notification नहीं आता** — उसके लिए FCM चाहिए, जो अभी नहीं बना है
+
+पूरा README: [`vendor/README.md`](vendor/README.md) — setup में पहले Firebase console में vendor app (`com.aistudio.govinto.vendor`) रजिस्टर करके `vendor/google-services.json` replace करना ज़रूरी है।
+
+```bash
+./gradlew :vendor:testDebugUnitTest   # vendor unit tests
+./gradlew :vendor:assembleDebug       # vendor debug APK
+```
