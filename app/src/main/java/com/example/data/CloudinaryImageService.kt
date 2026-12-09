@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,9 +19,14 @@ class CloudinaryImageService(
     private val context: Context = FirebaseApp.getInstance().applicationContext
 ) {
     companion object {
-        private const val CLOUD_NAME = "dsnetrfzy"
-        private const val UPLOAD_PRESET = "govinto_upload"
-        private const val UPLOAD_URL = "https://api.cloudinary.com/v1_1/$CLOUD_NAME/image/upload"
+        // Values come from BuildConfig (set in app/build.gradle.kts from
+        // gradle.properties / local.properties / env), not hardcoded here.
+        // The upload preset is unsigned: restrict it in the Cloudinary dashboard
+        // (folder, file type, max size) because anyone with it can upload.
+        // (plain `val`, not `const`: BuildConfig fields are not Kotlin constants)
+        private val CLOUD_NAME = BuildConfig.CLOUDINARY_CLOUD_NAME
+        private val UPLOAD_PRESET = BuildConfig.CLOUDINARY_UPLOAD_PRESET
+        private val UPLOAD_URL = "https://api.cloudinary.com/v1_1/$CLOUD_NAME/image/upload"
     }
 
     private val client = OkHttpClient.Builder()

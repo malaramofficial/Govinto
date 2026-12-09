@@ -1,0 +1,231 @@
+package com.example.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Shop ordering (customer app): the old pre-loved marketplace is gone from
+ * the UI, but its Firestore `listings` data is untouched — old listings are
+ * simply hidden from the new Home, never deleted. Shops, their catalogues
+ * and customer orders live in Firestore collections `shops` (with a
+ * `products` sub-collection per shop) and `orders`; Room mirrors them for
+ * offline reading. Prices stay Long paise, like the old listings.
+ */
+
+/**
+ * Order lifecycle, shared by the customer app and the vendor app
+ * (CR-1 fix — one canonical contract, UPPERCASE):
+ * PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED,
+ * or PLACED / ACCEPTED / PACKED -> CANCELLED.
+ * The vendor app's OrderStatus must stay identical to this enum.
+ */
+enum class OrderStatus {
+    PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED;
+
+    /** Forward-only transitions; a customer may cancel only before packing starts. */
+    fun canTransitionTo(next: OrderStatus): Boolean = when (this) {
+        PLACED -> next == ACCEPTED || next == CANCELLED
+        ACCEPTED -> next == PACKED || next == CANCELLED
+        PACKED -> next == OUT_FOR_DELIVERY || next == CANCELLED
+        OUT_FOR_DELIVERY -> next == DELIVERED
+        DELIVERED, CANCELLED -> false
+    }
+
+    val isTerminal: Boolean get() = this == DELIVERED || this == CANCELLED
+}
+
+val SHOP_CATEGORIES: List<String> =
+    listOf("All", "Grocery", "Vegetables", "General Store", "Pharmacy", "Bakery", "Electronics", "Other")
+
+/**
+ * Normalises a shop category string for filtering/display (MJ-3 fix).
+ * The live shop was stored with the typo "eloctronic"; without this the
+ * Electronics chip could never match it.
+ */
+fun canonicalCategory(raw: String): String = when (raw.trim().lowercase()) {
+    "eloctronic", "electronic", "electronics" -> "Electronics"
+    "grocery" -> "Grocery"
+    "vegetables", "vegetable" -> "Vegetables"
+    "general store" -> "General Store"
+    "pharmacy" -> "Pharmacy"
+    "bakery" -> "Bakery"
+    "other" -> "Other"
+    else -> raw.trim()
+}
+
+/** Flat delivery fee; free once the subtotal reaches [FREE_DELIVERY_ABOVE_PAISE]. */
+const val DELIVERY_FEE_PAISE: Long = 3_000L // ₹30
+const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // ₹499
+
+fun deliveryFeeFor(subtotalPaise: Long): Long =
+    if (subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE) 0L else DELIVERY_FEE_PAISE
+
+/** 4-digit OTP the customer shows at pickup / delivery. */
+fun generateOtp(): String = (1000..9999).random().toString()
+
+@Entity(tableName = "shops")
+data class Shop(
+    @PrimaryKey val shopId: String = "",
+    val ownerUid: String = "",
+    val name: String = "",
+    val ownerName: String = "",
+    val ownerPhone: String = "",
+    val area: String = "",
+    val address: String = "",
+    val category: String = "General Store",
+    val isOpen: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "shop_products",
+    indices = [Index(value = ["shopId"])]
+)
+data class ShopProduct(
+    @PrimaryKey val productId: String = "",
+    val shopId: String = "",
+    val nameEn: String = "",
+    val nameHi: String = "",
+    /** Price in paise (minor units): Rs 99.50 = 9950. See PriceFormat. */
+    val pricePaise: Long = 0,
+    /** e.g. "1 kg", "1 pc", "1 litre". */
+    val unit: String = "",
+    val stock: Int = 0,
+    val imageUrl: String = "",
+    val available: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * One line of an order. Stored in Firestore as a map and in Room as JSON.
+ * Canonical Firestore keys (CR-3 fix — the vendor app reads exactly these):
+ * productId, nameEn, nameHi, quantity, unit, pricePaise.
+ * [name] and [qty] are aliases kept so the existing UI code keeps working.
+ */
+data class OrderItem(
+    val productId: String = "",
+    val nameEn: String = "",
+    val nameHi: String = "",
+    val quantity: Int = 0,
+    val unit: String = "",
+    val pricePaise: Long = 0
+) {
+    /** Display name: English first (Hindi shown by the UI when hi is on). */
+    val name: String get() = nameEn.ifBlank { nameHi }
+    val qty: Int get() = quantity
+    val lineTotalPaise: Long get() = pricePaise * quantity
+}
+
+@Entity(tableName = "customer_orders")
+data class CustomerOrder(
+    @PrimaryKey val orderId: String = "",
+    val shopId: String = "",
+    val shopName: String = "",
+    val customerUid: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val customerAddress: String = "",
+    /** Order items encoded as JSON (see [List.toItemsJson]). */
+    val itemsJson: String = "[]",
+    val subtotalPaise: Long = 0,
+    val deliveryFeePaise: Long = 0,
+    val totalPaise: Long = 0,
+    /** "COD" only — UPI was removed (MJ-1): it collected no payment. */
+    val paymentMethod: String = "COD",
+    val status: String = OrderStatus.PLACED.name,
+    /** Shown to the customer: share with the rider/shop at pickup. */
+    val pickupOtp: String = "",
+    /** Shown to the customer: share with the rider at delivery. */
+    val deliveryOtp: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val statusEnum: OrderStatus
+        get() = runCatching { OrderStatus.valueOf(status) }.getOrDefault(OrderStatus.PLACED)
+    val items: List<OrderItem> get() = itemsJson.toOrderItems()
+}
+
+/** The customer's cart: items from a single shop only. Pure Kotlin, unit-testable. */
+data class CartItem(val product: ShopProduct, val qty: Int) {
+    val lineTotalPaise: Long get() = product.pricePaise * qty
+}
+
+data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()) {
+    val isEmpty: Boolean get() = items.isEmpty()
+    val totalQty: Int get() = items.sumOf { it.qty }
+
+    fun subtotalPaise(): Long = items.sumOf { it.lineTotalPaise }
+    fun deliveryFeePaise(): Long = deliveryFeeFor(subtotalPaise())
+    fun totalPaise(): Long = subtotalPaise() + deliveryFeePaise()
+
+    /** Adds to the cart; adding from a different shop starts a fresh cart for that shop. */
+    fun add(product: ShopProduct, qty: Int = 1): Cart {
+        require(qty > 0) { "Quantity must be positive" }
+        // Never let the cart hold more than the shop has in stock (CR-5).
+        val cappedQty = if (product.stock > 0) minOf(qty, product.stock) else qty
+        if (shopId.isNotBlank() && shopId != product.shopId) return Cart(product.shopId, listOf(CartItem(product, cappedQty)))
+        val existing = items.find { it.product.productId == product.productId }
+        val updated = if (existing == null) {
+            items + CartItem(product, cappedQty)
+        } else {
+            val newQty = existing.qty + cappedQty
+            val cappedTotal = if (product.stock > 0) minOf(newQty, product.stock) else newQty
+            items.map { if (it.product.productId == product.productId) it.copy(qty = cappedTotal) else it }
+        }
+        return Cart(product.shopId, updated)
+    }
+
+    fun setQty(productId: String, qty: Int): Cart {
+        if (qty <= 0) return remove(productId)
+        return copy(items = items.map { if (it.product.productId == productId) it.copy(qty = qty) else it })
+    }
+
+    fun remove(productId: String): Cart =
+        copy(items = items.filter { it.product.productId != productId })
+
+    fun toOrderItems(): List<OrderItem> = items.map {
+        OrderItem(
+            productId = it.product.productId,
+            nameEn = it.product.nameEn,
+            nameHi = it.product.nameHi,
+            quantity = it.qty,
+            unit = it.product.unit,
+            pricePaise = it.product.pricePaise
+        )
+    }
+}
+
+fun List<OrderItem>.toItemsJson(): String {
+    val array = JSONArray()
+    forEach { item ->
+        array.put(
+            JSONObject().apply {
+                put("productId", item.productId)
+                put("nameEn", item.nameEn)
+                put("nameHi", item.nameHi)
+                put("quantity", item.quantity)
+                put("unit", item.unit)
+                put("pricePaise", item.pricePaise)
+            }
+        )
+    }
+    return array.toString()
+}
+
+fun String.toOrderItems(): List<OrderItem> = runCatching {
+    val array = JSONArray(this)
+    List(array.length()) { i ->
+        val obj = array.getJSONObject(i)
+        OrderItem(
+            productId = obj.optString("productId"),
+            // Legacy fallback: orders cached before the CR-3 fix used name/qty.
+            nameEn = obj.optString("nameEn").ifBlank { obj.optString("name") },
+            nameHi = obj.optString("nameHi"),
+            quantity = if (obj.has("quantity")) obj.optInt("quantity") else obj.optInt("qty"),
+            unit = obj.optString("unit"),
+            pricePaise = obj.optLong("pricePaise")
+        )
+    }
+}.getOrDefault(emptyList())

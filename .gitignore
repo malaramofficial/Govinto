@@ -16,3 +16,14 @@
 local.properties
 .env
 debug.keystore
+# Never commit keystores or their encoded copies (a debug.keystore.base64
+# was committed before; the key must be rotated, deleting the file alone
+# does not erase it from git history).
+*.keystore.base64
+*.jks
+my-upload-key.jks
+# Never commit built APKs.
+*.apk
+apk-output/
+.build-outputs/
+app/build/
