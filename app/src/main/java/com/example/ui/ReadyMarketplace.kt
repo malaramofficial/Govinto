@@ -174,9 +174,10 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
         NavigationBarItem(selected = screen == "profile", onClick = { vm.setScreen("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text(if (hi) "प्रोफ़ाइल" else "Profile", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
     } }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
-            when (screen) { "home" -> ReadyHome(vm, hi); "orders" -> ReadyOrders(vm, hi); "messages" -> ReadyMessages(vm, hi); "profile" -> ReadyProfile(vm, session, hi) }
             if (screen == "home" && selectedShop != null) {
                 if (checkoutOpen) ReadyCheckout(vm, selectedShop!!, hi) else ReadyShopDetail(vm, selectedShop!!, hi)
+            } else {
+                when (screen) { "home" -> ReadyHome(vm, hi); "orders" -> ReadyOrders(vm, hi); "messages" -> ReadyMessages(vm, hi); "profile" -> ReadyProfile(vm, session, hi) }
             }
         }
     }
@@ -253,7 +254,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     val products by vm.shopProducts.collectAsState()
     val cart by vm.cart.collectAsState()
     val cartQtyByProduct = cart.items.associate { it.product.productId to it.qty }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeShop() }) { Icon(Icons.Default.ArrowBack, null) }
             Column(Modifier.weight(1f)) {
@@ -340,7 +341,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     val payment by vm.paymentMethod.collectAsState()
     val error by vm.orderError.collectAsState()
     val placing by vm.placingOrder.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeCheckout() }) { Icon(Icons.Default.ArrowBack, null) }
             Text(if (hi) "ऑर्डर करें" else "Checkout", fontSize = 26.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
