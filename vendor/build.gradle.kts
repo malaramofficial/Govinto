@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.vendor"
+    namespace = "com.aistudio.govinto.vendor"
     compileSdk = 35
     defaultConfig {
         applicationId = "com.aistudio.govinto.vendor"
