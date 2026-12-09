@@ -42,14 +42,25 @@ jobs:
         env:
           VENDOR_DEBUG_KEYSTORE_BASE64: ${{ secrets.VENDOR_DEBUG_KEYSTORE_BASE64 }}
           VENDOR_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.VENDOR_DEBUG_KEYSTORE_PASSWORD }}
+          VENDOR_DEBUG_KEY_PASSWORD: ${{ secrets.VENDOR_DEBUG_KEY_PASSWORD }}
         run: |
-          echo "$VENDOR_DEBUG_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/vendor-debug.keystore"
-          {
-            echo "VENDOR_DEBUG_KEYSTORE_PATH=$GITHUB_WORKSPACE/vendor-debug.keystore"
-            echo "VENDOR_DEBUG_KEYSTORE_PASSWORD=$VENDOR_DEBUG_KEYSTORE_PASSWORD"
-            echo "VENDOR_DEBUG_KEY_ALIAS=vendor-debug"
-            echo "VENDOR_DEBUG_KEY_PASSWORD=$VENDOR_DEBUG_KEYSTORE_PASSWORD"
-          } >> "$GITHUB_ENV"
+          if [ -n "$VENDOR_DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$VENDOR_DEBUG_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/vendor-debug.keystore"
+            if keytool -list -keystore "$GITHUB_WORKSPACE/vendor-debug.keystore" -storepass "$VENDOR_DEBUG_KEYSTORE_PASSWORD" -alias vendor-debug >/dev/null 2>&1; then
+              {
+                echo "VENDOR_DEBUG_KEYSTORE_PATH=$GITHUB_WORKSPACE/vendor-debug.keystore"
+                echo "VENDOR_DEBUG_KEYSTORE_PASSWORD=$VENDOR_DEBUG_KEYSTORE_PASSWORD"
+                echo "VENDOR_DEBUG_KEY_ALIAS=vendor-debug"
+                echo "VENDOR_DEBUG_KEY_PASSWORD=$VENDOR_DEBUG_KEY_PASSWORD"
+              } >> "$GITHUB_ENV"
+              echo "Using stable vendor debug keystore."
+            else
+              echo "::warning::VENDOR_DEBUG_KEYSTORE_BASE64 did not decode to a valid keystore - falling back to Gradle default debug keystore. Google Sign-In will not work in this CI debug APK until the secret is fixed."
+              rm -f "$GITHUB_WORKSPACE/vendor-debug.keystore"
+            fi
+          else
+            echo "::warning::VENDOR_DEBUG_KEYSTORE_BASE64 secret is empty - falling back to Gradle default debug keystore."
+          fi
 
       - name: Run vendor unit tests
         run: ./gradlew :vendor:testDebugUnitTest --no-daemon
