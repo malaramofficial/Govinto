@@ -52,7 +52,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Count of NEW orders — shown as a badge on the Orders tab. */
     val newOrderCount: StateFlow<Int> = orders.map { list ->
-        list.count { it.orderStatus == OrderStatus.NEW }
+        list.count { it.orderStatus == OrderStatus.PLACED }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     /** True briefly when a NEW order arrives while the app is already open. */
@@ -148,7 +148,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         if (ordersJob == null) {
             ordersJob = viewModelScope.launch {
                 repository.ordersFlow(shopId).collect { list ->
-                    val newIds = list.filter { it.orderStatus == OrderStatus.NEW }
+                    val newIds = list.filter { it.orderStatus == OrderStatus.PLACED }
                         .map { it.cloudId }.toSet()
                     // A NEW order that was not there before, while the app was
                     // already open, is a fresh arrival — flash the banner.

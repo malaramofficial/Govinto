@@ -2,6 +2,7 @@ package com.aistudio.govinto.vendor.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -89,6 +90,13 @@ fun VendorApp(viewModel: VendorViewModel = viewModel()) {
     val newCount by viewModel.newOrderCount.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
+
+    // MJ-2: system back walks back one step (order detail -> orders,
+    // product edit -> products) instead of exiting the app.
+    BackHandler(enabled = screen == VendorScreen.ORDER_DETAIL || screen == VendorScreen.PRODUCT_EDIT) {
+        if (screen == VendorScreen.ORDER_DETAIL) viewModel.goTo(VendorScreen.ORDERS)
+        else viewModel.goTo(VendorScreen.PRODUCTS)
+    }
 
     Scaffold(
         topBar = {
@@ -241,7 +249,7 @@ private fun LoginScreen(viewModel: VendorViewModel, lang: String) {
 }
 
 fun statusLabel(status: OrderStatus, lang: String): String = when (status) {
-    OrderStatus.NEW -> VendorStrings.s("statusNew", lang)
+    OrderStatus.PLACED -> VendorStrings.s("statusNew", lang)
     OrderStatus.ACCEPTED -> VendorStrings.s("statusAccepted", lang)
     OrderStatus.PACKED -> VendorStrings.s("statusPacked", lang)
     OrderStatus.OUT_FOR_DELIVERY -> VendorStrings.s("statusOut", lang)
@@ -250,7 +258,7 @@ fun statusLabel(status: OrderStatus, lang: String): String = when (status) {
 }
 
 fun statusColor(status: OrderStatus): Color = when (status) {
-    OrderStatus.NEW -> NewOrderRed
+    OrderStatus.PLACED -> NewOrderRed
     OrderStatus.ACCEPTED -> Color(0xFF8A6D00)
     OrderStatus.PACKED -> Color(0xFF1565C0)
     OrderStatus.OUT_FOR_DELIVERY -> Color(0xFF6A1B9A)
@@ -378,7 +386,7 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
                             Spacer(Modifier.height(4.dp))
                             Text(PriceFormat.formatPaise(order.totalPaise), style = MaterialTheme.typography.titleMedium)
                             Text(formatTime(order.createdAt), style = MaterialTheme.typography.bodySmall)
-                            if (order.orderStatus == OrderStatus.NEW) {
+                            if (order.orderStatus == OrderStatus.PLACED) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     s("newOrder"),
@@ -454,7 +462,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         }
 
         when (current.orderStatus) {
-            OrderStatus.NEW -> {
+            OrderStatus.PLACED -> {
                 Button(onClick = { viewModel.acceptOrder(current) }, modifier = Modifier.fillMaxWidth()) {
                     Text(s("accept"))
                 }
