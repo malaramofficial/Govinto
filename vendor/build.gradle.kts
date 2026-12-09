@@ -33,6 +33,24 @@ android {
     // without creating a separate key for this app.
     val releaseKeystoreFile = file("${rootDir}/my-upload-key.jks")
     signingConfigs {
+        // Stable debug signing for the vendor app. Vendor CI decodes ONE
+        // stable debug keystore from the VENDOR_DEBUG_KEYSTORE_BASE64
+        // secret and exports VENDOR_DEBUG_KEYSTORE_PATH / _PASSWORD /
+        // _KEY_ALIAS / _KEY_PASSWORD (see .github/workflows/vendor.yml).
+        // That keystore's SHA-1 is registered in Firebase, so Google
+        // Sign-In works in CI debug builds — the default debug keystore is
+        // fresh on every CI runner, so its SHA-1 would change each build.
+        // Without those env vars the default debug keystore is used, so
+        // local Android Studio builds keep working unchanged.
+        getByName("debug") {
+            val debugKeystorePath = System.getenv("VENDOR_DEBUG_KEYSTORE_PATH")
+            if (!debugKeystorePath.isNullOrBlank()) {
+                storeFile = file(debugKeystorePath)
+                storePassword = System.getenv("VENDOR_DEBUG_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VENDOR_DEBUG_KEY_ALIAS") ?: "vendor-debug"
+                keyPassword = System.getenv("VENDOR_DEBUG_KEY_PASSWORD")
+            }
+        }
         create("release") {
             if (releaseKeystoreFile.exists()) {
                 storeFile = releaseKeystoreFile
@@ -43,6 +61,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             // Minify (R8) is ON. Rules are in vendor/proguard-rules.pro
             // (Room, Firebase, org.json, BuildConfig keeps). NOTE: Vendor CI
