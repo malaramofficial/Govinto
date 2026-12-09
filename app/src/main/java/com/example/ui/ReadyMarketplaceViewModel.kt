@@ -12,6 +12,7 @@ import com.example.data.CustomerOrder
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.SHOP_CATEGORIES
+import com.example.data.canonicalCategory
 import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.UserSession
@@ -52,7 +53,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val shops: StateFlow<List<Shop>> = repository.allShops.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory) { all, q, cat ->
         all.filter { shop ->
-            (cat == "All" || shop.category == cat) &&
+            // MJ-3: compare canonical categories so the typo'd "eloctronic"
+            // shop is found under the Electronics chip.
+            (cat == "All" || canonicalCategory(shop.category) == cat) &&
                 (q.isBlank() || listOf(shop.name, shop.area, shop.address, shop.category)
                     .any { it.contains(q, true) })
         }
@@ -67,11 +70,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     // ---- Cart + checkout ----
     val cart = MutableStateFlow(Cart())
+    /** MJ-4: set when the user adds from a second shop while the cart holds
+     * another shop's items — the UI asks before wiping the old cart. */
+    val pendingCartProduct = MutableStateFlow<ShopProduct?>(null)
     val checkoutOpen = MutableStateFlow(false)
     val checkoutName = MutableStateFlow("")
     val checkoutPhone = MutableStateFlow("")
     val checkoutAddress = MutableStateFlow("")
-    val paymentMethod = MutableStateFlow("COD") // "COD" or "UPI"
+    val paymentMethod = MutableStateFlow("COD") // COD only — UPI removed (MJ-1)
     val orderError = MutableStateFlow("")
     val orderSuccess = MutableStateFlow("")
     val placingOrder = MutableStateFlow(false)
@@ -190,11 +196,34 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     // ---- Cart ----
 
     fun addToCart(product: ShopProduct, qty: Int = 1) {
-        cart.value = cart.value.add(product, qty)
+        // A closed shop can be browsed but not ordered from (CR-5);
+        // placeOrder also refuses it server-side.
+        if (_selectedShop.value?.isOpen == false) return
+        val current = cart.value
+        if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
+            // MJ-4: never silently wipe the other shop's cart — ask first.
+            pendingCartProduct.value = product
+            return
+        }
+        cart.value = current.add(product, qty)
+    }
+
+    /** User confirmed: drop the old shop's cart and add the pending product. */
+    fun confirmCartSwitch() {
+        val product = pendingCartProduct.value ?: return
+        pendingCartProduct.value = null
+        cart.value = Cart().add(product, 1)
+    }
+
+    fun dismissCartSwitch() {
+        pendingCartProduct.value = null
     }
 
     fun setCartQty(productId: String, qty: Int) {
-        cart.value = cart.value.setQty(productId, qty)
+        // Cap the stepper at the product's stock (CR-5).
+        val product = shopProducts.value.find { it.productId == productId }
+        val capped = if (product != null && product.stock > 0) minOf(qty, product.stock) else qty
+        cart.value = cart.value.setQty(productId, capped)
     }
 
     fun removeFromCart(productId: String) {

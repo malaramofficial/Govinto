@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,6 +90,7 @@ import com.example.data.OrderStatus
 import com.example.data.PriceFormat
 import com.example.data.Shop
 import com.example.data.ShopProduct
+import com.example.data.canonicalCategory
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
@@ -166,7 +170,41 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     val screen by vm.screen.collectAsState()
     val selectedShop by vm.selectedShop.collectAsState()
     val checkoutOpen by vm.checkoutOpen.collectAsState()
+    val chatId by vm.chatId.collectAsState()
+    val pendingProduct by vm.pendingCartProduct.collectAsState()
     val hi = session.selectedLanguage == "hi"
+    // MJ-2: system back walks back one step (chat -> list, checkout -> shop,
+    // shop -> home) instead of exiting the app.
+    BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null) {
+        when {
+            chatId != null -> vm.closeChat()
+            checkoutOpen -> vm.closeCheckout()
+            selectedShop != null -> vm.closeShop()
+        }
+    }
+    // MJ-4: adding from a second shop asks before wiping the first cart.
+    if (pendingProduct != null) {
+        AlertDialog(
+            onDismissRequest = { vm.dismissCartSwitch() },
+            title = { Text(if (hi) "दूसरी दुकान का सामान" else "Items from another shop") },
+            text = {
+                Text(
+                    if (hi) "आपके कार्ट में दूसरी दुकान का सामान है। यह सामान जोड़ने पर पुराना कार्ट खाली हो जाएगा।"
+                    else "Your cart has items from another shop. Adding this will clear that cart."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.confirmCartSwitch() }) {
+                    Text(if (hi) "कार्ट खाली करके जोड़ें" else "Clear cart and add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissCartSwitch() }) {
+                    Text(if (hi) "रद्द करें" else "Cancel")
+                }
+            }
+        )
+    }
     Scaffold(bottomBar = { NavigationBar(containerColor = TrueWhite) {
         NavigationBarItem(selected = screen == "home", onClick = { vm.setScreen("home") }, icon = { Icon(Icons.Default.Home, null) }, label = { Text(if (hi) "दुकानें" else "Shops", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "orders", onClick = { vm.setScreen("orders") }, icon = { Icon(Icons.Default.ShoppingBag, null) }, label = { Text(if (hi) "ऑर्डर" else "Orders", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
@@ -185,20 +223,21 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
 
 // ---- Shops (Home) ----
 
-private fun shopCategoryLabel(c: String, hi: Boolean) = when (c) {
+private fun shopCategoryLabel(c: String, hi: Boolean) = when (canonicalCategory(c)) {
     "All" -> if (hi) "सभी" else "All"
     "Grocery" -> if (hi) "किराना" else "Grocery"
     "Vegetables" -> if (hi) "सब्ज़ी" else "Vegetables"
     "General Store" -> if (hi) "जनरल स्टोर" else "General Store"
     "Pharmacy" -> if (hi) "दवाखाना" else "Pharmacy"
     "Bakery" -> if (hi) "बेकरी" else "Bakery"
+    "Electronics" -> if (hi) "इलेक्ट्रॉनिक्स" else "Electronics"
     "Other" -> if (hi) "अन्य" else "Other"
     else -> c
 }
 
-private fun shopCategoryEmoji(c: String) = when (c) {
+private fun shopCategoryEmoji(c: String) = when (canonicalCategory(c)) {
     "Grocery" -> "🛒"; "Vegetables" -> "🥦"; "General Store" -> "🏪"
-    "Pharmacy" -> "💊"; "Bakery" -> "🍞"; else -> "🏬"
+    "Pharmacy" -> "💊"; "Bakery" -> "🍞"; "Electronics" -> "🔌"; else -> "🏬"
 }
 
 @Composable
@@ -264,6 +303,14 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             Text(
                 if (shop.isOpen) if (hi) "खुली है" else "Open" else if (hi) "बंद है" else "Closed",
                 color = if (shop.isOpen) TrustBlue700 else Slate600, fontWeight = FontWeight.Bold, fontSize = 12.sp
+            )
+        }
+        if (!shop.isOpen) {
+            // CR-5: a closed shop can be browsed but not ordered from.
+            Text(
+                if (hi) "दुकान अभी बंद है — सामान देख सकते हैं, ऑर्डर नहीं होगा।" else "This shop is closed right now — you can browse, but cannot order.",
+                color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
             )
         }
         if (products.isEmpty()) {
@@ -338,7 +385,6 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     val name by vm.checkoutName.collectAsState()
     val phone by vm.checkoutPhone.collectAsState()
     val address by vm.checkoutAddress.collectAsState()
-    val payment by vm.paymentMethod.collectAsState()
     val error by vm.orderError.collectAsState()
     val placing by vm.placingOrder.collectAsState()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
@@ -377,10 +423,10 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         Spacer(Modifier.height(14.dp))
         Text(if (hi) "भुगतान" else "Payment", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = payment == "COD", onClick = { if (!placing) vm.paymentMethod.value = "COD" }, label = { Text(if (hi) "नकद (COD)" else "Cash (COD)") })
-            FilterChip(selected = payment == "UPI", onClick = { if (!placing) vm.paymentMethod.value = "UPI" }, label = { Text("UPI") })
-        }
+        // MJ-1: COD only. The UPI chip was removed — it collected no payment
+        // and stored the order as "paid by UPI" with no money moved.
+        FilterChip(selected = true, onClick = { }, label = { Text(if (hi) "नकद (COD)" else "Cash (COD)") })
+        Text(if (hi) "डिलीवरी पर नकद भुगतान करें" else "Pay in cash on delivery", color = Slate600, fontSize = 12.sp)
         if (error.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(14.dp))
         Button(onClick = { vm.placeOrder() }, enabled = !placing, modifier = Modifier.fillMaxWidth().height(54.dp)) {
@@ -397,12 +443,12 @@ private fun orderStatusLabel(status: OrderStatus, hi: Boolean) = when (status) {
     OrderStatus.PLACED -> if (hi) "ऑर्डर मिला" else "Placed"
     OrderStatus.ACCEPTED -> if (hi) "स्वीकार हुआ" else "Accepted"
     OrderStatus.PACKED -> if (hi) "पैक हो गया" else "Packed"
-    OrderStatus.PICKED_UP -> if (hi) "निकल गया" else "Picked up"
+    OrderStatus.OUT_FOR_DELIVERY -> if (hi) "निकल गया" else "Out for delivery"
     OrderStatus.DELIVERED -> if (hi) "पहुँच गया" else "Delivered"
     OrderStatus.CANCELLED -> if (hi) "रद्द हुआ" else "Cancelled"
 }
 
-private val ORDER_STEPS = listOf(OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.PACKED, OrderStatus.PICKED_UP, OrderStatus.DELIVERED)
+private val ORDER_STEPS = listOf(OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
 
 private fun formatOrderTime(createdAt: Long): String =
     SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN")).format(Date(createdAt))
@@ -455,7 +501,7 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            // Status steps: placed -> accepted -> packed -> picked_up -> delivered
+            // Status steps: placed -> accepted -> packed -> out_for_delivery -> delivered
             if (status == OrderStatus.CANCELLED) {
                 Text("✕ ${orderStatusLabel(status, hi)}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             } else {
