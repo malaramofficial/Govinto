@@ -126,9 +126,11 @@ class GoVintoRepository(
         return orders.size
     }
 
-    /** Cancels my own order (only PLACED/ACCEPTED can be cancelled — see OrderStatus). */
+    /** Cancels my own order. The customer may cancel only PLACED/ACCEPTED
+     * orders (CR-1/CR-2: the rules enforce the same — a packed order, or one
+     * already out for delivery, can no longer be cancelled by the customer). */
     suspend fun cancelOrder(order: CustomerOrder) {
-        require(order.statusEnum.canTransitionTo(OrderStatus.CANCELLED)) {
+        require(order.statusEnum == OrderStatus.PLACED || order.statusEnum == OrderStatus.ACCEPTED) {
             "This order can no longer be cancelled"
         }
         shops.updateOrderStatus(order.orderId, OrderStatus.CANCELLED)

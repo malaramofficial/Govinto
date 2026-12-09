@@ -40,6 +40,12 @@ class ShopService {
      * Places an order from the cart. The customer must be signed in (Google).
      * Pickup/delivery OTPs are generated here so the customer can show them
      * to the shop/rider; the shop advances the status (vendor app).
+     *
+     * CR-5 fix: the whole placement runs in ONE Firestore transaction that
+     * re-reads the shop and every product from the server — a closed shop
+     * cannot be ordered from, stock is checked AND decremented, and the
+     * price charged is the server price, never the cached cart price.
+     * Payment is COD only (MJ-1): the UPI option collected no payment.
      */
     suspend fun placeOrder(
         cart: Cart,
@@ -52,38 +58,81 @@ class ShopService {
         val user = auth.currentUser ?: error("Google login required")
         require(cart.items.isNotEmpty()) { "Cart is empty" }
         require(cart.shopId == shop.shopId) { "Cart belongs to a different shop" }
-        require(paymentMethod == "COD" || paymentMethod == "UPI") { "Payment must be COD or UPI" }
+        require(paymentMethod == "COD") { "Only Cash on Delivery is available right now" }
 
         val doc = ordersCollection.document()
-        val items = cart.toOrderItems()
-        val subtotal = cart.subtotalPaise()
-        val deliveryFee = cart.deliveryFeePaise()
         val createdAt = System.currentTimeMillis()
-        val data = hashMapOf<String, Any>(
-            "shopId" to shop.shopId,
-            "shopName" to shop.name,
-            "customerUid" to user.uid,
-            "customerName" to customerName,
-            "customerPhone" to customerPhone,
-            "customerAddress" to customerAddress,
-            "items" to items.map {
-                mapOf(
-                    "productId" to it.productId,
-                    "name" to it.name,
-                    "qty" to it.qty,
-                    "pricePaise" to it.pricePaise
+        val shopRef = shopsCollection.document(shop.shopId)
+
+        val placed = firestore.runTransaction { tx ->
+            val shopSnap = tx.get(shopRef)
+            require(shopSnap.exists()) { "Shop not found" }
+            require(shopSnap.getBoolean("isOpen") ?: true) { "Shop is closed right now" }
+
+            var subtotal = 0L
+            val items = cart.items.map { cartItem ->
+                val productRef = shopRef.collection("products").document(cartItem.product.productId)
+                val snap = tx.get(productRef)
+                require(snap.exists()) { "Product no longer available" }
+                require(snap.getBoolean("isAvailable") ?: true) { "Product is not available" }
+                val stock = snap.getLong("stockQty") ?: snap.getLong("stock") ?: 0L
+                require(stock >= cartItem.qty) {
+                    "Only $stock left in stock for ${snap.getString("nameEn").orEmpty()}"
+                }
+                // Server price wins — never trust the cached cart price.
+                val pricePaise = snap.getLong("pricePaise") ?: 0L
+                tx.update(
+                    productRef, mapOf(
+                        "stockQty" to stock - cartItem.qty,
+                        "updatedAt" to createdAt
+                    )
                 )
-            },
-            "subtotalPaise" to subtotal,
-            "deliveryFeePaise" to deliveryFee,
-            "totalPaise" to (subtotal + deliveryFee),
-            "paymentMethod" to paymentMethod,
-            "status" to OrderStatus.PLACED.name,
-            "pickupOtp" to generateOtp(),
-            "deliveryOtp" to generateOtp(),
-            "createdAt" to createdAt
-        )
-        doc.set(data).await()
+                subtotal += pricePaise * cartItem.qty
+                OrderItem(
+                    productId = cartItem.product.productId,
+                    nameEn = snap.getString("nameEn").orEmpty(),
+                    nameHi = snap.getString("nameHi").orEmpty(),
+                    quantity = cartItem.qty,
+                    unit = snap.getString("unit").orEmpty(),
+                    pricePaise = pricePaise
+                )
+            }
+            val deliveryFee = deliveryFeeFor(subtotal)
+            val pickupOtp = generateOtp()
+            val deliveryOtp = generateOtp()
+            val data = hashMapOf<String, Any>(
+                "shopId" to shop.shopId,
+                "shopName" to shop.name,
+                "shopNameEn" to shop.name,
+                "shopNameHi" to "",
+                "customerUid" to user.uid,
+                "customerName" to customerName,
+                "customerPhone" to customerPhone,
+                "customerAddress" to customerAddress,
+                "deliveryAddress" to customerAddress,
+                "items" to items.map {
+                    mapOf(
+                        "productId" to it.productId,
+                        "nameEn" to it.nameEn,
+                        "nameHi" to it.nameHi,
+                        "quantity" to it.quantity,
+                        "unit" to it.unit,
+                        "pricePaise" to it.pricePaise
+                    )
+                },
+                "subtotalPaise" to subtotal,
+                "deliveryFeePaise" to deliveryFee,
+                "totalPaise" to (subtotal + deliveryFee),
+                "paymentMethod" to "COD",
+                "status" to OrderStatus.PLACED.name,
+                "pickupOtp" to pickupOtp,
+                "deliveryOtp" to deliveryOtp,
+                "createdAt" to createdAt
+            )
+            tx.set(doc, data)
+            PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp)
+        }.await()
+
         return CustomerOrder(
             orderId = doc.id,
             shopId = shop.shopId,
@@ -92,17 +141,26 @@ class ShopService {
             customerName = customerName,
             customerPhone = customerPhone,
             customerAddress = customerAddress,
-            itemsJson = items.toItemsJson(),
-            subtotalPaise = subtotal,
-            deliveryFeePaise = deliveryFee,
-            totalPaise = subtotal + deliveryFee,
-            paymentMethod = paymentMethod,
+            itemsJson = placed.items.toItemsJson(),
+            subtotalPaise = placed.subtotal,
+            deliveryFeePaise = placed.deliveryFee,
+            totalPaise = placed.subtotal + placed.deliveryFee,
+            paymentMethod = "COD",
             status = OrderStatus.PLACED.name,
-            pickupOtp = data["pickupOtp"] as String,
-            deliveryOtp = data["deliveryOtp"] as String,
+            pickupOtp = placed.pickupOtp,
+            deliveryOtp = placed.deliveryOtp,
             createdAt = createdAt
         )
     }
+
+    /** What a successful transactional placeOrder returns (incl. the OTPs). */
+    private data class PlacedOrder(
+        val items: List<OrderItem>,
+        val subtotal: Long,
+        val deliveryFee: Long,
+        val pickupOtp: String,
+        val deliveryOtp: String
+    )
 
     /** All orders of the signed-in customer, newest first. */
     suspend fun fetchMyOrders(): List<CustomerOrder> {
@@ -166,21 +224,28 @@ name = doc.getString("nameEn") ?: doc.getString("name") ?: doc.getString("nameHi
     private fun documentToOrder(doc: DocumentSnapshot): CustomerOrder {
         val rawItems = (doc.get("items") as? List<Map<String, Any>>).orEmpty()
         val items = rawItems.map {
+            // Canonical keys (CR-3): nameEn/nameHi/quantity/unit.
+            // Legacy fallback: orders written before the fix used name/qty.
             OrderItem(
                 productId = it["productId"] as? String ?: "",
-                name = it["name"] as? String ?: "",
-                qty = (it["qty"] as? Long)?.toInt() ?: 0,
-                pricePaise = (it["pricePaise"] as? Long) ?: 0L
+                nameEn = (it["nameEn"] as? String).orEmpty()
+                    .ifBlank { it["name"] as? String ?: "" },
+                nameHi = it["nameHi"] as? String ?: "",
+                quantity = (it["quantity"] as? Number)?.toInt()
+                    ?: (it["qty"] as? Number)?.toInt() ?: 0,
+                unit = it["unit"] as? String ?: "",
+                pricePaise = (it["pricePaise"] as? Number)?.toLong() ?: 0L
             )
         }
         return CustomerOrder(
             orderId = doc.id,
             shopId = doc.getString("shopId").orEmpty(),
-            shopName = doc.getString("shopName").orEmpty(),
+            // Canonical header keys; fall back to the legacy single fields.
+            shopName = doc.getString("shopNameEn") ?: doc.getString("shopName").orEmpty(),
             customerUid = doc.getString("customerUid").orEmpty(),
             customerName = doc.getString("customerName").orEmpty(),
             customerPhone = doc.getString("customerPhone").orEmpty(),
-            customerAddress = doc.getString("customerAddress").orEmpty(),
+            customerAddress = doc.getString("deliveryAddress") ?: doc.getString("customerAddress").orEmpty(),
             itemsJson = items.toItemsJson(),
             subtotalPaise = doc.getLong("subtotalPaise") ?: 0L,
             deliveryFeePaise = doc.getLong("deliveryFeePaise") ?: 0L,
