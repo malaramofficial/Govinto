@@ -3,8 +3,6 @@ package com.example.vendor.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import org.json.JSONArray
-import org.json.JSONObject
 
 @Entity(tableName = "user_session")
 data class UserSession(
@@ -69,39 +67,213 @@ data class OrderItem(
     val totalPaise: Long get() = pricePaise * quantity
 }
 
-/** JSON encode/decode for the order-items list cached in Room (itemsJson). */
+/**
+ * JSON encode/decode for the order-items list cached in Room (itemsJson).
+ *
+ * Pure Kotlin — deliberately NOT org.json: org.json is part of the Android
+ * framework, so in plain JVM unit tests its methods are stubs that throw
+ * RuntimeException("Stub!"). That broke the order-summary tests (encode
+ * threw at the test's encode call) and made decode silently return an
+ * empty list on the JVM. This implementation behaves identically on device
+ * and on the JVM; decode stays lenient (malformed JSON -> empty list).
+ */
 object OrderItemsJson {
     fun encode(items: List<OrderItem>): String {
-        val arr = JSONArray()
-        for (item in items) {
-            arr.put(
-                JSONObject().apply {
-                    put("nameEn", item.nameEn)
-                    put("nameHi", item.nameHi)
-                    put("pricePaise", item.pricePaise)
-                    put("quantity", item.quantity)
-                    put("unit", item.unit)
-                }
-            )
+        val sb = StringBuilder()
+        sb.append('[')
+        for ((index, item) in items.withIndex()) {
+            if (index > 0) sb.append(',')
+            sb.append('{')
+            sb.append("\"nameEn\":").append(jsonString(item.nameEn)).append(',')
+            sb.append("\"nameHi\":").append(jsonString(item.nameHi)).append(',')
+            sb.append("\"pricePaise\":").append(item.pricePaise).append(',')
+            sb.append("\"quantity\":").append(item.quantity).append(',')
+            sb.append("\"unit\":").append(jsonString(item.unit))
+            sb.append('}')
         }
-        return arr.toString()
+        sb.append(']')
+        return sb.toString()
     }
 
     fun decode(json: String): List<OrderItem> {
         if (json.isBlank()) return emptyList()
         return runCatching {
-            val arr = JSONArray(json)
-            List(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
+            val parsed = JsonParser(json).parseValue()
+            val arr = parsed as? List<*> ?: return emptyList()
+            arr.mapNotNull { element ->
+                val o = element as? Map<*, *> ?: return@mapNotNull null
                 OrderItem(
-                    nameEn = o.optString("nameEn"),
-                    nameHi = o.optString("nameHi"),
-                    pricePaise = o.optLong("pricePaise"),
-                    quantity = o.optInt("quantity", 1),
-                    unit = o.optString("unit")
+                    nameEn = o["nameEn"] as? String ?: "",
+                    nameHi = o["nameHi"] as? String ?: "",
+                    pricePaise = (o["pricePaise"] as? Number)?.toLong() ?: 0L,
+                    quantity = (o["quantity"] as? Number)?.toInt() ?: 1,
+                    unit = o["unit"] as? String ?: ""
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun jsonString(value: String): String {
+        val sb = StringBuilder()
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                '\b' -> sb.append("\\b")
+                '' -> sb.append("\\f")
+                else -> {
+                    if (ch < ' ') {
+                        sb.append("\\u")
+                        sb.append(HEX_DIGITS[(ch.code shr 12) and 0xF])
+                        sb.append(HEX_DIGITS[(ch.code shr 8) and 0xF])
+                        sb.append(HEX_DIGITS[(ch.code shr 4) and 0xF])
+                        sb.append(HEX_DIGITS[ch.code and 0xF])
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
+    }
+
+    private const val HEX_DIGITS = "0123456789abcdef"
+
+    /** Minimal JSON parser: objects, arrays, strings, numbers, true/false/null. */
+    private class JsonParser(private val input: String) {
+        private var pos = 0
+
+        fun parseValue(): Any? {
+            skipWhitespace()
+            return when (peek()) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't' -> {
+                    expect("true")
+                    true
+                }
+                'f' -> {
+                    expect("false")
+                    false
+                }
+                'n' -> {
+                    expect("null")
+                    null
+                }
+                else -> parseNumber()
+            }
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            expectChar('{')
+            val map = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (peek() == '}') {
+                pos++
+                return map
+            }
+            while (true) {
+                skipWhitespace()
+                val key = parseString()
+                skipWhitespace()
+                expectChar(':')
+                map[key] = parseValue()
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> pos++
+                    '}' -> {
+                        pos++
+                        return map
+                    }
+                    else -> error("Expected ',' or '}' in object")
+                }
+            }
+        }
+
+        private fun parseArray(): List<Any?> {
+            expectChar('[')
+            val list = ArrayList<Any?>()
+            skipWhitespace()
+            if (peek() == ']') {
+                pos++
+                return list
+            }
+            while (true) {
+                list.add(parseValue())
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        return list
+                    }
+                    else -> error("Expected ',' or ']' in array")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            expectChar('"')
+            val sb = StringBuilder()
+            while (true) {
+                if (pos >= input.length) error("Unterminated string")
+                val ch = input[pos++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (pos >= input.length) error("Unterminated escape")
+                        when (val esc = input[pos++]) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > input.length) error("Bad unicode escape")
+                                val hex = input.substring(pos, pos + 4)
+                                pos += 4
+                                sb.append(hex.toInt(16).toChar())
+                            }
+                            else -> error("Bad escape sequence")
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+        }
+
+        private fun parseNumber(): Number {
+            val start = pos
+            while (pos < input.length && (input[pos].isDigit() || input[pos] == '-' || input[pos] == '+' || input[pos] == '.' || input[pos] == 'e' || input[pos] == 'E')) pos++
+            val text = input.substring(start, pos)
+            return text.toLongOrNull() ?: text.toDoubleOrNull() ?: error("Bad number: $text")
+        }
+
+        private fun skipWhitespace() {
+            while (pos < input.length && input[pos].isWhitespace()) pos++
+        }
+
+        private fun peek(): Char = if (pos < input.length) input[pos] else ' '
+
+        private fun expect(literal: String) {
+            if (!input.startsWith(literal, pos)) error("Expected '$literal'")
+            pos += literal.length
+        }
+
+        private fun expectChar(ch: Char) {
+            skipWhitespace()
+            if (peek() != ch) error("Expected '$ch'")
+            pos++
+        }
     }
 }
 
