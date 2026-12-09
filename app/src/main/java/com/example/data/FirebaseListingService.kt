@@ -27,7 +27,7 @@ class FirebaseListingService {
             "category" to listing.category,
             "titleEn" to listing.titleEn,
             "titleHi" to listing.titleHi,
-            "price" to listing.price,
+            "pricePaise" to listing.pricePaise,
             "descEn" to listing.descEn,
             "descHi" to listing.descHi,
             "sellerNameEn" to listing.sellerNameEn,
@@ -40,7 +40,7 @@ class FirebaseListingService {
         doc.set(data).await()
 
         return listing.copy(
-            id = stableLocalId(doc.id),
+            id = 0,
             cloudId = doc.id,
             ownerUid = user.uid,
             customImageUri = imageUrl,
@@ -48,9 +48,19 @@ class FirebaseListingService {
         )
     }
 
-    suspend fun fetchListings(): List<Listing> {
+    /**
+     * Latest listings first, at most [pageSize] at a time. Pass the smallest
+     * createdAt from the previous page as [afterCreatedAt] for the next page.
+     * (Two listings sharing the exact same createdAt millisecond can be skipped
+     * at a page boundary; createdAt is millisecond-precision so this is rare.)
+     */
+    suspend fun fetchListings(afterCreatedAt: Long? = null, pageSize: Long = 50): List<Listing> {
         val currentUid = auth.currentUser?.uid.orEmpty()
-        val snapshot = listingsCollection.orderBy("createdAt", Query.Direction.DESCENDING).get().await()
+        var query = listingsCollection.orderBy("createdAt", Query.Direction.DESCENDING).limit(pageSize)
+        if (afterCreatedAt != null) {
+            query = query.startAfter(afterCreatedAt)
+        }
+        val snapshot = query.get().await()
         return snapshot.documents.map { documentToListing(it, currentUid) }
     }
 
@@ -66,28 +76,30 @@ class FirebaseListingService {
 
     private fun documentToListing(doc: DocumentSnapshot, currentUid: String): Listing {
         val ownerUid = doc.getString("ownerUid").orEmpty()
+        // New docs store pricePaise (Long). Old docs stored price as a String ("750").
+        val pricePaise = if (doc.contains("pricePaise")) {
+            doc.getLong("pricePaise") ?: 0L
+        } else {
+            PriceFormat.legacyToPaise(doc.get("price"))
+        }
         return Listing(
-            id = stableLocalId(doc.id),
+            id = 0,
             cloudId = doc.id,
             ownerUid = ownerUid,
             category = doc.getString("category").orEmpty(),
             titleEn = doc.getString("titleEn").orEmpty(),
             titleHi = doc.getString("titleHi").orEmpty(),
-            price = doc.getString("price").orEmpty(),
+            pricePaise = pricePaise,
             descEn = doc.getString("descEn").orEmpty(),
             descHi = doc.getString("descHi").orEmpty(),
             sellerNameEn = doc.getString("sellerNameEn").orEmpty(),
             sellerNameHi = doc.getString("sellerNameHi").orEmpty(),
-            sellerRating = (doc.getDouble("sellerRating") ?: 5.0).toFloat(),
+            // 0.0 means "no rating yet" — never invent a 5.0 for a new seller.
+            sellerRating = (doc.getDouble("sellerRating") ?: 0.0).toFloat(),
             isSold = doc.getBoolean("isSold") ?: false,
             isUploadedByUser = ownerUid == currentUid,
             customImageUri = doc.getString("imageUrl").orEmpty(),
             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
         )
-    }
-
-    private fun stableLocalId(cloudId: String): Int {
-        val value = cloudId.hashCode() and Int.MAX_VALUE
-        return if (value == 0) 1 else value
     }
 }
