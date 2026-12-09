@@ -1,9 +1,19 @@
 rules_version = '2';
 
-// GoVinto Firestore security rules. Deploy with:
+// GoVinto Firestore security rules — CANONICAL copy (CR-2 / CR-4 fix).
+// This file MUST be identical on every branch (customer branch
+// feature/shop-ordering and vendor branch feature/govinto-vendor-app).
+// Deploy ONCE with:
 //   firebase deploy --only firestore:rules
-// (Firebase project: govinto-3b4ca — see README. Deploying these rules is a
-// console step; until then the rules in the Firebase console apply.)
+// (Firebase project: govinto-3b4ca). Until it is deployed, the rules in the
+// Firebase console apply — if orders fail or chat shows PERMISSION_DENIED,
+// check the console copy first (see CR-6 in the audit).
+//
+// ONE order contract, both apps, UPPERCASE statuses:
+//   PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED
+//   PLACED / ACCEPTED / PACKED -> CANCELLED
+// Shop identity: the shop document id IS the owner's uid
+// (vendor app writes shops/{uid}); a shop's ownerUid must match it.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -16,8 +26,9 @@ service cloud.firestore {
       return chat.buyerUid == request.auth.uid || chat.sellerUid == request.auth.uid;
     }
 
-    function shopOwnerUid(shopId) {
-      return get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid;
+    function isShopOwner(shopId) {
+      let shop = get(/databases/$(database)/documents/shops/$(shopId)).data;
+      return shop.ownerUid == request.auth.uid;
     }
 
     // Listings (old pre-loved marketplace): kept for existing data and chat.
@@ -32,42 +43,51 @@ service cloud.firestore {
     }
 
     // Shops: anyone may read; only a signed-in user may create a shop under
-    // their own uid, and only the owner may update or delete it. (Shop
-    // onboarding is done by the vendor app / console for now.)
+    // their own uid, and only the owner may update it. Nobody may delete a
+    // shop (deleting would orphan its products and orders).
     match /shops/{shopId} {
       allow read: if true;
       allow create: if isSignedIn()
+        && shopId == request.auth.uid
         && request.resource.data.ownerUid == request.auth.uid;
-      allow update, delete: if isSignedIn()
-        && resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && shopId == request.auth.uid
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if false;
 
       // Products: anyone may read the catalogue; only the shop owner may
       // create, update or delete products.
       match /products/{productId} {
         allow read: if true;
         allow create, update, delete: if isSignedIn()
-          && shopOwnerUid(shopId) == request.auth.uid;
+          && isShopOwner(shopId);
       }
     }
 
     // Orders: the customer who placed the order and the shop owner may read
     // it. A signed-in customer may create an order for themselves, starting
-    // at status "placed". The shop owner may update it (advance the status:
-    // placed -> accepted -> packed -> picked_up -> delivered). The customer
-    // may only cancel their own order (placed/accepted -> cancelled, and
-    // only the status field may change). Nobody may delete an order.
+    // at status "PLACED" (UPPERCASE — the code writes OrderStatus.PLACED.name).
+    // The shop owner may update only the status flow fields (status, OTPs,
+    // rider name, updatedAt). The customer may only cancel their own order
+    // (PLACED/ACCEPTED -> CANCELLED, and only the status field may change).
+    // Nobody may delete an order.
     match /orders/{orderId} {
       allow read: if isSignedIn()
         && (resource.data.customerUid == request.auth.uid
-          || shopOwnerUid(resource.data.shopId) == request.auth.uid);
+          || isShopOwner(resource.data.shopId));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
-        && request.resource.data.status == "placed";
+        && request.resource.data.status == "PLACED"
+        && request.resource.data.shopId is string
+        && request.resource.data.items is list;
       allow update: if isSignedIn() && (
-        shopOwnerUid(resource.data.shopId) == request.auth.uid
+        (isShopOwner(resource.data.shopId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "pickupOtp", "deliveryOtp", "riderName", "updatedAt"]))
         || (resource.data.customerUid == request.auth.uid
-          && request.resource.data.status == "cancelled"
-          && (resource.data.status == "placed" || resource.data.status == "accepted")
+          && request.resource.data.status == "CANCELLED"
+          && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
           && request.resource.data.diff(resource.data).affectedKeys() == ["status"].toSet())
       );
       allow delete: if false;
