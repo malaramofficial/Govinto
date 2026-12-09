@@ -1,0 +1,88 @@
+# GoVinto Vendor — दुकानदार ऐप
+
+**GoVinto Vendor** — दुकानदारों के लिए अलग ऐप। ग्राहक वाला GoVinto ऐप (`app/` module) सिर्फ खरीदारी के लिए है; यह `vendor/` module सिर्फ दुकानदार के लिए है: अपनी दुकान रजिस्टर करें, सामान जोड़ें, ऑर्डर स्वीकार करें, पैक करें, राइडर को दें और डिलीवर करें।
+
+> यह module `malaramofficial/Govinto` repo के अंदर है क्योंकि नया अलग repo (`Govinto-Vendor`) GitHub App से बनाया नहीं जा सका (403 — integration को repo create करने की permission नहीं है)। जब कभी अलग repo बनाना हो, तो यही `vendor/` module वहाँ ले जाया जा सकता है।
+
+## Features
+
+- **Google Sign-In ही** — कोई manual login नहीं (customer app जैसा ही Credential Manager flow)
+- **मेरी दुकान** — नाम (Hindi + English), मालिक, मोबाइल, इलाका, पता, कैटेगरी, खुली/बंद
+- **सामान** — Hindi + English नाम, कीमत (paise में, ₹99.50 सही रहता है), इकाई, स्टॉक, फोटो (Cloudinary), उपलब्ध on/off
+- **लाइव ऑर्डर** — ऐप खुला हो तो नया ऑर्डर तुरंत दिखता है (Firestore listener), नए ऑर्डर पर badge + banner
+- **ऑर्डर flow** — नया → स्वीकार करें (पिकअप OTP बनता है) → पैक कर दिया (डिलीवरी OTP बनता है) → राइडर को दें (पिकअप OTP डालकर) → डिलीवर हो गया (डिलीवरी OTP डालकर)
+- **WhatsApp** — ऑर्डर का सारांश `wa.me` लिंक से ग्राहक को भेजा जा सकता है (OTP मैसेज में नहीं जाते — OTP राइडर/ग्राहक से आमने-सामने verify होते हैं)
+- **Room cache** — दुकान, सामान और ऑर्डर offline भी दिखते हैं; Firestore ही source of truth है
+
+## Tech
+
+- Kotlin + Jetpack Compose (Material 3), AGP 9.1.1, Kotlin 2.2.10, Compose BOM 2025.12.01, KSP 2.3.6 — customer app (`app/`) जैसा ही stack
+- Firebase Auth (Google Sign-In) + Firestore (`shops`, `shops/{shopId}/products`, `orders`) — project **`govinto-3b4ca`**
+- Room v1 (UserSession, Shop, ShopProduct, VendorOrder)
+- Cloudinary (unsigned preset से फोटो upload — वही cloud/preset, `govinto/vendor/products` folder)
+- GitHub Actions CI (`.github/workflows/vendor.yml`) — हर push/PR पर unit tests + debug APK
+
+## Setup
+
+**Prerequisites:** [Android Studio](https://developer.android.com/studio) (JDK 17)
+
+1. Android Studio में project खोलें।
+2. **Firebase में vendor app रजिस्टर करें (ज़रूरी — पहले एक बार):** `vendor/google-services.json` में अभी placeholder values हैं — असली API key और app id नहीं हैं, क्योंकि Firebase console से ही मिलते हैं। Firebase console (project `govinto-3b4ca`) में Android app add करें:
+   - Package name: **`com.aistudio.govinto.vendor`**
+   - SHA-1: अपने upload/debug keystore का SHA-1 डालें (Google Sign-In के लिए ज़रूरी)
+   - फिर वहाँ से `google-services.json` डाउनलोड करके `vendor/google-services.json` को replace करें।
+   - जब तक यह नहीं होता, app build हो जाएगी पर Firebase login काम नहीं करेगा।
+3. Firebase console में Google provider **enabled** रखें, और Firestore rules deploy करें:
+   ```bash
+   firebase deploy --only firestore:rules
+   ```
+   Rules repo के `firestore.rules` में हैं: दुकान सब पढ़ सकते हैं, पर बनाना/बदलना सिर्फ मालिक कर सकता है; products सिर्फ उसी दुकान का मालिक बदल सकता है; orders सिर्फ उस ऑर्डर का ग्राहक या दुकानदार पढ़/बदल सकता है।
+4. Cloudinary: upload preset **`govinto_upload`** unsigned है — Cloudinary dashboard में उस पर restrictions लगाएँ (folder `govinto/vendor/products`, सिर्फ image, max size)। Cloud name/preset code में hardcoded नहीं हैं; `gradle.properties` या `local.properties` में override कर सकते हैं:
+   ```properties
+   CLOUDINARY_CLOUD_NAME=dsnetrfzy
+   CLOUDINARY_UPLOAD_PRESET=govinto_upload
+   ```
+
+## Build
+
+```bash
+./gradlew :vendor:testDebugUnitTest   # unit tests
+./gradlew :vendor:assembleDebug       # debug APK
+./gradlew :vendor:assembleRelease     # release APK (अपना keystore चाहिए)
+```
+
+Release signing: keystore `my-upload-key.jks` repo में **नहीं** है (और कभी commit नहीं करना)। Vendor app के लिए customer app वाला keystore reuse न करें — इस applicationId के लिए अलग upload key बनाएँ। Local release build में keystore न हो तो debug key से sign होकर build हो जाती है, fail नहीं होती।
+
+## दुकानदार कैसे शुरू करें
+
+1. Vendor app install करके Google से लॉगिन करें।
+2. **मेरी दुकान** में दुकान का नाम, मोबाइल, इलाका, पता, कैटेगरी भरें और सेव करें। दुकान खुली रखें (बंद दुकान के नए ऑर्डर ग्राहकों को नहीं दिखेंगे)।
+3. **सामान** में products जोड़ें — नाम (हिंदी में भी), कीमत, इकाई, स्टॉक, फोटो।
+4. ग्राहक GoVinto customer app से ऑर्डर करेगा — ऑर्डर **ऐप खुला हो तो तुरंत** Orders tab में दिखेगा, नए ऑर्डर पर badge लगेगा।
+
+## ऑर्डर flow
+
+```
+नया (NEW)
+  → स्वीकार करें (ACCEPTED) — पिकअप OTP बनता है, दुकानदार को दिखता है
+  → पैक कर दिया (PACKED) — डिलीवरी OTP बनता है, दुकानदार को दिखता है
+  → राइडर को दें (OUT_FOR_DELIVERY) — राइडर का नाम + पिकअप OTP डालकर
+  → डिलीवर हो गया (DELIVERED) — ग्राहक से डिलीवरी OTP पूछकर डालें
+किसी भी step से पहले रद्द (CANCELLED) किया जा सकता है — डिलीवरी के बाद नहीं।
+```
+
+गलत OTP डालने पर step आगे नहीं बढ़ता — सही OTP पूछकर ही आगे बढ़ें।
+
+## Tests
+
+- `OrderLogicTest` — ऑर्डर total (paise सही), status transitions (skip/backwards reject, cancel सिर्फ delivery से पहले), OTP 4-digit, WhatsApp लिंक, summary में OTP नहीं
+- `PriceFormatTest` — कीमत paise में format/parse (₹750, ₹99.50, गलत input reject)
+
+## Limitations (जानबूझकर)
+
+- **ऐप बंद हो तो कोई notification नहीं आता।** नया ऑर्डर सिर्फ तब तुरंत दिखता है जब ऐप खुला हो। बंद ऐप पर push notification के लिए **Firebase Cloud Messaging (FCM)** चाहिए — यह इस pass में नहीं बना है। पहला version live in-app alert + WhatsApp order message से काम चलाता है।
+- Release build में minify (R8) बंद है — पहले एक real release build verify करके ही on करना है।
+- Source package `com.example.vendor` है (applicationId `com.aistudio.govinto.vendor` सही है)। Package move Android Studio में Refactor → Rename से करना है, जहाँ build तुरंत verify हो सके।
+- Product photo अभी सिर्फ gallery से चुनी जाती है — camera से सीधे फोटो लेना अभी नहीं जोड़ा गया है (FileProvider manifest में तैयार है)।
+- Launcher icon अभी system default है — असली icon बाद में डालना है।
+- Rider app अभी नहीं है — राइडर का नाम दुकानदार हाथ से डालता है, और OTP दुकानदार ही verify करता है।
