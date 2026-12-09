@@ -2,8 +2,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.devtools.ksp)
-    alias(libs.plugins.roborazzi)
-    alias(libs.plugins.secrets)
     alias(libs.plugins.google.services)
 }
 
@@ -17,27 +15,53 @@ android {
         versionCode = 2
         versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Cloudinary values come from gradle.properties / local.properties / env,
+        // never from hardcoded source. The defaults below keep existing builds
+        // working; restrict the unsigned upload preset in the Cloudinary
+        // dashboard (see README) because anyone with the preset can upload.
+        val cloudinaryCloudName: String = (project.findProperty("CLOUDINARY_CLOUD_NAME") as String?)
+            ?: System.getenv("CLOUDINARY_CLOUD_NAME") ?: "dsnetrfzy"
+        val cloudinaryUploadPreset: String = (project.findProperty("CLOUDINARY_UPLOAD_PRESET") as String?)
+            ?: System.getenv("CLOUDINARY_UPLOAD_PRESET") ?: "govinto_upload"
+        buildConfigField("String", "CLOUDINARY_CLOUD_NAME", "\"$cloudinaryCloudName\"")
+        buildConfigField("String", "CLOUDINARY_UPLOAD_PRESET", "\"$cloudinaryUploadPreset\"")
     }
+    // Release signing only applies when the upload keystore exists. CI creates it
+    // from the KEYSTORE_FILE secret (see .github/workflows/main.yml). On a fresh
+    // checkout without the keystore, a local release build falls back to the
+    // debug key instead of failing, so `./gradlew assembleRelease` always runs.
+    val releaseKeystoreFile = file("${rootDir}/my-upload-key.jks")
     signingConfigs {
         create("release") {
-            storeFile = file("${rootDir}/my-upload-key.jks")
-            storePassword = System.getenv("STORE_PASSWORD")
-            keyAlias = "upload"
-            keyPassword = System.getenv("KEY_PASSWORD")
+            if (releaseKeystoreFile.exists()) {
+                storeFile = releaseKeystoreFile
+                storePassword = System.getenv("STORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
         release {
+            // Kept off deliberately: R8/minify rules for this app have not been
+            // verified with a real build yet. Enable only after a release build
+            // with minify passes on a device/CI.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (releaseKeystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
@@ -53,7 +77,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
@@ -68,6 +91,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
