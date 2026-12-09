@@ -200,7 +200,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         _detailId.value = null
         chatListenerJob = viewModelScope.launch {
             try {
-                repository.chatMessagesFlow(roomId, listing).collect()
+                // Activate the flow: its onEach in the repository caches
+                // each batch in Room, and the UI reads messages from Room.
+                repository.chatMessagesFlow(roomId, listing).collect { }
             } catch (e: Exception) {
                 chatError.value = "संदेश अपडेट नहीं हो सके: ${e.message ?: "Network/Firebase error"}"
             }
