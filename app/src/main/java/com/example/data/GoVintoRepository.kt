@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.onEach
 class GoVintoRepository(
     private val dao: GoVintoDao,
     private val firebase: FirebaseListingService = FirebaseListingService(),
-    private val chat: ChatService = ChatService()
+    private val chat: ChatService = ChatService(),
+    private val shops: ShopService = ShopService()
 ) {
     val userSession: Flow<UserSession?> = dao.getUserSession()
     val allListings: Flow<List<Listing>> = dao.getAllListings()
@@ -44,6 +45,10 @@ class GoVintoRepository(
      * Syncs one page (latest 50) from Firestore into Room. The Firestore document
      * id is the stable identity: a re-sync keeps the local row id, so an open
      * detail/chat screen keeps working. Returns how many listings the page held.
+     *
+     * NOTE: old listings are no longer shown in the app (Home is shops now),
+     * but this sync and the Firestore `listings` data are kept untouched so
+     * existing chat conversations keep working and no data is deleted.
      */
     suspend fun syncListingsFromCloud(afterCreatedAt: Long? = null): Int {
         if (FirebaseAuth.getInstance().currentUser == null) return 0
@@ -76,4 +81,63 @@ class GoVintoRepository(
     }
 
     suspend fun listChatRooms(): List<ChatRoom> = chat.listRoomsForUser()
+
+    // ---- Shop ordering ----
+
+    val allShops: Flow<List<Shop>> = dao.getAllShops()
+    val allOrders: Flow<List<CustomerOrder>> = dao.getAllOrders()
+
+    fun getProductsForShop(shopId: String): Flow<List<ShopProduct>> = dao.getProductsForShop(shopId)
+
+    /** Syncs the shop list from Firestore into Room. Returns how many shops were found. */
+    suspend fun syncShopsFromCloud(): Int {
+        val cloudShops = shops.fetchShops()
+        dao.insertAllShops(cloudShops)
+        return cloudShops.size
+    }
+
+    /** Syncs one shop's catalogue from Firestore into Room. Returns how many products were found. */
+    suspend fun syncProductsFromCloud(shopId: String): Int {
+        val products = shops.fetchProducts(shopId)
+        dao.deleteProductsForShop(shopId)
+        dao.insertAllProducts(products)
+        return products.size
+    }
+
+    /** Places an order via Firestore first, then caches it locally. */
+    suspend fun placeOrder(
+        cart: Cart,
+        shop: Shop,
+        customerName: String,
+        customerPhone: String,
+        customerAddress: String,
+        paymentMethod: String
+    ): CustomerOrder {
+        val order = shops.placeOrder(cart, shop, customerName, customerPhone, customerAddress, paymentMethod)
+        dao.insertOrder(order)
+        return order
+    }
+
+    /** Syncs the signed-in customer's orders from Firestore into Room. */
+    suspend fun syncMyOrdersFromCloud(): Int {
+        if (FirebaseAuth.getInstance().currentUser == null) return 0
+        val orders = shops.fetchMyOrders()
+        dao.insertAllOrders(orders)
+        return orders.size
+    }
+
+    /** Cancels my own order (only PLACED/ACCEPTED can be cancelled — see OrderStatus). */
+    suspend fun cancelOrder(order: CustomerOrder) {
+        require(order.statusEnum.canTransitionTo(OrderStatus.CANCELLED)) {
+            "This order can no longer be cancelled"
+        }
+        shops.updateOrderStatus(order.orderId, OrderStatus.CANCELLED)
+        dao.insertOrder(order.copy(status = OrderStatus.CANCELLED.name))
+    }
+
+    /** Live Firestore updates for one order; every emission is also cached in Room. */
+    fun orderUpdatesFlow(orderId: String): Flow<CustomerOrder?> =
+        shops.orderFlow(orderId).onEach { order ->
+            if (order != null) dao.insertOrder(order)
+        }
 }

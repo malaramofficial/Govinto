@@ -7,7 +7,18 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [UserSession::class, Listing::class, ChatMessage::class], version = 4, exportSchema = false)
+@Database(
+    entities = [
+        UserSession::class,
+        Listing::class,
+        ChatMessage::class,
+        Shop::class,
+        ShopProduct::class,
+        CustomerOrder::class
+    ],
+    version = 5,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun goVintoDao(): GoVintoDao
 
@@ -86,6 +97,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5: shop ordering arrives. Adds three NEW tables (shops,
+         * shop_products, customer_orders) — no existing table is touched, so
+         * old listings and chat history are preserved exactly.
+         * The CREATE TABLE statements must match the schema Room generates
+         * from Shop / ShopProduct / CustomerOrder exactly.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE shops (
+                        shopId TEXT NOT NULL PRIMARY KEY,
+                        ownerUid TEXT NOT NULL DEFAULT '',
+                        name TEXT NOT NULL DEFAULT '',
+                        ownerName TEXT NOT NULL DEFAULT '',
+                        ownerPhone TEXT NOT NULL DEFAULT '',
+                        area TEXT NOT NULL DEFAULT '',
+                        address TEXT NOT NULL DEFAULT '',
+                        category TEXT NOT NULL DEFAULT 'General Store',
+                        isOpen INTEGER NOT NULL DEFAULT 1,
+                        createdAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE shop_products (
+                        productId TEXT NOT NULL PRIMARY KEY,
+                        shopId TEXT NOT NULL DEFAULT '',
+                        nameEn TEXT NOT NULL DEFAULT '',
+                        nameHi TEXT NOT NULL DEFAULT '',
+                        pricePaise INTEGER NOT NULL DEFAULT 0,
+                        unit TEXT NOT NULL DEFAULT '',
+                        stock INTEGER NOT NULL DEFAULT 0,
+                        imageUrl TEXT NOT NULL DEFAULT '',
+                        available INTEGER NOT NULL DEFAULT 1,
+                        createdAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX index_shop_products_shopId ON shop_products (shopId)")
+                db.execSQL(
+                    """CREATE TABLE customer_orders (
+                        orderId TEXT NOT NULL PRIMARY KEY,
+                        shopId TEXT NOT NULL DEFAULT '',
+                        shopName TEXT NOT NULL DEFAULT '',
+                        customerUid TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        customerAddress TEXT NOT NULL DEFAULT '',
+                        itemsJson TEXT NOT NULL DEFAULT '[]',
+                        subtotalPaise INTEGER NOT NULL DEFAULT 0,
+                        deliveryFeePaise INTEGER NOT NULL DEFAULT 0,
+                        totalPaise INTEGER NOT NULL DEFAULT 0,
+                        paymentMethod TEXT NOT NULL DEFAULT 'COD',
+                        status TEXT NOT NULL DEFAULT 'PLACED',
+                        pickupOtp TEXT NOT NULL DEFAULT '',
+                        deliveryOtp TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL
+                    )"""
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -93,7 +165,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "govinto_database"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                 INSTANCE = instance
                 instance

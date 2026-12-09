@@ -49,4 +49,36 @@ interface GoVintoDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChatMessage(message: ChatMessage)
+
+    // ---- Shop ordering (Room v5) ----
+
+    @Query("SELECT * FROM shops ORDER BY name ASC")
+    fun getAllShops(): Flow<List<Shop>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertShop(shop: Shop)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllShops(shops: List<Shop>)
+
+    @Query("SELECT * FROM shop_products WHERE shopId = :shopId ORDER BY nameEn ASC")
+    fun getProductsForShop(shopId: String): Flow<List<ShopProduct>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllProducts(products: List<ShopProduct>)
+
+    @Query("DELETE FROM shop_products WHERE shopId = :shopId")
+    suspend fun deleteProductsForShop(shopId: String)
+
+    @Query("SELECT * FROM customer_orders ORDER BY createdAt DESC")
+    fun getAllOrders(): Flow<List<CustomerOrder>>
+
+    @Query("SELECT * FROM customer_orders WHERE orderId = :orderId LIMIT 1")
+    fun getOrderById(orderId: String): Flow<CustomerOrder?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrder(order: CustomerOrder)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllOrders(orders: List<CustomerOrder>)
 }

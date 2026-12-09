@@ -16,14 +16,61 @@ service cloud.firestore {
       return chat.buyerUid == request.auth.uid || chat.sellerUid == request.auth.uid;
     }
 
-    // Listings: anyone may read; only a signed-in user may create a listing
-    // under their own uid, and only the owner may update or delete it.
+    function shopOwnerUid(shopId) {
+      return get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid;
+    }
+
+    // Listings (old pre-loved marketplace): kept for existing data and chat.
+    // The customer app no longer shows listings on Home and no longer creates
+    // them, but the data is NOT deleted and old chat rooms keep working.
     match /listings/{listingId} {
       allow read: if true;
       allow create: if isSignedIn()
         && request.resource.data.ownerUid == request.auth.uid;
       allow update, delete: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Shops: anyone may read; only a signed-in user may create a shop under
+    // their own uid, and only the owner may update or delete it. (Shop
+    // onboarding is done by the vendor app / console for now.)
+    match /shops/{shopId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid;
+
+      // Products: anyone may read the catalogue; only the shop owner may
+      // create, update or delete products.
+      match /products/{productId} {
+        allow read: if true;
+        allow create, update, delete: if isSignedIn()
+          && shopOwnerUid(shopId) == request.auth.uid;
+      }
+    }
+
+    // Orders: the customer who placed the order and the shop owner may read
+    // it. A signed-in customer may create an order for themselves, starting
+    // at status "placed". The shop owner may update it (advance the status:
+    // placed -> accepted -> packed -> picked_up -> delivered). The customer
+    // may only cancel their own order (placed/accepted -> cancelled, and
+    // only the status field may change). Nobody may delete an order.
+    match /orders/{orderId} {
+      allow read: if isSignedIn()
+        && (resource.data.customerUid == request.auth.uid
+          || shopOwnerUid(resource.data.shopId) == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.status == "placed";
+      allow update: if isSignedIn() && (
+        shopOwnerUid(resource.data.shopId) == request.auth.uid
+        || (resource.data.customerUid == request.auth.uid
+          && request.resource.data.status == "cancelled"
+          && (resource.data.status == "placed" || resource.data.status == "accepted")
+          && request.resource.data.diff(resource.data).affectedKeys() == ["status"].toSet())
+      );
+      allow delete: if false;
     }
 
     // Chat rooms: one room per (listing, buyer). Only the buyer and the
