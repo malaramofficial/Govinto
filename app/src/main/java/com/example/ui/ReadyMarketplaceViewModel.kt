@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.Cart
 import com.example.data.ChatMessage
 import com.example.data.CustomerOrder
+import com.example.data.DeliveryLocation
+import com.example.data.DeliveryPolicy
+import com.example.data.DeliveryQuote
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.SHOP_CATEGORIES
@@ -82,6 +85,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val orderSuccess = MutableStateFlow("")
     val placingOrder = MutableStateFlow(false)
 
+    // ---- Service-area gate (per-shop radius from the shop's registered GPS point) ----
+    /** Customer's delivery GPS point, set from Home or Checkout ("Meri location"). */
+    val deliveryLocation = MutableStateFlow<DeliveryLocation?>(null)
+    /** True when the selected shop is provably out of range — checkout shows the Notify-me panel. */
+    val serviceUnavailable = MutableStateFlow(false)
+    /** Customer tapped "Notify me" for an out-of-range shop (local for now — see GATE.md). */
+    val notifyMeRequested = MutableStateFlow(false)
+
     // ---- My orders ----
     val myOrders: StateFlow<List<CustomerOrder>> = repository.allOrders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -115,6 +126,39 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun clearSyncError() { syncError.value = "" }
     fun clearChatError() { chatError.value = "" }
     fun clearOrderMessages() { orderError.value = ""; orderSuccess.value = "" }
+
+    // ---- Service-area gate helpers ----
+
+    fun setDeliveryLocation(location: DeliveryLocation?) {
+        deliveryLocation.value = location
+        serviceUnavailable.value = false
+        notifyMeRequested.value = false
+    }
+
+    /** Straight-line km from the customer's point to a shop, or null when either side has no GPS point yet. */
+    fun distanceToShop(shop: Shop): Double? {
+        val loc = deliveryLocation.value ?: return null
+        val lat = shop.shopLat ?: return null
+        val lng = shop.shopLng ?: return null
+        return DeliveryPolicy.haversineKm(lat, lng, loc.lat, loc.lng)
+    }
+
+    /** Fee / minimum / free-delivery quote for the current cart + selected shop. Null when no shop is open. */
+    fun deliveryQuote(): DeliveryQuote? {
+        val shop = selectedShop.value ?: return null
+        return DeliveryPolicy.quote(cart.value.subtotalPaise(), distanceToShop(shop), shop.deliveryRadiusKm)
+    }
+
+    /** True only when the distance is known AND beyond the shop's radius. Unknown distance never blocks (legacy path). */
+    fun isShopOutOfRange(shop: Shop): Boolean {
+        val distance = distanceToShop(shop) ?: return false
+        return distance > shop.deliveryRadiusKm
+    }
+
+    /** Customer tapped "Notify me" for an out-of-range shop. */
+    fun requestNotifyMe() {
+        notifyMeRequested.value = true
+    }
 
     fun chooseLanguage(lang: String) = viewModelScope.launch { repository.saveUserSession(userSession.value.copy(selectedLanguage = lang)) }
 
@@ -199,6 +243,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         // A closed shop can be browsed but not ordered from (CR-5);
         // placeOrder also refuses it server-side.
         if (_selectedShop.value?.isOpen == false) return
+        // Service-area gate: an out-of-range shop can be browsed but not ordered from.
+        val shop = _selectedShop.value
+        if (shop != null && isShopOutOfRange(shop)) return
         val current = cart.value
         if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
             // MJ-4: never silently wipe the other shop's cart — ask first.
@@ -261,6 +308,25 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         if (name.length < 2) { orderError.value = "कृपया सही नाम लिखें।"; return }
         if (!phone.matches(Regex("\\d{10}"))) { orderError.value = "कृपया सही 10 अंकों का मोबाइल नंबर लिखें।"; return }
         if (address.length < 10) { orderError.value = "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।"; return }
+        // Service-area gate (client-side; placeOrder re-checks it server-side).
+        val location = deliveryLocation.value
+        if (location == null) {
+            orderError.value = "Delivery के लिए अपनी location share करें — ऊपर 'मेरी location' button दबाएँ।"
+            return
+        }
+        val distance = distanceToShop(shop)
+        if (distance != null && distance > shop.deliveryRadiusKm) {
+            serviceUnavailable.value = true
+            orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${shop.deliveryRadiusKm.toInt()} km)।"
+            return
+        }
+        if (distance != null) {
+            val minimum = DeliveryPolicy.minimumOrderPaise(distance)
+            if (currentCart.subtotalPaise() < minimum) {
+                orderError.value = "इस दूरी पर कम से कम ${com.example.data.PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
+                return
+            }
+        }
 
         placingOrder.value = true
         viewModelScope.launch {
@@ -271,7 +337,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     customerName = name,
                     customerPhone = phone,
                     customerAddress = address,
-                    paymentMethod = paymentMethod.value
+                    paymentMethod = paymentMethod.value,
+                    customerLat = location.lat,
+                    customerLng = location.lng
                 )
                 cart.value = Cart()
                 checkoutOpen.value = false
