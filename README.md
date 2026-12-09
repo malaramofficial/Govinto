@@ -1,21 +1,89 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# GoVinto
 
-# Run and deploy your AI Studio app
+**GoVinto** — भरोसेमंद marketplace, जहाँ आप इस्तेमाल किया हुआ सामान (pre-loved items) हिंदी और English में खरीद-बेच सकते हैं।
 
-This contains everything you need to run your app locally.
+A trusted marketplace to buy and sell pre-loved items in Hindi and English.
 
-View your app in AI Studio: https://ai.studio/apps/79f46125-6cd8-4cfd-b379-9c501936812f
+## Features
 
-## Run Locally
+- **भाषा चुनें** — हिंदी / English
+- **Google Sign-In** — बेचने और चैट करने के लिए Google login ज़रूरी है (इससे पहचान सत्यापित होती है)
+- **Home** — search + categories (Clothes, Electronics, Furniture, Books), नवीनतम 50 listings, "और देखें" से अगले पेज
+- **Sell** — गैलरी या कैमरे से फोटो, नाम + विवरण (हिंदी में भी लिख सकते हैं), कीमत (जैसे 750 या 99.50)
+- **Chat** — असली Firestore chat: खरीदार और विक्रेता ही पढ़/लिख सकते हैं
+- **Profile** — मेरी listings, sold toggle, delete, sign out (भाषा sign out पर reset नहीं होती)
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+## Tech
 
+- Kotlin + Jetpack Compose (Material 3)
+- Firebase Auth (Google Sign-In via Credential Manager) + Firestore (listings + chat)
+- Room (local cache, v4 — price paise में, destructive migration नहीं)
+- Cloudinary (unsigned preset से फोटो upload)
+- GitHub Actions CI — हर push/PR पर unit tests + release APK
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
+## Setup
+
+**Prerequisites:** [Android Studio](https://developer.android.com/studio) (JDK 17)
+
+1. Android Studio में project खोलें।
+2. Firebase project: **`govinto-3b4ca`** ही असली project है (`app/google-services.json`)। दूसरा project (`govinto-2fc09`) repo से हटा दिया गया है — Firebase console में उसे बंद/हटा दें।
+3. Firebase console में Google provider **enabled** रखें, और Firestore rules deploy करें:
+   ```
+   firebase deploy --only firestore:rules
+   ```
+   Rules `firestore.rules` में हैं: listings सब पढ़ सकते हैं, पर बनाना/बदलना सिर्फ मालिक कर सकता है; chat सिर्फ buyer + seller पढ़/लिख सकते हैं।
+4. Cloudinary: upload preset **`govinto_upload`** unsigned है — Cloudinary dashboard में उस पर restrictions लगाएँ (folder `govinto/listings`, सिर्फ image, max size)। Cloud name/preset code में hardcoded नहीं हैं; `gradle.properties` या `local.properties` में override कर सकते हैं:
+   ```
+   CLOUDINARY_CLOUD_NAME=dsnetrfzy
+   CLOUDINARY_UPLOAD_PRESET=govinto_upload
+   ```
+5. Emulator या असली phone पर Run करें।
+
+## Build
+
+```bash
+./gradlew testDebugUnitTest   # unit tests
+./gradlew assembleDebug       # debug APK
+./gradlew assembleRelease     # release APK
+```
+
+Release signing: keystore `my-upload-key.jks` repo में **नहीं** है (और कभी commit नहीं करना)। CI उसे `KEYSTORE_FILE` secret से बनाता है; local release build में keystore न हो तो debug key से sign होकर build हो जाती है, fail नहीं होती।
+
+## Tests
+
+- `PriceFormatTest` — कीमत paise में format/parse (₹750, ₹99.50, गलत input reject)
+- `ExampleRobolectricTest` — app name check
+- `ExampleInstrumentedTest` — package name `com.aistudio.govinto.ufwzqd` check
+
+## Security notes
+
+- Keystore (`.jks`, `*.keystore.base64`) और API keys कभी commit नहीं करें — `.gitignore` में हैं।
+- एक पुरानी `debug.keystore.base64` file git history में रह गई है: file हटाने से history नहीं मिटती — keystore rotate करना ज़रूरी है (Firebase console / keystore rotation देखें)।
+- Firebase API key restrictions और Cloudinary preset restrictions console से check करें (README के Setup steps देखें)।
+
+## Project structure
+
+```
+app/src/main/java/com/example/
+  MainActivity.kt            # entry point
+  data/
+    Entities.kt              # Room entities (Listing price paise में, ChatMessage)
+    PriceFormat.kt           # paise <-> ₹ format/parse
+    AppDatabase.kt           # Room v4 + MIGRATION_3_4 (data delete नहीं होता)
+    FirebaseListingService.kt# Firestore listings, limit(50) + pagination
+    ChatService.kt           # Firestore chat rooms/messages
+    CloudinaryImageService.kt# photo upload (BuildConfig values)
+    GoVintoRepository.kt     # Room + cloud sync, chat
+  ui/
+    ReadyMarketplace.kt      # सारी screens (Home/Sell/Chat/Profile)
+    ReadyMarketplaceViewModel.kt
+    GoogleAuthHelper.kt      # Credential Manager Google Sign-In
+    Localization.kt          # Hindi/English strings
+```
+
+## Limitations (जानबूझकर)
+
+- Seller rating system अभी नहीं है — नई listing पर "New seller" दिखता है, fake 5.0 नहीं।
+- Chat सिर्फ तभी काम करता है जब दोनों users Google से signed in हों।
+- Release build में minify (R8) बंद है — पहले एक real release build verify करके ही on करना है।
+- Source package अभी भी `com.example` है (applicationId `com.aistudio.govinto.ufwzqd` सही है)। Package move Android Studio में Refactor → Rename से करना है, जहाँ build तुरंत verify हो सके — इस PR में blind move नहीं किया गया।
