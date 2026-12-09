@@ -447,47 +447,17 @@ fun LoginScreen(viewModel: GoVintoViewModel, lang: String) {
                 }
             }
 
-            if (errorKey == "google_signin_error" || errorKey.isNotBlank()) {
+            // CR-7 fix: the mock-login bypass ("Bypass Google Play & Proceed",
+            // MOCK_TOKEN / developer@govinto.com) was removed. A failed Google
+            // sign-in now shows the real error instead of a fake login.
+            if (errorKey.isNotBlank()) {
                 Spacer(modifier = Modifier.height(24.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = WarningOrange.copy(alpha = 0.1f)),
-                    border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.3f))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Play Services / Config Missing (Sandbox/Simulator)",
-                            fontWeight = FontWeight.Bold,
-                            color = WarningOrange,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "A real Google Sign-In is configured, but requires Google Play Services in the preview emulator. Click below to bypass and sign up instantly with a simulated Google profile!",
-                            color = Slate600,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        
-                        Button(
-                            onClick = {
-                                viewModel.onGoogleSignInSuccess(
-                                    idToken = "MOCK_TOKEN",
-                                    email = "developer@govinto.com",
-                                    name = "Govinto Dev",
-                                    photo = ""
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = WarningOrange),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Bypass Google Play & Proceed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-                }
+                Text(
+                    text = errorKey,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
@@ -1953,7 +1923,7 @@ fun ProfileScreen(viewModel: GoVintoViewModel, lang: String) {
 
                 Column {
                     val displayName = session.displayName.ifBlank { if (lang == "hi") "आपका प्रोफ़ाइल" else "Your Profile Partner" }
-                    val email = session.email.ifBlank { "developer@govinto.com" }
+                    val email = session.email.ifBlank { "" }
                     Text(
                         text = displayName,
                         fontSize = 18.sp,
