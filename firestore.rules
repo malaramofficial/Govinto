@@ -16,6 +16,12 @@ service cloud.firestore {
       return chat.buyerUid == request.auth.uid || chat.sellerUid == request.auth.uid;
     }
 
+    // The owner of a shop: the shop document id IS the owner's uid.
+    function isShopOwner(shopId) {
+      let shop = get(/databases/$(database)/documents/shops/$(shopId)).data;
+      return shop.ownerUid == request.auth.uid;
+    }
+
     // Listings: anyone may read; only a signed-in user may create a listing
     // under their own uid, and only the owner may update or delete it.
     match /listings/{listingId} {
@@ -47,6 +53,45 @@ service cloud.firestore {
           && isChatParticipant(chatId);
         allow update, delete: if false;
       }
+    }
+
+    // Shops (vendor app): anyone may read (customers browse shops); only
+    // the signed-in owner may create/update their own shop document
+    // (document id == owner uid). Nobody may delete a shop.
+    match /shops/{shopId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && shopId == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && shopId == request.auth.uid
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if false;
+
+      // Products: anyone may read; only the shop's owner may write.
+      match /products/{productId} {
+        allow read: if true;
+        allow create, update, delete: if isSignedIn() && isShopOwner(shopId);
+      }
+    }
+
+    // Orders (shared by the customer app and the vendor app): only the
+    // customer who placed the order and the shop's owner may read it.
+    // A signed-in customer creates an order under their own uid. The shop
+    // owner may update it (status flow, OTPs, rider name); the customer may
+    // only cancel it. Nobody may delete an order.
+    match /orders/{orderId} {
+      allow read: if isSignedIn()
+        && (resource.data.customerUid == request.auth.uid
+          || isShopOwner(resource.data.shopId));
+      allow create: if isSignedIn()
+        && request.resource.data.customerUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && (isShopOwner(resource.data.shopId)
+          || (resource.data.customerUid == request.auth.uid
+            && request.resource.data.status == 'CANCELLED'));
+      allow delete: if false;
     }
   }
 }
