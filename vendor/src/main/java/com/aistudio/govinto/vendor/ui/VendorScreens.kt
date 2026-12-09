@@ -1,5 +1,6 @@
 package com.aistudio.govinto.vendor.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -73,6 +74,7 @@ import coil.compose.AsyncImage
 import com.aistudio.govinto.vendor.data.OrderStatus
 import com.aistudio.govinto.vendor.data.PriceFormat
 import com.aistudio.govinto.vendor.data.Shop
+import com.aistudio.govinto.vendor.data.ShopLocationHelper
 import com.aistudio.govinto.vendor.data.ShopProduct
 import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
@@ -273,6 +275,7 @@ fun formatTime(millis: Long): String =
 private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     val shop by viewModel.shop.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
+    val context = LocalContext.current
     // Keyed on the shop id so the form refills when the live shop loads.
     var nameEn by remember(shop?.cloudId) { mutableStateOf(shop?.nameEn.orEmpty()) }
     var nameHi by remember(shop?.cloudId) { mutableStateOf(shop?.nameHi.orEmpty()) }
@@ -282,6 +285,24 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     var address by remember(shop?.cloudId) { mutableStateOf(shop?.address.orEmpty()) }
     var category by remember(shop?.cloudId) { mutableStateOf(shop?.category.orEmpty()) }
     var isOpen by remember(shop?.cloudId) { mutableStateOf(shop?.isOpen ?: true) }
+    // Service-area gate: the shop's registered GPS point (8 km radius).
+    var shopLat by remember(shop?.cloudId) { mutableStateOf(shop?.shopLat) }
+    var shopLng by remember(shop?.cloudId) { mutableStateOf(shop?.shopLng) }
+    var locationStatus by remember { mutableStateOf("") }
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            locationStatus = s("locationPermissionNeeded")
+            return@rememberLauncherForActivityResult
+        }
+        val found = ShopLocationHelper.lastKnownLocation(context)
+        if (found == null) {
+            locationStatus = s("locationFailed")
+        } else {
+            shopLat = found.lat
+            shopLng = found.lng
+            locationStatus = s("locationSet")
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -304,6 +325,26 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
         if (!isOpen) {
             Text(s("closedNote"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
         }
+        // Service-area gate: register the shop's GPS point once — orders are
+        // only taken within 8 km of it. Old shops without a location show a
+        // warning until the shopkeeper sets one.
+        if (shop != null && shop?.shopLat == null) {
+            Text(s("locationMissingWarning"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
+        }
+        Text(s("deliveryRadiusNote"), style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (shopLat != null && shopLng != null) "${s("locationSet")} (${"%.4f".format(shopLat)}, ${"%.4f".format(shopLng)})"
+                else s("locationNotSet"),
+                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(onClick = { locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION) }) {
+                Text(s("useMyLocation"))
+            }
+        }
+        if (locationStatus.isNotBlank()) {
+            Text(locationStatus, style = MaterialTheme.typography.bodySmall)
+        }
         Button(
             onClick = {
                 val existing = shop
@@ -320,7 +361,10 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                         address = address.trim(),
                         category = category.trim(),
                         isOpen = isOpen,
-                        createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        shopLat = shopLat,
+                        shopLng = shopLng,
+                        deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0
                     )
                 )
             },

@@ -72,6 +72,13 @@ object VendorStrings {
         "confirm" to ("पक्का करें" to "Confirm"),
         "ok" to ("ठीक है" to "OK"),
         "closedNote" to ("दुकान बंद है — ग्राहकों को नए ऑर्डर नहीं दिखेंगे" to "Shop is closed — customers will not see new orders"),
+        "useMyLocation" to ("मेरी current location use करें" to "Use my current location"),
+        "locationSet" to ("Location set है" to "Location is set"),
+        "locationNotSet" to ("Location set नहीं है" to "Location not set"),
+        "locationMissingWarning" to ("⚠ दुकान की location set नहीं है — जब तक location नहीं होगी, 8 km का gate काम नहीं करेगा और दूर के ऑर्डर भी आ सकते हैं। नीचे से location set करें।" to "⚠ Shop location is not set — until it is, the 8 km gate cannot work and orders from far away can still come in. Set the location below."),
+        "deliveryRadiusNote" to ("ऑर्डर सिर्फ दुकान से 8 km के अंदर लिए जाएँगे।" to "Orders are only taken within 8 km of your shop."),
+        "locationFailed" to ("Location नहीं मिली — GPS on करके फिर कोशिश करें।" to "Location not found — turn on GPS and try again."),
+        "locationPermissionNeeded" to ("Location के लिए permission चाहिए — Settings से on करें।" to "Location permission is needed — turn it on in Settings."),
         "liveNote" to ("ऐप खुला है तो नया ऑर्डर तुरंत दिखेगा। ऐप बंद हो तो नोटिफिकेशन नहीं आएगा — इसके लिए FCM चाहिए (अभी नहीं बना है)।" to "New orders appear instantly while the app is open. No notification arrives when the app is closed — that needs FCM (not built yet).")
     )
 
