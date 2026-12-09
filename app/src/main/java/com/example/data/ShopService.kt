@@ -24,7 +24,7 @@ class ShopService {
     private val ordersCollection = firestore.collection("orders")
 
     suspend fun fetchShops(): List<Shop> {
-        val snapshot = shopsCollection.orderBy("name", Query.Direction.ASCENDING).get().await()
+        val snapshot = shopsCollection.orderBy("nameEn", Query.Direction.ASCENDING).get().await()
         return snapshot.documents.map { documentToShop(it) }
     }
 
@@ -139,9 +139,9 @@ class ShopService {
     private fun documentToShop(doc: DocumentSnapshot): Shop = Shop(
         shopId = doc.id,
         ownerUid = doc.getString("ownerUid").orEmpty(),
-        name = doc.getString("name").orEmpty(),
+name = doc.getString("nameEn") ?: doc.getString("name") ?: doc.getString("nameHi").orEmpty(),
         ownerName = doc.getString("ownerName").orEmpty(),
-        ownerPhone = doc.getString("ownerPhone").orEmpty(),
+        ownerPhone = doc.getString("ownerPhone") ?: doc.getString("phone").orEmpty(),
         area = doc.getString("area").orEmpty(),
         address = doc.getString("address").orEmpty(),
         category = doc.getString("category") ?: "General Store",
@@ -156,9 +156,9 @@ class ShopService {
         nameHi = doc.getString("nameHi").orEmpty(),
         pricePaise = doc.getLong("pricePaise") ?: 0L,
         unit = doc.getString("unit").orEmpty(),
-        stock = (doc.getLong("stock") ?: 0L).toInt(),
+        stock = (doc.getLong("stockQty") ?: doc.getLong("stock") ?: 0L).toInt(),
         imageUrl = doc.getString("imageUrl").orEmpty(),
-        available = doc.getBoolean("available") ?: true,
+        available = doc.getBoolean("isAvailable") ?: doc.getBoolean("available") ?: true,
         createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
     )
 
