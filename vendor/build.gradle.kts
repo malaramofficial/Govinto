@@ -44,10 +44,13 @@ android {
     }
     buildTypes {
         release {
-            // Kept off deliberately: R8/minify rules for this app have not been
-            // verified with a real build yet. Enable only after a release build
-            // with minify passes on a device/CI.
-            isMinifyEnabled = false
+            // Minify (R8) is ON. Rules are in vendor/proguard-rules.pro
+            // (Room, Firebase, org.json, BuildConfig keeps). NOTE: Vendor CI
+            // only builds the debug APK, so a release build has NOT been
+            // verified by CI — run ./gradlew :vendor:assembleRelease and
+            // test the release APK on a device before shipping.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (releaseKeystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
