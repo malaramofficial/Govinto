@@ -46,6 +46,15 @@ class ShopService {
      * cannot be ordered from, stock is checked AND decremented, and the
      * price charged is the server price, never the cached cart price.
      * Payment is COD only (MJ-1): the UPI option collected no payment.
+     *
+     * Service-area gate: when the shop has a registered GPS point AND the
+     * customer shared a delivery location, the transaction also requires
+     * the distance to be within the shop's delivery radius (default 8 km),
+     * the subtotal to meet the distance minimum, and charges the
+     * distance-based fee (see [DeliveryPolicy]). When either side has no
+     * location yet (legacy shops/customers), the gate cannot judge and the
+     * order proceeds on the old flat-fee path — the vendor app prompts the
+     * shopkeeper to save a location, and checkout asks the customer for one.
      */
     suspend fun placeOrder(
         cart: Cart,
@@ -53,7 +62,9 @@ class ShopService {
         customerName: String,
         customerPhone: String,
         customerAddress: String,
-        paymentMethod: String
+        paymentMethod: String,
+        customerLat: Double? = null,
+        customerLng: Double? = null
     ): CustomerOrder {
         val user = auth.currentUser ?: error("Google login required")
         require(cart.items.isNotEmpty()) { "Cart is empty" }
@@ -68,6 +79,19 @@ class ShopService {
             val shopSnap = tx.get(shopRef)
             require(shopSnap.exists()) { "Shop not found" }
             require(shopSnap.getBoolean("isOpen") ?: true) { "Shop is closed right now" }
+
+            // Service-area gate (server-side, inside the transaction).
+            val shopLat = shopSnap.getDouble("shopLat")
+            val shopLng = shopSnap.getDouble("shopLng")
+            val radiusKm = shopSnap.getDouble("deliveryRadiusKm") ?: DeliveryPolicy.SERVICE_RADIUS_KM
+            val distanceKm = if (shopLat != null && shopLng != null && customerLat != null && customerLng != null) {
+                DeliveryPolicy.haversineKm(shopLat, shopLng, customerLat, customerLng)
+            } else null
+            if (distanceKm != null) {
+                require(distanceKm <= radiusKm) {
+                    "Govinto abhi aapke area mein nahi hai — dukaan se ${"%.1f".format(distanceKm)} km door hai (limit ${radiusKm.toInt()} km)"
+                }
+            }
 
             var subtotal = 0L
             val items = cart.items.map { cartItem ->
@@ -97,7 +121,14 @@ class ShopService {
                     pricePaise = pricePaise
                 )
             }
-            val deliveryFee = deliveryFeeFor(subtotal)
+            // Distance-based fee + distance minimum (no-loss model).
+            if (distanceKm != null) {
+                val minimum = DeliveryPolicy.minimumOrderPaise(distanceKm)
+                require(subtotal >= minimum) {
+                    "Is doori par kam se kam ${PriceFormat.formatPaise(minimum)} ka order chahiye"
+                }
+            }
+            val deliveryFee = DeliveryPolicy.deliveryFeePaise(subtotal, distanceKm)
             val pickupOtp = generateOtp()
             val deliveryOtp = generateOtp()
             val data = hashMapOf<String, Any>(
@@ -129,6 +160,8 @@ class ShopService {
                 "deliveryOtp" to deliveryOtp,
                 "createdAt" to createdAt
             )
+            // Service-area audit trail: how far the delivery point was.
+            if (distanceKm != null) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp)
         }.await()
@@ -204,6 +237,10 @@ name = doc.getString("nameEn") ?: doc.getString("name") ?: doc.getString("nameHi
         address = doc.getString("address").orEmpty(),
         category = doc.getString("category") ?: "General Store",
         isOpen = doc.getBoolean("isOpen") ?: true,
+        // Service-area gate: registered GPS point + radius (vendor app).
+        shopLat = doc.getDouble("shopLat"),
+        shopLng = doc.getDouble("shopLng"),
+        deliveryRadiusKm = doc.getDouble("deliveryRadiusKm") ?: DeliveryPolicy.SERVICE_RADIUS_KM,
         createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
     )
 

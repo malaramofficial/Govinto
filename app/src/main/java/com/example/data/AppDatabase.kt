@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShopProduct::class,
         CustomerOrder::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -158,6 +158,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 -> v6: service-area gate. Adds the shop's registered GPS point
+         * and delivery radius to `shops` (new columns only — old rows keep
+         * working, with NULL location = legacy path until the vendor app
+         * saves a location). The v4->v5 CREATE TABLE above is untouched:
+         * a v4 database runs MIGRATION_4_5 first, then this one.
+         */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE shops ADD COLUMN shopLat REAL")
+                db.execSQL("ALTER TABLE shops ADD COLUMN shopLng REAL")
+                db.execSQL("ALTER TABLE shops ADD COLUMN deliveryRadiusKm REAL NOT NULL DEFAULT 8.0")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -165,7 +180,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "govinto_database"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                 INSTANCE = instance
                 instance

@@ -56,12 +56,18 @@ fun canonicalCategory(raw: String): String = when (raw.trim().lowercase()) {
     else -> raw.trim()
 }
 
-/** Flat delivery fee; free once the subtotal reaches [FREE_DELIVERY_ABOVE_PAISE]. */
-const val DELIVERY_FEE_PAISE: Long = 3_000L // ₹30
-const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // ₹499
+/**
+ * Delivery fee — see [DeliveryPolicy] for the one source of truth.
+ * Distance-based slabs: 0-3 km Rs 20, 3-5 km Rs 30, 5-8 km Rs 45;
+ * free >= Rs 499 within 5 km, Rs 20 flat for 5-8 km at >= Rs 499.
+ * The single-argument overload is the pre-location estimate (flat Rs 30 /
+ * free >= Rs 499) used until the customer shares a location.
+ */
+const val DELIVERY_FEE_PAISE: Long = 3_000L // Rs 30 (pre-location estimate)
+const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // Rs 499
 
-fun deliveryFeeFor(subtotalPaise: Long): Long =
-    if (subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE) 0L else DELIVERY_FEE_PAISE
+fun deliveryFeeFor(subtotalPaise: Long, distanceKm: Double? = null): Long =
+    DeliveryPolicy.deliveryFeePaise(subtotalPaise, distanceKm)
 
 /** 4-digit OTP the customer shows at pickup / delivery. */
 fun generateOtp(): String = (1000..9999).random().toString()
@@ -77,7 +83,17 @@ data class Shop(
     val address: String = "",
     val category: String = "General Store",
     val isOpen: Boolean = true,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * Service-area gate: GPS point where the vendor registered this shop.
+     * Null for shops registered before the gate (e.g. the live shop) — the
+     * gate cannot judge distance for them until the vendor app saves a
+     * location, so orders are still allowed (legacy path).
+     */
+    val shopLat: Double? = null,
+    val shopLng: Double? = null,
+    /** Delivery radius in km from [shopLat]/[shopLng]. Default 8 km. */
+    val deliveryRadiusKm: Double = DeliveryPolicy.SERVICE_RADIUS_KM
 )
 
 @Entity(
@@ -157,8 +173,9 @@ data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()
     val totalQty: Int get() = items.sumOf { it.qty }
 
     fun subtotalPaise(): Long = items.sumOf { it.lineTotalPaise }
-    fun deliveryFeePaise(): Long = deliveryFeeFor(subtotalPaise())
-    fun totalPaise(): Long = subtotalPaise() + deliveryFeePaise()
+    /** Distance-aware fee (see [DeliveryPolicy]); null distance = pre-location estimate. */
+    fun deliveryFeePaise(distanceKm: Double? = null): Long = deliveryFeeFor(subtotalPaise(), distanceKm)
+    fun totalPaise(distanceKm: Double? = null): Long = subtotalPaise() + deliveryFeePaise(distanceKm)
 
     /** Adds to the cart; adding from a different shop starts a fresh cart for that shop. */
     fun add(product: ShopProduct, qty: Int = 1): Cart {
