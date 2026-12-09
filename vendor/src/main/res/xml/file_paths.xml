@@ -2,4 +2,6 @@
 <paths>
     <external-files-path name="photos" path="Pictures/" />
     <cache-path name="cache" path="." />
+    <!-- Camera photos taken from the product editor, stored in the app cache. -->
+    <cache-path name="camera" path="camera/" />
 </paths>

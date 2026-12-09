@@ -24,10 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Store
@@ -66,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.aistudio.govinto.vendor.data.OrderStatus
 import com.aistudio.govinto.vendor.data.PriceFormat
@@ -74,6 +76,7 @@ import com.aistudio.govinto.vendor.data.ShopProduct
 import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
 import com.aistudio.govinto.vendor.ui.theme.SuccessGreen
+import java.io.File
 
 @Composable
 fun VendorApp(viewModel: VendorViewModel = viewModel()) {
@@ -666,9 +669,17 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
     }
     var isAvailable by remember(product?.cloudId) { mutableStateOf(product?.isAvailable ?: true) }
     var pickedImageUri by remember(product?.cloudId) { mutableStateOf<Uri?>(null) }
+    var cameraUri by remember(product?.cloudId) { mutableStateOf<Uri?>(null) }
 
+    val context = LocalContext.current
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         pickedImageUri = uri
+    }
+    // Camera: same TakePicture + FileProvider flow as the customer app's
+    // sell screen — the photo lands in the app cache and is uploaded to
+    // Cloudinary exactly like a gallery photo when the product is saved.
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) cameraUri?.let { pickedImageUri = it }
     }
 
     val pricePaise = PriceFormat.parseRupeesToPaise(priceText)
@@ -695,10 +706,28 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
             Text(s("available"), modifier = Modifier.weight(1f))
             Switch(checked = isAvailable, onCheckedChange = { isAvailable = it })
         }
-        OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.AddAPhoto, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(s("pickPhoto"))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s("gallery"))
+            }
+            OutlinedButton(
+                onClick = {
+                    val file = File(context.cacheDir, "camera/${System.currentTimeMillis()}.jpg")
+                        .apply { parentFile?.mkdirs() }
+                    val newUri = FileProvider.getUriForFile(
+                        context, "${context.packageName}.fileprovider", file
+                    )
+                    cameraUri = newUri
+                    takePhoto.launch(newUri)
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.PhotoCamera, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s("takePhoto"))
+            }
         }
         val previewUrl = pickedImageUri?.toString() ?: product?.imageUrl.orEmpty()
         if (previewUrl.isNotBlank()) {

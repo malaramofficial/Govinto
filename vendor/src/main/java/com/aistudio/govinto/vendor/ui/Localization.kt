@@ -65,6 +65,8 @@ object VendorStrings {
         "statusCancelled" to ("रद्द" to "Cancelled"),
         "wrongOtp" to ("OTP गलत है — सही OTP डालकर फिर कोशिश करें" to "Wrong OTP — enter the correct OTP and try again"),
         "pickPhoto" to ("फोटो चुनें" to "Choose photo"),
+        "gallery" to ("गैलरी" to "Gallery"),
+        "takePhoto" to ("कैमरा से फोटो लें" to "Take photo with camera"),
         "back" to ("वापस" to "Back"),
         "cancel" to ("रद्द करें" to "Cancel"),
         "confirm" to ("पक्का करें" to "Confirm"),
