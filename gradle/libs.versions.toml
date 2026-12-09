@@ -11,10 +11,12 @@ activityCompose = "1.10.1"
 kotlin = "2.2.10"
 # Compose BOM 2025.12.01 (Dec 2025, stable). Was 2024.09.00.
 composeBom = "2025.12.01"
-# KSP must match the Kotlin line: 2.2.10-2.0.2 pairs with Kotlin 2.2.10.
-# (KSP 2.3.x uses a decoupled version scheme and also accepts KGP 2.2.10+,
-# but the Kotlin-prefixed form is the unambiguous match for this project.)
-googleDevtoolsKsp = "2.2.10-2.0.2"
+# KSP 2.3.6 (decoupled versioning, no Kotlin prefix): the AGP 9-compatible KSP
+# line. KSP 2.2.10-2.0.2 registered its generated sources via kotlin.sourceSets,
+# which AGP 9.1.1 with built-in Kotlin rejects at configuration time
+# ("Using kotlin.sourceSets DSL ... is not allowed"), failing CI before any
+# test ran. KSP 2.3.x accepts KGP 2.2.10+, the Kotlin version AGP 9.1.1 brings.
+googleDevtoolsKsp = "2.3.6"
 roomRuntime = "2.7.0"
 roomKtx = "2.7.0"
 roomCompiler = "2.7.0"
