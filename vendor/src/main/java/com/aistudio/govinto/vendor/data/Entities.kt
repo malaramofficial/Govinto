@@ -124,7 +124,7 @@ object OrderItemsJson {
                 '\r' -> sb.append("\\r")
                 '\t' -> sb.append("\\t")
                 '\b' -> sb.append("\\b")
-                '\f' -> sb.append("\\f")
+                '\u000C' -> sb.append("\\f")
                 else -> {
                     if (ch < ' ') {
                         sb.append("\\u")
@@ -233,7 +233,7 @@ object OrderItemsJson {
                             '\\' -> sb.append('\\')
                             '/' -> sb.append('/')
                             'b' -> sb.append('\b')
-                            'f' -> sb.append('\f')
+                            'f' -> sb.append('\u000C')
                             'n' -> sb.append('\n')
                             'r' -> sb.append('\r')
                             't' -> sb.append('\t')
@@ -262,7 +262,7 @@ object OrderItemsJson {
             while (pos < input.length && input[pos].isWhitespace()) pos++
         }
 
-        private fun peek(): Char = if (pos < input.length) input[pos] else ' '
+        private fun peek(): Char = if (pos < input.length) input[pos] else '\u0000'
 
         private fun expect(literal: String) {
             if (!input.startsWith(literal, pos)) error("Expected '$literal'")
