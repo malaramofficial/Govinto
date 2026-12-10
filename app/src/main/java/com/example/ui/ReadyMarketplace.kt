@@ -295,7 +295,6 @@ private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     }
 }
 
-@Composable
 /** Reference wordmark: "Go" in brand blue, "Vinto" in dark navy. */
 @Composable
 private fun GoVintoWordmark(fontSize: TextUnit) {
@@ -324,6 +323,7 @@ private fun HeaderWave() {
     }
 }
 
+@Composable
 private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val search by vm.shopSearch.collectAsState()
     val category by vm.shopCategory.collectAsState()
