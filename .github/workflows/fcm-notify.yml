@@ -1,0 +1,43 @@
+# Govinto — vendor order alerts, free via GitHub Actions.
+#
+# Polls Firestore every 5 minutes and sends FCM pushes for new /
+# cancelled orders (scripts/fcm_notify.py). The repo is PUBLIC, so
+# scheduled runs are free. Runs only on the DEFAULT branch (main).
+# Needs the repo secret FIREBASE_KEY_JSON (restricted service-account
+# key JSON — never commit it). Manual runs: Actions tab -> FCM Notify
+# -> Run workflow.
+name: FCM Notify
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install firebase-admin==6.5.0
+
+      - name: Restore notified cache
+        uses: actions/cache@v4
+        with:
+          path: notified.json
+          key: fcm-notified-${{ github.run_id }}
+          restore-keys: |
+            fcm-notified-
+
+      - name: Check orders and send FCM
+        run: python scripts/fcm_notify.py
+        env:
+          FIREBASE_KEY_JSON: ${{ secrets.FIREBASE_KEY_JSON }}
