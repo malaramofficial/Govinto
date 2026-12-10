@@ -1,0 +1,50 @@
+# GoVinto Rider CI — debug APK only.
+#
+# Builds the rider app (module :rider) on push to the rider branch and on
+# manual dispatch. No release signing: a real release needs its OWN upload
+# keystore for applicationId com.aistudio.govinto.rider — do not reuse the
+# vendor or customer keystore. See rider/README.md.
+name: Rider CI
+
+on:
+  push:
+    branches: [ "feature/govinto-rider-app" ]
+    paths:
+      - "rider/**"
+      - ".github/workflows/rider.yml"
+      - "gradle/libs.versions.toml"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Run rider unit tests
+        run: ./gradlew :rider:testDebugUnitTest --no-daemon
+
+      - name: Build rider debug APK
+        run: ./gradlew :rider:assembleDebug --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rider-debug-apk
+          path: rider/build/outputs/apk/debug/*.apk
