@@ -98,7 +98,7 @@ FCM को एक trusted sender चाहिए। इनमें से ए�
 
 ## Limitations (जानबूझकर / बाकी काम)
 
-- **FCM server sender अभी नहीं बना है** — client तैयार है (token save + notification), पर push भेजने वाला Cloud Function / Admin sender बनाना बाकी है (ऊपर देखें)। इसके बिना बंद ऐप पर notification नहीं आएगा।
+- **FCM server sender बन गया है** — GitHub Actions workflow (`.github/workflows/fcm-notify.yml`, main branch) हर 5 मिनट में Firestore check करके नए/cancel ऑर्डर पर push भेजता है (secret: `FIREBASE_KEY_JSON`)। बंद ऐप पर notification लगभग 5 मिनट में आता है।
 - **Release build CI से verify नहीं हुआ है** — minify ON है, पर Vendor CI सिर्फ debug APK बनाती है। Ship करने से पहले release APK device पर test करें।
 - **Launcher icon — legacy PNGs बाकी हैं:** adaptive icon (vector + XML) repo में है, Android 8+ पर सही दिखेगा। API 24/25 (Android 7) के लिए legacy `mipmap-*/ic_launcher.png` चाहिए, जो GitHub API connector से push नहीं हो सके (binary file) — उसी storefront design के PNGs (`mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png`) तैयार करके GitHub web UI से upload करने हैं।
 - Rider app अभी नहीं है — राइडर का नाम दुकानदार हाथ से डालता है, और OTP दुकानदार ही verify करता है।
