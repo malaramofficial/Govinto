@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -56,6 +58,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +80,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -86,6 +91,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.data.AppDatabase
@@ -129,7 +135,7 @@ fun ReadyAppContent(application: android.app.Application) {
 private fun ReadyLanguageScreen(vm: ReadyMarketplaceViewModel) {
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)))
-        Spacer(Modifier.height(18.dp)); Text("GoVinto", fontSize = 34.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text("स्मार्ट खरीदारी, स्मार्ट जीवन", color = Slate600)
+        Spacer(Modifier.height(18.dp)); GoVintoWordmark(34.sp); Text("स्मार्ट खरीदारी, स्मार्ट जीवन", color = Slate600)
         Spacer(Modifier.height(40.dp)); Text("भाषा चुनें / Choose language", fontSize = 19.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(16.dp))
         Button(onClick = { vm.chooseLanguage("hi") }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("हिंदी") }
         Spacer(Modifier.height(12.dp)); OutlinedButton(onClick = { vm.chooseLanguage("en") }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("English") }
@@ -146,7 +152,7 @@ private fun ReadyLoginScreen(vm: ReadyMarketplaceViewModel) {
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)))
         Spacer(Modifier.height(16.dp))
-        Text("GoVinto", fontSize = 32.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
+        GoVintoWordmark(32.sp)
         Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", color = Slate600)
         Spacer(Modifier.height(28.dp))
         OutlinedButton(
@@ -215,12 +221,12 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
             }
         )
     }
-    Scaffold(bottomBar = { NavigationBar(containerColor = TrueWhite) {
+    Scaffold(bottomBar = { Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) { NavigationBar(modifier = Modifier.clip(RoundedCornerShape(28.dp)).shadow(6.dp, RoundedCornerShape(28.dp)), containerColor = TrueWhite) {
         NavigationBarItem(selected = screen == "home", onClick = { vm.setScreen("home") }, icon = { Icon(Icons.Default.Home, null) }, label = { Text(if (hi) "दुकानें" else "Shops", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "orders", onClick = { vm.setScreen("orders") }, icon = { Icon(Icons.Default.ShoppingBag, null) }, label = { Text(if (hi) "ऑर्डर" else "Orders", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "messages", onClick = { vm.setScreen("messages") }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text(if (hi) "चैट" else "Chats", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "profile", onClick = { vm.setScreen("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text(if (hi) "प्रोफ़ाइल" else "Profile", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
-    } }) { pad ->
+    } } }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (screen == "home" && selectedShop != null) {
                 if (checkoutOpen) ReadyCheckout(vm, selectedShop!!, hi) else ReadyShopDetail(vm, selectedShop!!, hi)
@@ -290,13 +296,41 @@ private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
 }
 
 @Composable
+/** Reference wordmark: "Go" in brand blue, "Vinto" in dark navy. */
+@Composable
+private fun GoVintoWordmark(fontSize: TextUnit) {
+    Row {
+        Text("Go", fontSize = fontSize, fontWeight = FontWeight.Black, color = TrustBlue700)
+        Text("Vinto", fontSize = fontSize, fontWeight = FontWeight.Black, color = Slate900)
+    }
+}
+
+/** Soft blue wave behind the Home header, like the reference design. */
+@Composable
+private fun HeaderWave() {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawPath(
+            Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, h * 0.45f)
+                cubicTo(w * 0.72f, h * 0.95f, w * 0.28f, h * 0.05f, 0f, h * 0.55f)
+                close()
+            },
+            color = TrustBlue100.copy(alpha = 0.6f)
+        )
+    }
+}
+
 private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val search by vm.shopSearch.collectAsState()
     val category by vm.shopCategory.collectAsState()
     val items by vm.filteredShops.collectAsState()
     val syncError by vm.syncError.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { Text("GoVinto", fontSize = 28.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
+        Box(Modifier.fillMaxWidth()) { HeaderWave(); Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) } }
         OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "दुकान, इलाका या सामान खोजें" else "Search shop, area or category...") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, null) } }, singleLine = true, shape = RoundedCornerShape(18.dp))
         // Service-area gate: without a location the distance badge stays hidden.
         LocationCaptureButton(vm, hi)
@@ -306,7 +340,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 OutlinedButton(onClick = { vm.retrySync() }) { Text(if (hi) "फिर कोशिश करें" else "Retry", fontSize = 12.sp) }
             }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(vm.shopCategories) { cat -> FilterChip(selected = category == cat, onClick = { vm.shopCategory.value = cat }, label = { Text(shopCategoryLabel(cat, hi)) }) } }
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(vm.shopCategories) { cat -> FilterChip(selected = category == cat, onClick = { vm.shopCategory.value = cat }, label = { Text(shopCategoryLabel(cat, hi)) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = TrustBlue700, selectedLabelColor = Color.White)) } }
         if (items.isEmpty()) EmptyShops(hi) else LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop)) { vm.openShop(shop) } }
         }
@@ -319,7 +353,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     // Service-area gate: an out-of-range shop stays visible (never silently
     // hidden) but is badged so the customer knows delivery is not available.
     val outOfRange = distanceKm != null && distanceKm > shop.deliveryRadiusKm
-    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(shopCategoryEmoji(shop.category), fontSize = 30.sp) }
             Spacer(Modifier.width(12.dp))
@@ -340,6 +374,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                     )
                 }
             }
+            Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Slate600)
         }
     }
 }
