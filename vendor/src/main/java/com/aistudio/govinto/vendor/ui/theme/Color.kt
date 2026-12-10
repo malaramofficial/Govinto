@@ -2,11 +2,13 @@ package com.aistudio.govinto.vendor.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-/** Navy + gold, same look as the Govinto customer app. */
-val Navy = Color(0xFF0B1F3A)
-val NavyLight = Color(0xFF16345C)
-val Gold = Color(0xFFD4A017)
-val GoldLight = Color(0xFFF5D76E)
-val Cream = Color(0xFFFFF8E7)
+/** Brand refresh (Dec 2026, per reference design): royal blue + orange
+ *  swoosh, same look as the Govinto customer app. */
+val BrandBlue = Color(0xFF2563EB)
+val BrandBlueDark = Color(0xFF1D4ED8)
+val BrandBlueLight = Color(0xFFDBEAFE)
+val SwooshOrange = Color(0xFFF59E0B)
+val SwooshOrangeLight = Color(0xFFFEF3C7)
+val DarkNavy = Color(0xFF0B1F3A)
 val NewOrderRed = Color(0xFFB3261E)
 val SuccessGreen = Color(0xFF1B7A3D)
