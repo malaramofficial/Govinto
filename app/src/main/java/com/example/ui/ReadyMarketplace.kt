@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +90,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.data.AppDatabase
 import com.example.data.CustomerOrder
+import com.example.R
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.LocationHelper
@@ -125,8 +128,8 @@ fun ReadyAppContent(application: android.app.Application) {
 @Composable
 private fun ReadyLanguageScreen(vm: ReadyMarketplaceViewModel) {
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)).background(TrustBlue700), contentAlignment = Alignment.Center) { Icon(Icons.Default.Storefront, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
-        Spacer(Modifier.height(18.dp)); Text("GoVinto", fontSize = 34.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text("पास की दुकान से ऑर्डर करें", color = Slate600)
+        Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)))
+        Spacer(Modifier.height(18.dp)); Text("GoVinto", fontSize = 34.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text("स्मार्ट खरीदारी, स्मार्ट जीवन", color = Slate600)
         Spacer(Modifier.height(40.dp)); Text("भाषा चुनें / Choose language", fontSize = 19.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(16.dp))
         Button(onClick = { vm.chooseLanguage("hi") }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("हिंदी") }
         Spacer(Modifier.height(12.dp)); OutlinedButton(onClick = { vm.chooseLanguage("en") }, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("English") }
@@ -141,8 +144,10 @@ private fun ReadyLoginScreen(vm: ReadyMarketplaceViewModel) {
     val authError by vm.authError.collectAsState()
     val authLoading by vm.authLoading.collectAsState()
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)))
+        Spacer(Modifier.height(16.dp))
         Text("GoVinto", fontSize = 32.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
-        Text(if (hi) "पास की दुकानों से ऑर्डर करें" else "Order from shops near you", color = Slate600)
+        Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", color = Slate600)
         Spacer(Modifier.height(28.dp))
         OutlinedButton(
             onClick = { vm.signInWithGoogle(context) },
@@ -291,7 +296,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val items by vm.filteredShops.collectAsState()
     val syncError by vm.syncError.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column { Text("GoVinto", fontSize = 28.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text(if (hi) "पास की दुकानें" else "Shops near you", fontSize = 12.sp, color = Slate600) }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { Text("GoVinto", fontSize = 28.sp, fontWeight = FontWeight.Black, color = TrustBlue700); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
         OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "दुकान, इलाका या सामान खोजें" else "Search shop, area or category...") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, null) } }, singleLine = true, shape = RoundedCornerShape(18.dp))
         // Service-area gate: without a location the distance badge stays hidden.
         LocationCaptureButton(vm, hi)
