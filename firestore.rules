@@ -58,10 +58,25 @@ service cloud.firestore {
 
       // Products: anyone may read the catalogue; only the shop owner may
       // create, update or delete products.
+      // EXCEPTION (C-1 fix, round-2 audit): a signed-in customer placing an
+      // order may decrement stockQty inside the placeOrder transaction —
+      // ONLY stockQty + updatedAt may change, stockQty may only go DOWN,
+      // never below 0, and by at most 20 units per write. A customer can
+      // never change a price, name or availability, and can never RAISE
+      // stock. (Restock on cancel is a separate CR-2 fix, after the
+      // PACKED-cancel decision.)
       match /products/{productId} {
         allow read: if true;
         allow create, update, delete: if isSignedIn()
           && isShopOwner(shopId);
+        allow update: if isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["stockQty", "updatedAt"])
+          && request.resource.data.stockQty is int
+          && resource.data.stockQty is int
+          && request.resource.data.stockQty < resource.data.stockQty
+          && request.resource.data.stockQty >= 0
+          && resource.data.stockQty - request.resource.data.stockQty <= 20;
       }
     }
 
