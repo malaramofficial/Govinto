@@ -25,13 +25,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -52,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -198,7 +202,10 @@ private fun VendorTopBar(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("GoVinto", fontWeight = FontWeight.Black, fontSize = 22.sp)
+                Row {
+                    Text("Go", fontWeight = FontWeight.Black, fontSize = 22.sp, color = BrandBlue)
+                    Text("Vinto", fontWeight = FontWeight.Black, fontSize = 22.sp, color = DarkNavy)
+                }
                 Text(
                     if (lang == "hi") "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
                     fontSize = 11.sp,
@@ -223,7 +230,14 @@ private fun VendorTopBar(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
-            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            Column {
+                Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(
+                    Modifier.width(48.dp).height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)).background(BrandBlue)
+                )
+            }
         }
         HorizontalDivider()
     }
@@ -239,7 +253,7 @@ private fun VendorBottomBar(
     onShop: () -> Unit
 ) {
     val s = { key: String -> VendorStrings.s(key, lang) }
-    NavigationBar {
+    NavigationBar(containerColor = Color.White) {
         NavigationBarItem(
             selected = screen == VendorScreen.ORDERS || screen == VendorScreen.ORDER_DETAIL,
             onClick = onOrders,
@@ -248,19 +262,22 @@ private fun VendorBottomBar(
                     badge = { if (newCount > 0) Badge { Text(newCount.toString()) } }
                 ) { Icon(Icons.Default.ShoppingCart, contentDescription = s("orders")) }
             },
-            label = { Text(s("orders")) }
+            label = { Text(s("orders")) },
+            colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
         NavigationBarItem(
             selected = screen == VendorScreen.PRODUCTS || screen == VendorScreen.PRODUCT_EDIT,
             onClick = onProducts,
             icon = { Icon(Icons.Default.Inventory, contentDescription = s("products")) },
-            label = { Text(s("products")) }
+            label = { Text(s("products")) },
+            colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
         NavigationBarItem(
             selected = screen == VendorScreen.SHOP,
             onClick = onShop,
             icon = { Icon(Icons.Default.Store, contentDescription = s("myShop")) },
-            label = { Text(s("myShop")) }
+            label = { Text(s("myShop")) },
+            colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
     }
 }
@@ -498,7 +515,17 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text(s("liveNote"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Info, contentDescription = null, tint = BrandBlue)
+                Spacer(Modifier.width(8.dp))
+                Text(s("liveNote"), style = MaterialTheme.typography.bodySmall, color = DarkNavy, modifier = Modifier.weight(1f))
+            }
+        }
         Spacer(Modifier.height(8.dp))
         if (newArrived) {
             Card(
@@ -520,38 +547,73 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(orders, key = { it.cloudId }) { order ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { viewModel.openOrderDetail(order) }
+                        modifier = Modifier.fillMaxWidth().clickable { viewModel.openOrderDetail(order) },
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape).background(BrandBlueLight),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = BrandBlue)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     order.customerName.ifBlank { s("customer") },
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    statusLabel(order.orderStatus, lang),
-                                    color = statusColor(order.orderStatus),
                                     fontWeight = FontWeight.Bold
                                 )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(PriceFormat.formatPaise(order.totalPaise), style = MaterialTheme.typography.titleMedium)
-                            Text(formatTime(order.createdAt), style = MaterialTheme.typography.bodySmall)
-                            if (order.orderStatus == OrderStatus.PLACED) {
-                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    s("newOrder"),
-                                    color = NewOrderRed,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.bodySmall
+                                    PriceFormat.formatPaise(order.totalPaise),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = BrandBlue,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.AccessTime,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(formatTime(order.createdAt), style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (order.orderStatus == OrderStatus.PLACED) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        s("newOrder"),
+                                        color = NewOrderRed,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                             }
+                            StatusChip(order.orderStatus, lang)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** Status pill (reference design): tinted background, strong text. */
+@Composable
+private fun StatusChip(status: OrderStatus, lang: String) {
+    val (bg, fg) = when (status) {
+        OrderStatus.DELIVERED -> SuccessGreen.copy(alpha = 0.15f) to SuccessGreen
+        OrderStatus.CANCELLED -> Color.Gray.copy(alpha = 0.15f) to Color.Gray
+        OrderStatus.PLACED -> NewOrderRed.copy(alpha = 0.12f) to NewOrderRed
+        else -> BrandBlueLight to BrandBlue
+    }
+    Box(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(bg)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(statusLabel(status, lang), color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
     }
 }
 
