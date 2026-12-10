@@ -90,6 +90,9 @@ import com.aistudio.govinto.vendor.data.ShopLocationHelper
 import com.aistudio.govinto.vendor.data.ShopProduct
 import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
+import com.aistudio.govinto.vendor.ui.theme.BrandBlue
+import com.aistudio.govinto.vendor.ui.theme.BrandBlueLight
+import com.aistudio.govinto.vendor.ui.theme.DarkNavy
 import com.aistudio.govinto.vendor.ui.theme.SuccessGreen
 import java.io.File
 
@@ -603,11 +606,17 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
 /** Status pill (reference design): tinted background, strong text. */
 @Composable
 private fun StatusChip(status: OrderStatus, lang: String) {
-    val (bg, fg) = when (status) {
-        OrderStatus.DELIVERED -> SuccessGreen.copy(alpha = 0.15f) to SuccessGreen
-        OrderStatus.CANCELLED -> Color.Gray.copy(alpha = 0.15f) to Color.Gray
-        OrderStatus.PLACED -> NewOrderRed.copy(alpha = 0.12f) to NewOrderRed
-        else -> BrandBlueLight to BrandBlue
+    val bg: Color = when (status) {
+        OrderStatus.DELIVERED -> SuccessGreen.copy(alpha = 0.15f)
+        OrderStatus.CANCELLED -> Color.Gray.copy(alpha = 0.15f)
+        OrderStatus.PLACED -> NewOrderRed.copy(alpha = 0.12f)
+        else -> BrandBlueLight
+    }
+    val fg: Color = when (status) {
+        OrderStatus.DELIVERED -> SuccessGreen
+        OrderStatus.CANCELLED -> Color.Gray
+        OrderStatus.PLACED -> NewOrderRed
+        else -> BrandBlue
     }
     Box(
         Modifier.clip(RoundedCornerShape(12.dp)).background(bg)
