@@ -307,15 +307,17 @@ private fun GoVintoWordmark(fontSize: TextUnit) {
 /** Soft blue wave behind the Home header, like the reference design. */
 @Composable
 private fun HeaderWave() {
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    // Fixed height on purpose: fillMaxSize here once made the header Box
+    // take the whole screen and pushed the shops off-screen.
+    Canvas(modifier = Modifier.fillMaxWidth().height(150.dp)) {
         val w = size.width
         val h = size.height
         drawPath(
             Path().apply {
                 moveTo(0f, 0f)
                 lineTo(w, 0f)
-                lineTo(w, h * 0.45f)
-                cubicTo(w * 0.72f, h * 0.95f, w * 0.28f, h * 0.05f, 0f, h * 0.55f)
+                lineTo(w, h * 0.72f)
+                cubicTo(w * 0.72f, h * 1.0f, w * 0.28f, h * 0.55f, 0f, h * 0.78f)
                 close()
             },
             color = TrustBlue100.copy(alpha = 0.6f)
@@ -330,8 +332,8 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val items by vm.filteredShops.collectAsState()
     val syncError by vm.syncError.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Box(Modifier.fillMaxWidth()) { HeaderWave(); Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) } }
-        OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "दुकान, इलाका या सामान खोजें" else "Search shop, area or category...") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, null) } }, singleLine = true, shape = RoundedCornerShape(18.dp))
+        Box(Modifier.fillMaxWidth()) { HeaderWave(); Column { Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
+        OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "दुकान, इलाका या सामान खोजें" else "Search shop, area or category...") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, null) } }, singleLine = true, shape = RoundedCornerShape(18.dp)) } }
         // Service-area gate: without a location the distance badge stays hidden.
         LocationCaptureButton(vm, hi)
         if (syncError.isNotBlank()) {
