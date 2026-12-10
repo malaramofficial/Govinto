@@ -2,13 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Clean Minimalism Palette extracted from Design HTML
-val TrustBlue700 = Color(0xFF0061A4) // Main Header & Brand Primary Blue (#0061A4)
-val TrustBlue500 = Color(0xFF0061A4) // Brand Primary Accent Blue (#0061A4)
+// Brand refresh (Dec 2026, per reference design): royal blue #2563EB
+// is the primary — TrustBlue* names are kept so call sites stay untouched.
+val TrustBlue700 = Color(0xFF2563EB) // Main Header & Brand Primary Blue (#2563EB)
+val TrustBlue500 = Color(0xFF2563EB) // Brand Primary Accent Blue (#2563EB)
 val TrustBlue100 = Color(0xFFD1E4FF) // Soft highlight background Blue (#D1E4FF)
 
 val PeaceGreen700 = Color(0xFF001D36) // Darkest Theme Blue for pricing and navigation text (#001D36)
-val PeaceGreen500 = Color(0xFF0061A4) // Alternate brand primary accent (#0061A4)
+val PeaceGreen500 = Color(0xFF2563EB) // Alternate brand primary accent (#2563EB)
 val PeaceGreen100 = Color(0xFFDBE1FF) // Secondary Highlight background color or lavender-blue (#DBE1FF)
 
 val WarningOrange = Color(0xFFF59E0B) // Accent orange for ratings
