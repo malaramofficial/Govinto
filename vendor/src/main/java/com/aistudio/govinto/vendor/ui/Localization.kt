@@ -17,6 +17,7 @@ object VendorStrings {
         "category" to ("कैटेगरी (जैसे किराना, सब्ज़ी, दवाई)" to "Category (e.g. grocery, vegetables, medicine)"),
         "openShop" to ("दुकान खुली है" to "Shop is open"),
         "saveShop" to ("दुकान सेव करें" to "Save shop"),
+        "editShop" to ("दुकान बदलें" to "Edit shop"),
         "shopSaved" to ("दुकान सेव हो गई" to "Shop saved"),
         "orders" to ("ऑर्डर" to "Orders"),
         "newOrder" to ("नया ऑर्डर!" to "New order!"),

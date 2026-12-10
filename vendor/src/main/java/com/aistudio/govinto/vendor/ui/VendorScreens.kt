@@ -276,18 +276,23 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     val shop by viewModel.shop.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
     val context = LocalContext.current
-    // Keyed on the shop id so the form refills when the live shop loads.
-    var nameEn by remember(shop?.cloudId) { mutableStateOf(shop?.nameEn.orEmpty()) }
-    var nameHi by remember(shop?.cloudId) { mutableStateOf(shop?.nameHi.orEmpty()) }
-    var ownerName by remember(shop?.cloudId) { mutableStateOf(shop?.ownerName.orEmpty()) }
-    var phone by remember(shop?.cloudId) { mutableStateOf(shop?.phone.orEmpty()) }
-    var area by remember(shop?.cloudId) { mutableStateOf(shop?.area.orEmpty()) }
-    var address by remember(shop?.cloudId) { mutableStateOf(shop?.address.orEmpty()) }
-    var category by remember(shop?.cloudId) { mutableStateOf(shop?.category.orEmpty()) }
-    var isOpen by remember(shop?.cloudId) { mutableStateOf(shop?.isOpen ?: true) }
+    // Profile-first: once a shop exists, its details are shown read-only.
+    // The form opens only on Edit, and saving returns to the profile view —
+    // so an accidental tap can never change shop details.
+    var editing by remember(shop?.cloudId) { mutableStateOf(shop == null) }
+    // Keyed on the shop id AND editing, so entering edit mode refills the
+    // form from the saved shop and cancelling discards unsaved edits.
+    var nameEn by remember(shop?.cloudId, editing) { mutableStateOf(shop?.nameEn.orEmpty()) }
+    var nameHi by remember(shop?.cloudId, editing) { mutableStateOf(shop?.nameHi.orEmpty()) }
+    var ownerName by remember(shop?.cloudId, editing) { mutableStateOf(shop?.ownerName.orEmpty()) }
+    var phone by remember(shop?.cloudId, editing) { mutableStateOf(shop?.phone.orEmpty()) }
+    var area by remember(shop?.cloudId, editing) { mutableStateOf(shop?.area.orEmpty()) }
+    var address by remember(shop?.cloudId, editing) { mutableStateOf(shop?.address.orEmpty()) }
+    var category by remember(shop?.cloudId, editing) { mutableStateOf(shop?.category.orEmpty()) }
+    var isOpen by remember(shop?.cloudId, editing) { mutableStateOf(shop?.isOpen ?: true) }
     // Service-area gate: the shop's registered GPS point (8 km radius).
-    var shopLat by remember(shop?.cloudId) { mutableStateOf(shop?.shopLat) }
-    var shopLng by remember(shop?.cloudId) { mutableStateOf(shop?.shopLng) }
+    var shopLat by remember(shop?.cloudId, editing) { mutableStateOf(shop?.shopLat) }
+    var shopLng by remember(shop?.cloudId, editing) { mutableStateOf(shop?.shopLng) }
     var locationStatus by remember { mutableStateOf("") }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
@@ -311,70 +316,134 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
         if (shop == null) {
             Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
         }
-        OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text(s("ownerName")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(s("phone")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s("area")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(s("address")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(s("category")) }, modifier = Modifier.fillMaxWidth())
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(s("openShop"), modifier = Modifier.weight(1f))
-            Switch(checked = isOpen, onCheckedChange = { isOpen = it })
-        }
-        if (!isOpen) {
-            Text(s("closedNote"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
-        }
-        // Service-area gate: register the shop's GPS point once — orders are
-        // only taken within 8 km of it. Old shops without a location show a
-        // warning until the shopkeeper sets one.
-        if (shop != null && shop?.shopLat == null) {
-            Text(s("locationMissingWarning"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
-        }
-        Text(s("deliveryRadiusNote"), style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (shopLat != null && shopLng != null) "${s("locationSet")} (${"%.4f".format(shopLat)}, ${"%.4f".format(shopLng)})"
-                else s("locationNotSet"),
-                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
-            )
-            OutlinedButton(onClick = { locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION) }) {
-                Text(s("useMyLocation"))
+        if (shop != null && !editing) {
+            ShopProfileView(shop = shop!!, s = s, onEdit = { editing = true })
+        } else {
+            OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text(s("ownerName")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(s("phone")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s("area")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(s("address")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(s("category")) }, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(s("openShop"), modifier = Modifier.weight(1f))
+                Switch(checked = isOpen, onCheckedChange = { isOpen = it })
             }
-        }
-        if (locationStatus.isNotBlank()) {
-            Text(locationStatus, style = MaterialTheme.typography.bodySmall)
-        }
-        Button(
-            onClick = {
-                val existing = shop
-                viewModel.saveShop(
-                    Shop(
-                        id = existing?.id ?: 0,
-                        cloudId = existing?.cloudId.orEmpty(),
-                        ownerUid = existing?.ownerUid.orEmpty(),
-                        nameEn = nameEn.trim(),
-                        nameHi = nameHi.trim(),
-                        ownerName = ownerName.trim(),
-                        phone = phone.trim(),
-                        area = area.trim(),
-                        address = address.trim(),
-                        category = category.trim(),
-                        isOpen = isOpen,
-                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
-                        shopLat = shopLat,
-                        shopLng = shopLng,
-                        deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0
-                    )
+            if (!isOpen) {
+                Text(s("closedNote"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
+            }
+            // Service-area gate: register the shop's GPS point once — orders are
+            // only taken within 8 km of it. Old shops without a location show a
+            // warning until the shopkeeper sets one.
+            if (shop != null && shop?.shopLat == null) {
+                Text(s("locationMissingWarning"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
+            }
+            Text(s("deliveryRadiusNote"), style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (shopLat != null && shopLng != null) "${s("locationSet")} (${"%.4f".format(shopLat)}, ${"%.4f".format(shopLng)})"
+                    else s("locationNotSet"),
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
                 )
-            },
-            enabled = nameEn.isNotBlank() || nameHi.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(s("saveShop"))
+                OutlinedButton(onClick = { locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION) }) {
+                    Text(s("useMyLocation"))
+                }
+            }
+            if (locationStatus.isNotBlank()) {
+                Text(locationStatus, style = MaterialTheme.typography.bodySmall)
+            }
+            if (shop != null) {
+                OutlinedButton(onClick = { editing = false }, modifier = Modifier.fillMaxWidth()) {
+                    Text(s("cancel"))
+                }
+            }
+            Button(
+                onClick = {
+                    val existing = shop
+                    viewModel.saveShop(
+                        Shop(
+                            id = existing?.id ?: 0,
+                            cloudId = existing?.cloudId.orEmpty(),
+                            ownerUid = existing?.ownerUid.orEmpty(),
+                            nameEn = nameEn.trim(),
+                            nameHi = nameHi.trim(),
+                            ownerName = ownerName.trim(),
+                            phone = phone.trim(),
+                            area = area.trim(),
+                            address = address.trim(),
+                            category = canonicalShopCategory(category.trim()),
+                            isOpen = isOpen,
+                            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                            shopLat = shopLat,
+                            shopLng = shopLng,
+                            deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0
+                        )
+                    )
+                    editing = false
+                },
+                enabled = nameEn.isNotBlank() || nameHi.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(s("saveShop"))
+            }
         }
     }
 }
+
+/** Read-only profile card for a registered shop. */
+@Composable
+private fun ShopProfileView(shop: Shop, s: (String) -> String, onEdit: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(shop.nameEn.ifBlank { shop.nameHi }, style = MaterialTheme.typography.titleLarge)
+            if (shop.nameHi.isNotBlank() && shop.nameEn.isNotBlank()) {
+                Text(shop.nameHi, style = MaterialTheme.typography.bodyMedium)
+            }
+            HorizontalDivider()
+            ProfileRow(label = s("ownerName"), value = shop.ownerName)
+            ProfileRow(label = s("phone"), value = shop.phone)
+            ProfileRow(label = s("area"), value = shop.area)
+            ProfileRow(label = s("address"), value = shop.address)
+            ProfileRow(label = s("category"), value = canonicalShopCategory(shop.category))
+            Text(
+                text = if (shop.isOpen) s("openShop") else s("closedNote"),
+                color = if (shop.isOpen) SuccessGreen else NewOrderRed,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(s("deliveryRadiusNote"), style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (shop.shopLat != null && shop.shopLng != null) "${s("locationSet")} (${"%.4f".format(shop.shopLat)}, ${"%.4f".format(shop.shopLng)})"
+                else s("locationNotSet"),
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (shop.shopLat == null) {
+                Text(s("locationMissingWarning"), style = MaterialTheme.typography.bodySmall, color = NewOrderRed)
+            }
+        }
+    }
+    OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Filled.Edit, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(s("editShop"))
+    }
+}
+
+@Composable
+private fun ProfileRow(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Stored shop categories sometimes carry the old "eloctronic" typo — show
+ *  (and save) the correct "Electronics" instead. */
+private fun canonicalShopCategory(raw: String): String =
+    if (raw.trim().lowercase() == "eloctronic") "Electronics" else raw
 
 @Composable
 private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: Boolean) {
