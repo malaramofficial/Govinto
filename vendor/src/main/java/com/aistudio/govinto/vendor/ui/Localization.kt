@@ -80,7 +80,7 @@ object VendorStrings {
         "deliveryRadiusNote" to ("ऑर्डर सिर्फ दुकान से 8 km के अंदर लिए जाएँगे।" to "Orders are only taken within 8 km of your shop."),
         "locationFailed" to ("Location नहीं मिली — GPS on करके फिर कोशिश करें।" to "Location not found — turn on GPS and try again."),
         "locationPermissionNeeded" to ("Location के लिए permission चाहिए — Settings से on करें।" to "Location permission is needed — turn it on in Settings."),
-        "liveNote" to ("ऐप खुला है तो नया ऑर्डर तुरंत दिखेगा। ऐप बंद हो तो नोटिफिकेशन नहीं आएगा — इसके लिए FCM चाहिए (अभी नहीं बना है)।" to "New orders appear instantly while the app is open. No notification arrives when the app is closed — that needs FCM (not built yet).")
+        "liveNote" to ("ऐप खुला है तो नया ऑर्डर तुरंत दिखेगा। ऐप बंद हो तो भी नोटिफिकेशन आएगा — थोड़ी देर (लगभग 5 मिनट) में।" to "New orders appear instantly while the app is open. You will still get a notification when the app is closed — within about 5 minutes.")
     )
 
     fun s(key: String, lang: String): String {
