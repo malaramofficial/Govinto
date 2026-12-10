@@ -19,7 +19,7 @@ import org.json.JSONObject
  * Order lifecycle, shared by the customer app and the vendor app
  * (CR-1 fix — one canonical contract, UPPERCASE):
  * PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED,
- * or PLACED / ACCEPTED / PACKED -> CANCELLED.
+ * or PLACED / ACCEPTED -> CANCELLED.
  * The vendor app's OrderStatus must stay identical to this enum.
  */
 enum class OrderStatus {
@@ -29,7 +29,7 @@ enum class OrderStatus {
     fun canTransitionTo(next: OrderStatus): Boolean = when (this) {
         PLACED -> next == ACCEPTED || next == CANCELLED
         ACCEPTED -> next == PACKED || next == CANCELLED
-        PACKED -> next == OUT_FOR_DELIVERY || next == CANCELLED
+        PACKED -> next == OUT_FOR_DELIVERY
         OUT_FOR_DELIVERY -> next == DELIVERED
         DELIVERED, CANCELLED -> false
     }
