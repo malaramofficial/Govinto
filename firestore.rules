@@ -3,6 +3,10 @@ rules_version = '2';
 // GoVinto Firestore security rules — CANONICAL copy (CR-2 / CR-4 fix).
 // This file MUST be identical on every branch (customer branch
 // feature/shop-ordering and vendor branch feature/govinto-vendor-app).
+// EXCEPTION: the rider branch (feature/govinto-rider-app) carries this
+// same file PLUS the rider role below (match /riders + rider branches in
+// match /orders) — it is a SUPERSET. Deploy THIS copy when the rider
+// ships, so the rider role goes live with everything else.
 // Deploy ONCE with:
 //   firebase deploy --only firestore:rules
 // (Firebase project: govinto-3b4ca). Until it is deployed, the rules in the
@@ -14,6 +18,8 @@ rules_version = '2';
 //   PLACED / ACCEPTED / PACKED -> CANCELLED
 // Shop identity: the shop document id IS the owner's uid
 // (vendor app writes shops/{uid}); a shop's ownerUid must match it.
+// Rider identity: the rider document id IS the rider's uid
+// (rider app writes riders/{uid}); an order's riderId is that uid.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -29,6 +35,17 @@ service cloud.firestore {
     function isShopOwner(shopId) {
       let shop = get(/databases/$(database)/documents/shops/$(shopId)).data;
       return shop.ownerUid == request.auth.uid;
+    }
+
+    // True when this order already belongs to the signed-in rider.
+    function isOrderRider(order) {
+      return ("riderId" in order) && order.riderId == request.auth.uid;
+    }
+
+    // True when no rider has taken the order yet (field missing, empty
+    // or null). Guarded with "in" — reading a missing field errors.
+    function hasNoRider(order) {
+      return !("riderId" in order) || order.riderId == "" || order.riderId == null;
     }
 
     // Listings (old pre-loved marketplace): kept for existing data and chat.
@@ -80,17 +97,38 @@ service cloud.firestore {
       }
     }
 
+    // Riders (rider branch only — see the header note). One document per
+    // rider, id == Firebase uid. Any signed-in user may read a rider (the
+    // vendor app shows the rider name on an order); only the rider themself
+    // may create or update their own document. Nobody may delete one.
+    match /riders/{riderId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && riderId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn()
+        && riderId == request.auth.uid;
+      allow delete: if false;
+    }
+
     // Orders: the customer who placed the order and the shop owner may read
     // it. A signed-in customer may create an order for themselves, starting
     // at status "PLACED" (UPPERCASE — the code writes OrderStatus.PLACED.name).
     // The shop owner may update only the status flow fields (status, OTPs,
     // rider name, updatedAt). The customer may only cancel their own order
     // (PLACED/ACCEPTED -> CANCELLED, and only the status field may change).
-    // Nobody may delete an order.
+    // A rider may read a PACKED order with no rider yet, and their own
+    // orders. A rider may accept (PACKED + no rider -> set riderId to
+    // themself), release (their own PACKED order -> clear riderId), or
+    // deliver (their own OUT_FOR_DELIVERY -> DELIVERED). Pickup
+    // (PACKED -> OUT_FOR_DELIVERY) is driven by the VENDOR's handover, not
+    // by the rider. Nobody may delete an order.
     match /orders/{orderId} {
       allow read: if isSignedIn()
         && (resource.data.customerUid == request.auth.uid
-          || isShopOwner(resource.data.shopId));
+          || isShopOwner(resource.data.shopId)
+          || isOrderRider(resource.data)
+          || (resource.data.status == "PACKED" && hasNoRider(resource.data)));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.status == "PLACED"
@@ -104,6 +142,21 @@ service cloud.firestore {
           && request.resource.data.status == "CANCELLED"
           && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
           && request.resource.data.diff(resource.data).affectedKeys() == ["status"].toSet())
+        || (isOrderRider(resource.data)
+          && resource.data.status == "OUT_FOR_DELIVERY"
+          && request.resource.data.status == "DELIVERED"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "updatedAt"]))
+        || (resource.data.status == "PACKED"
+          && hasNoRider(resource.data)
+          && request.resource.data.riderId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
+        || (isOrderRider(resource.data)
+          && resource.data.status == "PACKED"
+          && (request.resource.data.riderId == "" || request.resource.data.riderId == null)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
       );
       allow delete: if false;
     }
