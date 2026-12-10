@@ -92,6 +92,8 @@ import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
 import com.aistudio.govinto.vendor.ui.theme.BrandBlue
 import com.aistudio.govinto.vendor.ui.theme.BrandBlueLight
+import com.aistudio.govinto.vendor.ui.theme.GoVintoBackground
+import com.aistudio.govinto.vendor.ui.theme.GoVintoBg
 import com.aistudio.govinto.vendor.ui.theme.DarkNavy
 import com.aistudio.govinto.vendor.ui.theme.SuccessGreen
 import java.io.File
@@ -517,6 +519,7 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
         return
     }
 
+    GoVintoBackground(GoVintoBg.Orders) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Card(
             colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
@@ -600,6 +603,7 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
                 }
             }
         }
+    }
     }
 }
 
