@@ -72,6 +72,13 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.messaging)
+    // lintVitalRelease (release builds only) fails without this:
+    // MainActivity uses registerForActivityResult, which needs Fragment
+    // >= 1.3.0. The rider module's other deps resolve an older Fragment
+    // transitively, so pin a modern one explicitly (1.8.2 pairs with
+    // activity-compose 1.10.1). The vendor module does not need this
+    // because its credentials/play-services deps pull a newer Fragment.
+    implementation("androidx.fragment:fragment-ktx:1.8.2")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
