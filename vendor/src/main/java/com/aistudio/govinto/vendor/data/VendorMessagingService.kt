@@ -13,6 +13,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -38,7 +39,15 @@ class VendorMessagingService : FirebaseMessagingService() {
         // retries on the next shop load — it only marks success on a
         // confirmed save.
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching { FirebaseVendorService().saveFcmToken(token) }
+            val saved = runCatching { FirebaseVendorService().saveFcmToken(token) }
+                .getOrDefault(false)
+            if (!saved) {
+                // One retry for a transient failure. If this also fails (or
+                // no shop exists yet), VendorViewModel.refreshFcmToken saves
+                // the current token on the next shop load/update.
+                delay(5_000)
+                runCatching { FirebaseVendorService().saveFcmToken(token) }
+            }
         }
     }
 
