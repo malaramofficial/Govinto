@@ -1,23 +1,31 @@
 package com.aistudio.govinto.vendor.data
 
 /**
- * Order status flow (CR-1 fix — ONE canonical contract, shared with the
- * customer app, UPPERCASE):
+ * Order status flow (ONE canonical contract, shared with the customer and
+ * rider apps, UPPERCASE):
  * PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED.
- * The customer app's OrderStatus must stay identical to this enum.
+ * Cancel is allowed ONLY from PLACED / ACCEPTED — a PACKED order can
+ * never be cancelled (Rohit's decision, 2026-12-11: "Packed order cancel
+ * NAHI hoga"). The customer app's OrderStatus must stay identical.
+ *
+ * UNKNOWN is a vendor-only display state for a status string this build
+ * does not recognise (future/legacy value): it is non-actionable and is
+ * never written to Firestore.
  */
 enum class OrderStatus {
-    PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
+    PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED, UNKNOWN
 }
 
 object OrderLogic {
     private val allowed: Map<OrderStatus, Set<OrderStatus>> = mapOf(
         OrderStatus.PLACED to setOf(OrderStatus.ACCEPTED, OrderStatus.CANCELLED),
         OrderStatus.ACCEPTED to setOf(OrderStatus.PACKED, OrderStatus.CANCELLED),
-        OrderStatus.PACKED to setOf(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.CANCELLED),
+        // PACKED -> CANCELLED is deliberately absent (see class comment).
+        OrderStatus.PACKED to setOf(OrderStatus.OUT_FOR_DELIVERY),
         OrderStatus.OUT_FOR_DELIVERY to setOf(OrderStatus.DELIVERED),
         OrderStatus.DELIVERED to emptySet(),
-        OrderStatus.CANCELLED to emptySet()
+        OrderStatus.CANCELLED to emptySet(),
+        OrderStatus.UNKNOWN to emptySet()
     )
 
     fun canTransition(from: OrderStatus, to: OrderStatus): Boolean =
@@ -25,8 +33,25 @@ object OrderLogic {
 
     fun orderTotal(items: List<OrderItem>): Long = items.sumOf { it.totalPaise }
 
-    /** 4-digit OTP, "1000".."9999". */
-    fun generateOtp(): String = (1000..9999).random().toString()
+    /**
+     * CR-2 restock aggregation: total quantity to put back per productId
+     * when an order is cancelled. Items without a productId (legacy
+     * orders) cannot be restocked automatically and are skipped; the
+     * same product appearing twice is summed. Pure — unit-tested.
+     */
+    fun restockQuantities(items: List<OrderItem>): Map<String, Int> {
+        val result = LinkedHashMap<String, Int>()
+        for (item in items) {
+            val productId = item.productId.trim()
+            if (productId.isEmpty() || item.quantity <= 0) continue
+            result[productId] = (result[productId] ?: 0) + item.quantity
+        }
+        return result
+    }
+
+    // NOTE: OTPs are generated ONLY by the customer app at order
+    // placement (single OTP owner). The vendor app never generates or
+    // overwrites pickup/delivery OTPs — accept/pack only move status.
 
     /** wa.me link for the shopkeeper to share an order summary on WhatsApp. */
     fun whatsAppLink(phoneDigits: String, message: String): String {
@@ -36,9 +61,11 @@ object OrderLogic {
     }
 
     /**
-     * Order summary text for WhatsApp. OTPs are deliberately NOT included —
-     * the pickup OTP verifies the rider in person and the delivery OTP
-     * verifies the customer in person; forwarding them would defeat that.
+     * Order summary text for WhatsApp, with the fee split so the item
+     * sum, delivery fee and total agree. OTPs are deliberately NOT
+     * included — the pickup OTP verifies the rider in person and the
+     * delivery OTP verifies the customer in person; forwarding them
+     * would defeat that.
      */
     fun orderSummaryMessage(order: VendorOrder, shop: Shop?, lang: String): String {
         val hi = lang == "hi"
@@ -61,8 +88,57 @@ object OrderLogic {
             }
             sb.append("• $name x ${item.quantity} — ${PriceFormat.formatPaise(item.totalPaise)}\n")
         }
+        val subtotal = if (order.subtotalPaise > 0) order.subtotalPaise else orderTotal(order.items)
+        if (order.deliveryFeePaise > 0 || subtotal != order.totalPaise) {
+            sb.append(if (hi) "सामान: " else "Items: ")
+            sb.append(PriceFormat.formatPaise(subtotal)).append('\n')
+            sb.append(if (hi) "डिलीवरी फीस: " else "Delivery fee: ")
+            sb.append(PriceFormat.formatPaise(order.deliveryFeePaise)).append('\n')
+        }
         sb.append(if (hi) "कुल: " else "Total: ")
         sb.append(PriceFormat.formatPaise(order.totalPaise))
         return sb.toString()
+    }
+}
+
+/**
+ * Shop category + field validation, shared by the UI and the service
+ * layer. Category values are the customer app's canonical shop-filter
+ * chips (ShopModels.SHOP_CATEGORIES minus "All") — the stored value
+ * must match a chip exactly or the shop can never be filtered to.
+ */
+object ShopLogic {
+    val CATEGORIES: List<String> = listOf(
+        "Grocery", "Vegetables", "General Store", "Pharmacy",
+        "Bakery", "Electronics", "Other"
+    )
+
+    /**
+     * Normalises a stored/legacy category to a canonical chip value.
+     * Mirrors the customer app's canonicalCategory(), including the
+     * live "eloctronic" typo. Unknown values become "Other" so the
+     * shop still appears under a chip instead of none.
+     */
+    fun canonicalCategory(raw: String): String = when (raw.trim().lowercase()) {
+        "eloctronic", "electronic", "electronics" -> "Electronics"
+        "grocery", "kirana" -> "Grocery"
+        "vegetables", "vegetable", "sabzi" -> "Vegetables"
+        "general store" -> "General Store"
+        "pharmacy", "medical", "dawai" -> "Pharmacy"
+        "bakery" -> "Bakery"
+        "other" -> "Other"
+        else -> "Other"
+    }
+
+    /**
+     * Normalises an Indian mobile number to its 10-digit form, or null
+     * when invalid. Accepts an optional +91 / 91 / 0 prefix and spaces
+     * or dashes; the 10 digits must start with 6-9.
+     */
+    fun normalizeIndianMobile(raw: String): String? {
+        var digits = raw.filter { it.isDigit() }
+        if (digits.length == 12 && digits.startsWith("91")) digits = digits.drop(2)
+        if (digits.length == 11 && digits.startsWith("0")) digits = digits.drop(1)
+        return if (digits.length == 10 && digits[0] in '6'..'9') digits else null
     }
 }

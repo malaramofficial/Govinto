@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Same exclusion as backup_rules.xml, for Android 12+ cloud backup
+     and device-to-device transfer. -->
 <data-extraction-rules>
-    <cloud-backup />
-    <device-transfer />
+    <cloud-backup>
+        <exclude domain="database" path="govinto_vendor_database" />
+        <exclude domain="database" path="govinto_vendor_database-journal" />
+        <exclude domain="database" path="govinto_vendor_database-wal" />
+        <exclude domain="database" path="govinto_vendor_database-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="govinto_vendor_database" />
+        <exclude domain="database" path="govinto_vendor_database-journal" />
+        <exclude domain="database" path="govinto_vendor_database-wal" />
+        <exclude domain="database" path="govinto_vendor_database-shm" />
+    </device-transfer>
 </data-extraction-rules>

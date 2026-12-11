@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [UserSession::class, Shop::class, ShopProduct::class, VendorOrder::class],
-    version = 2,
+    entities = [UserSession::class, Shop::class, ShopProduct::class, VendorOrder::class, RestockMarker::class],
+    version = 3,
     exportSchema = false
 )
 abstract class VendorAppDatabase : RoomDatabase() {
@@ -32,6 +32,24 @@ abstract class VendorAppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 -> v3: order fee split + rider assignment + restock marker
+         * (new columns on vendor_orders) and the local restock_markers
+         * table (orders this device restocked whose Firestore marker
+         * write is still pending — see RestockMarker).
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN subtotalPaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN deliveryFeePaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN paymentMethod TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN deliveryDistanceKm REAL")
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN riderId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vendor_orders ADD COLUMN stockRestoredAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS restock_markers (orderId TEXT NOT NULL PRIMARY KEY)")
+            }
+        }
+
         fun getDatabase(context: Context): VendorAppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -39,7 +57,7 @@ abstract class VendorAppDatabase : RoomDatabase() {
                     VendorAppDatabase::class.java,
                     "govinto_vendor_database"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance

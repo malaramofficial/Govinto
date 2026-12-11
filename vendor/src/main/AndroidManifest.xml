@@ -22,6 +22,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.GoVintoVendor">
             <intent-filter>
@@ -30,6 +31,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Default FCM channel: background pushes land on the pre-created
+             govinto_vendor_new_order channel (see VendorMessagingService). -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="govinto_vendor_new_order" />
         <!-- FCM: shows a notification when a new order arrives while the app is closed. -->
         <service
             android:name=".data.VendorMessagingService"

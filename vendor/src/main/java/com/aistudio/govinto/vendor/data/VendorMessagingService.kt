@@ -16,28 +16,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Firebase Cloud Messaging — client side only.
+ * Firebase Cloud Messaging — client side.
  *
- * When a new order arrives while the app is closed, FCM wakes the app and
- * this service shows a notification. The shopkeeper's FCM token is saved
- * on their shop document ("fcmToken") so a sender can target this device.
- *
- * What is NOT here: the SERVER side that actually sends the push. FCM
- * needs a trusted sender — a Cloud Function that fires when an order is
- * created, or an admin sender using the Firebase Admin SDK with the
- * project's service-account credentials. Until that sender exists, no
- * push is delivered; the app still shows new orders instantly while it
- * is open (live Firestore listener). See vendor/README.md
- * "FCM server follow-up" for the exact requirements.
+ * The sender is the GitHub Actions FCM poller on the main branch
+ * (scripts/fcm_notify.py, every ~5 minutes): it reads the shop's
+ * "fcmToken" and pushes new-order / cancel notifications on channel
+ * [CHANNEL_ID] with data {type, orderId}. This service shows the
+ * notification; tapping it opens the Orders tab (and the order itself
+ * when an orderId is present). Each order gets its own notification
+ * id so multiple orders don't collapse into one.
  */
 class VendorMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         // Save the token on the shopkeeper's own shop document so the
-        // server can target this device. Only when a shop already exists —
+        // poller can target this device. Only when a shop already exists —
         // a token saved before shop registration must not create a
         // half-empty shop document (see FirebaseVendorService.saveFcmToken).
+        // If that save is skipped/fails, VendorViewModel.refreshFcmToken
+        // retries on the next shop load — it only marks success on a
+        // confirmed save.
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { FirebaseVendorService().saveFcmToken(token) }
         }
@@ -52,22 +51,22 @@ class VendorMessagingService : FirebaseMessagingService() {
         val body = message.notification?.body
             ?: data["body"]
             ?: "एक नया ऑर्डर आया है — खोलकर देखें।"
-        showNotification(title, body)
+        showNotification(title, body, data["orderId"])
     }
 
-    private fun showNotification(title: String, body: String) {
+    private fun showNotification(title: String, body: String, orderId: String?) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "New orders", NotificationManager.IMPORTANCE_HIGH
-            ).apply { description = "Shows a notification when a new order arrives" }
-            manager.createNotificationChannel(channel)
-        }
+        createChannel(this)
         val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_ORDERS, true)
+            if (!orderId.isNullOrBlank()) putExtra(MainActivity.EXTRA_ORDER_ID, orderId)
         }
+        // Per-order id + request code: two orders = two notifications,
+        // each opening its own order.
+        val notificationId = notificationIdFor(orderId)
         val pendingIntent = PendingIntent.getActivity(
-            this, 0, intent,
+            this, notificationId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -78,11 +77,31 @@ class VendorMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
-        manager.notify(NOTIFICATION_ID, notification)
+        manager.notify(notificationId, notification)
     }
 
     companion object {
         const val CHANNEL_ID = "govinto_vendor_new_order"
-        private const val NOTIFICATION_ID = 1001
+        private const val BASE_NOTIFICATION_ID = 1001
+
+        fun notificationIdFor(orderId: String?): Int =
+            if (orderId.isNullOrBlank()) BASE_NOTIFICATION_ID
+            else BASE_NOTIFICATION_ID + (orderId.hashCode() and 0xFFFF)
+
+        /**
+         * Creates the notification channel. Called from MainActivity at
+         * startup (and defensively before showing) so a background push
+         * naming this channel is never dropped on a fresh install where
+         * this service has not run yet.
+         */
+        fun createChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID, "New orders", NotificationManager.IMPORTANCE_HIGH
+            ).apply { description = "Shows a notification when a new order arrives" }
+            manager.createNotificationChannel(channel)
+        }
     }
 }

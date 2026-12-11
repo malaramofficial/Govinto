@@ -43,20 +43,73 @@ class OrderLogicTest {
     }
 
     @Test
-    fun transitions_allowCancelBeforeDelivery() {
+    fun transitions_allowCancelOnlyBeforePacked() {
+        // Rohit's decision (2026-12-11): packed order cancel NAHI hoga.
         assertTrue(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.CANCELLED))
         assertTrue(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.CANCELLED))
-        assertTrue(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.CANCELLED))
+        assertFalse(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.CANCELLED))
         assertFalse(OrderLogic.canTransition(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.CANCELLED))
+        assertFalse(OrderLogic.canTransition(OrderStatus.DELIVERED, OrderStatus.CANCELLED))
     }
 
     @Test
-    fun generateOtp_isFourDigits() {
-        repeat(20) {
-            val otp = OrderLogic.generateOtp()
-            assertEquals(4, otp.length)
-            assertTrue(otp.all { it.isDigit() })
+    fun transitions_unknownStatusIsNonActionable() {
+        for (to in OrderStatus.values()) {
+            assertFalse(OrderLogic.canTransition(OrderStatus.UNKNOWN, to))
         }
+        assertEquals(OrderStatus.UNKNOWN, VendorOrder(status = "SOMETHING_NEW").orderStatus)
+        assertEquals(OrderStatus.PLACED, VendorOrder(status = "NEW").orderStatus)
+        assertEquals(OrderStatus.PACKED, VendorOrder(status = "PACKED").orderStatus)
+    }
+
+    @Test
+    fun restockQuantities_aggregatesPerProductAndSkipsLegacy() {
+        val items = listOf(
+            OrderItem(productId = "p1", nameEn = "Rice", quantity = 2),
+            OrderItem(productId = "p2", nameEn = "Oil", quantity = 1),
+            OrderItem(productId = "p1", nameEn = "Rice", quantity = 3),
+            OrderItem(productId = "", nameEn = "Legacy", quantity = 5),
+            OrderItem(productId = "p3", nameEn = "Bad qty", quantity = 0)
+        )
+        assertEquals(mapOf("p1" to 5, "p2" to 1), OrderLogic.restockQuantities(items))
+        assertTrue(OrderLogic.restockQuantities(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun orderItemsJson_roundTripsProductId() {
+        val items = listOf(
+            OrderItem(productId = "abc123", nameEn = "Rice", pricePaise = 5000, quantity = 2, unit = "kg")
+        )
+        val decoded = OrderItemsJson.decode(OrderItemsJson.encode(items))
+        assertEquals(items, decoded)
+    }
+
+    @Test
+    fun canonicalCategory_mapsLegacyAndUnknown() {
+        assertEquals("Electronics", ShopLogic.canonicalCategory("eloctronic"))
+        assertEquals("Electronics", ShopLogic.canonicalCategory(" ELECTRONICS "))
+        assertEquals("Grocery", ShopLogic.canonicalCategory("grocery"))
+        assertEquals("Vegetables", ShopLogic.canonicalCategory("vegetable"))
+        assertEquals("General Store", ShopLogic.canonicalCategory("General Store"))
+        assertEquals("Pharmacy", ShopLogic.canonicalCategory("pharmacy"))
+        assertEquals("Bakery", ShopLogic.canonicalCategory("bakery"))
+        assertEquals("Other", ShopLogic.canonicalCategory("kirana-xyz"))
+        assertEquals("Other", ShopLogic.canonicalCategory(""))
+        for (category in ShopLogic.CATEGORIES) {
+            assertEquals(category, ShopLogic.canonicalCategory(category))
+        }
+    }
+
+    @Test
+    fun normalizeIndianMobile_acceptsPrefixesRejectsBad() {
+        assertEquals("9876543210", ShopLogic.normalizeIndianMobile("9876543210"))
+        assertEquals("9876543210", ShopLogic.normalizeIndianMobile("+91 98765 43210"))
+        assertEquals("9876543210", ShopLogic.normalizeIndianMobile("09876543210"))
+        assertEquals("6123456789", ShopLogic.normalizeIndianMobile("6123456789"))
+        assertEquals(null, ShopLogic.normalizeIndianMobile("1234567890"))
+        assertEquals(null, ShopLogic.normalizeIndianMobile("98765"))
+        assertEquals(null, ShopLogic.normalizeIndianMobile(""))
+        assertEquals(null, ShopLogic.normalizeIndianMobile("abcdefghij"))
     }
 
     @Test
@@ -96,5 +149,20 @@ class OrderLogicTest {
         assertTrue(text.contains("चावल"))
         assertTrue(text.contains("शर्मा स्टोर"))
         assertTrue(text.contains("₹50"))
+    }
+
+    @Test
+    fun orderSummary_showsFeeSplit() {
+        val order = VendorOrder(
+            customerName = "Ramesh",
+            itemsJson = OrderItemsJson.encode(listOf(item("Rice", 10000, 1))),
+            subtotalPaise = 10000,
+            deliveryFeePaise = 2000,
+            totalPaise = 12000
+        )
+        val text = OrderLogic.orderSummaryMessage(order, Shop(nameEn = "Sharma Store"), "en")
+        assertTrue(text.contains("Items: ₹100"))
+        assertTrue(text.contains("Delivery fee: ₹20"))
+        assertTrue(text.contains("Total: ₹120"))
     }
 }

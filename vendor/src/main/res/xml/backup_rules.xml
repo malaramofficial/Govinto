@@ -1,3 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The Room database holds customer names/phones/addresses and order
+     OTPs — never cloud-back it up or transfer it to another device. -->
 <full-backup-content>
+    <exclude domain="database" path="govinto_vendor_database" />
+    <exclude domain="database" path="govinto_vendor_database-journal" />
+    <exclude domain="database" path="govinto_vendor_database-wal" />
+    <exclude domain="database" path="govinto_vendor_database-shm" />
 </full-backup-content>

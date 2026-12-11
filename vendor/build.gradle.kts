@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.govinto.vendor"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
         // never from hardcoded source. Same cloud + unsigned preset as the
@@ -27,11 +27,24 @@ android {
         buildConfigField("String", "CLOUDINARY_CLOUD_NAME", "\"$cloudinaryCloudName\"")
         buildConfigField("String", "CLOUDINARY_UPLOAD_PRESET", "\"$cloudinaryUploadPreset\"")
     }
-    // Release signing only applies when the upload keystore exists. CI builds
-    // the debug APK only. A real release needs its OWN upload keystore for
-    // this applicationId — do not reuse the customer app's keystore file
-    // without creating a separate key for this app.
+    // Release signing needs this app's OWN upload keystore — do not reuse
+    // the customer app's keystore file. Vendor CI decodes it from the
+    // VENDOR_RELEASE_KEYSTORE_* secrets to my-upload-key.jks and builds
+    // debug + signed release APKs. A release build without the keystore
+    // FAILS (below) instead of silently debug-signing; local debug
+    // builds are unaffected.
     val releaseKeystoreFile = file("${rootDir}/my-upload-key.jks")
+    val releaseTaskRequested = gradle.startParameter.taskNames.any {
+        it.contains("Release")
+    }
+    if (releaseTaskRequested && !releaseKeystoreFile.exists()) {
+        throw GradleException(
+            "Vendor release build needs the upload keystore at " +
+                "${releaseKeystoreFile.path} (CI decodes it from the " +
+                "VENDOR_RELEASE_KEYSTORE_BASE64 secret). Refusing to " +
+                "silently debug-sign a release APK. Debug builds still work."
+        )
+    }
     signingConfigs {
         // Stable debug signing for the vendor app. Vendor CI decodes ONE
         // stable debug keystore from the VENDOR_DEBUG_KEYSTORE_BASE64
@@ -66,14 +79,15 @@ android {
         }
         release {
             // Minify (R8) is ON. Rules are in vendor/proguard-rules.pro
-            // (Room, Firebase, org.json, BuildConfig keeps). NOTE: Vendor CI
-            // only builds the debug APK, so a release build has NOT been
-            // verified by CI — run ./gradlew :vendor:assembleRelease and
-            // test the release APK on a device before shipping.
+            // (Room, Firebase, org.json, BuildConfig keeps). Vendor CI
+            // builds this signed release APK on every vendor push; still
+            // test it on a device before shipping to Play.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (releaseKeystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // Never a silent debug-sign fallback: a requested release
+            // build without the keystore already failed above.
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

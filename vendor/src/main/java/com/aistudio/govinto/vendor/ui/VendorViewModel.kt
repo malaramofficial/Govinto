@@ -1,6 +1,7 @@
 package com.aistudio.govinto.vendor.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aistudio.govinto.vendor.data.OrderLogic
@@ -13,16 +14,20 @@ import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.data.VendorRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
 enum class VendorScreen { LOGIN, SHOP, ORDERS, ORDER_DETAIL, PRODUCTS, PRODUCT_EDIT }
@@ -68,15 +73,25 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** User-facing sync failure (listener error) with a Retry action. */
+    private val _syncError = MutableStateFlow<String?>(null)
+    val syncError: StateFlow<String?> = _syncError.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     private var previousNewIds: Set<String> = emptySet()
     private var syncStarted = false
+    private var currentUid: String? = null
     private var fcmTokenSaved = false
+    private var fcmTokenInFlight = false
     private var ordersJob: Job? = null
     private var productsJob: Job? = null
     private var shopJob: Job? = null
+    private var pendingNotificationOrderId: String? = null
+    /** Cancelled orders already reconciled (or attempted) this session. */
+    private val restockAttemptedIds = mutableSetOf<String>()
+    private val restockMutex = Mutex()
 
     init {
         viewModelScope.launch {
@@ -85,82 +100,212 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         auth.addAuthStateListener { firebaseAuth ->
-            _user.value = firebaseAuth.currentUser
-            if (firebaseAuth.currentUser == null) {
-                _screen.value = VendorScreen.LOGIN
-                _shop.value = null
-                _orders.value = emptyList()
-                _products.value = emptyList()
-                syncStarted = false
-                ordersJob?.cancel()
-                productsJob?.cancel()
-                shopJob?.cancel()
-            } else {
-                viewModelScope.launch { startShopSync() }
+            val newUser = firebaseAuth.currentUser
+            _user.value = newUser
+            when {
+                newUser == null -> {
+                    currentUid = null
+                    resetSessionState()
+                    _screen.value = VendorScreen.LOGIN
+                }
+                newUser.uid != currentUid -> {
+                    // Fresh login or account switch in the same process:
+                    // drop every trace of the previous session first, so
+                    // listeners/FCM/state restart cleanly for this user.
+                    resetSessionState()
+                    currentUid = newUser.uid
+                    viewModelScope.launch { startShopSync() }
+                }
             }
         }
-        if (auth.currentUser != null) {
+        auth.currentUser?.let {
+            currentUid = it.uid
             viewModelScope.launch { startShopSync() }
         }
+    }
+
+    /**
+     * Cancels AND nulls every listener job and clears per-session state.
+     * (Nulling matters: a cancelled-but-non-null job used to pass the
+     * start guard, so re-login in the same process never restarted the
+     * products/orders listeners.)
+     */
+    private fun resetSessionState() {
+        ordersJob?.cancel(); ordersJob = null
+        productsJob?.cancel(); productsJob = null
+        shopJob?.cancel(); shopJob = null
+        syncStarted = false
+        fcmTokenSaved = false
+        fcmTokenInFlight = false
+        previousNewIds = emptySet()
+        restockAttemptedIds.clear()
+        pendingNotificationOrderId = null
+        _shop.value = null
+        _orders.value = emptyList()
+        _products.value = emptyList()
+        _selectedOrder.value = null
+        _editingProduct.value = null
+        _newOrderArrived.value = false
+        _syncError.value = null
+        _busy.value = false
     }
 
     /** Loads the shop, then starts the live listeners for shop/products/orders. */
     private suspend fun startShopSync() {
         if (syncStarted) return
         syncStarted = true
-        val loaded = runCatching { repository.loadMyShop() }.getOrNull()
-        _shop.value = loaded
-        _screen.value = if (loaded == null) VendorScreen.SHOP else VendorScreen.ORDERS
-        shopJob = viewModelScope.launch {
-            repository.myShopFlow().collect { shop ->
-                if (shop != null) {
-                    _shop.value = shop
-                    startProductsAndOrders(shop.cloudId)
-                    refreshFcmToken()
-                }
+        val loaded = runCatching { repository.loadMyShop() }
+            .onFailure {
+                Log.w(TAG, "Shop load failed", it)
+                _syncError.value = VendorStrings.s("syncError", _lang.value)
+            }
+            .getOrNull()
+        // A failed first load must not look like "no shop yet" (the
+        // vendor could re-register and split their identity) — the
+        // sync-error banner with Retry covers that case.
+        if (_shop.value == null) _shop.value = loaded
+        if (_screen.value == VendorScreen.LOGIN) {
+            _screen.value = if (loaded == null) VendorScreen.SHOP else VendorScreen.ORDERS
+        }
+        if (shopJob == null) {
+            shopJob = viewModelScope.launch {
+                repository.myShopFlow()
+                    .catch { error ->
+                        Log.w(TAG, "Shop listener failed", error)
+                        _syncError.value = VendorStrings.s("syncError", _lang.value)
+                    }
+                    .collect { shop ->
+                        runCatching {
+                            if (shop != null) {
+                                _shop.value = shop
+                                _syncError.value = null
+                                startProductsAndOrders(shop.cloudId)
+                                refreshFcmToken()
+                            }
+                        }.onFailure { Log.w(TAG, "Shop update handling failed", it) }
+                    }
             }
         }
         loaded?.let { startProductsAndOrders(it.cloudId); refreshFcmToken() }
     }
 
+    /** Retry after a listener failure: restart every listener cleanly. */
+    fun retrySync() {
+        if (auth.currentUser == null) return
+        _syncError.value = null
+        ordersJob?.cancel(); ordersJob = null
+        productsJob?.cancel(); productsJob = null
+        shopJob?.cancel(); shopJob = null
+        syncStarted = false
+        viewModelScope.launch { startShopSync() }
+    }
+
     /**
-     * Sends this device's FCM token to the shop document once per session,
-     * so the push sender can target this device when a new order arrives.
+     * Sends this device's FCM token to the shop document so the poller
+     * can target this device when a new order arrives. Marked saved
+     * ONLY on a confirmed save — a failure (or a not-yet-registered
+     * shop) leaves the flag false so the next shop update retries.
      * Token refreshes are handled by VendorMessagingService.onNewToken.
      */
     private fun refreshFcmToken() {
-        if (fcmTokenSaved) return
-        fcmTokenSaved = true
+        if (fcmTokenSaved || fcmTokenInFlight) return
+        fcmTokenInFlight = true
         viewModelScope.launch {
             runCatching {
                 val token = FirebaseMessaging.getInstance().token.await()
                 repository.saveFcmToken(token)
-            }
+            }.onSuccess { saved ->
+                if (saved) fcmTokenSaved = true
+            }.onFailure { Log.w(TAG, "FCM token save failed; will retry", it) }
+            fcmTokenInFlight = false
         }
     }
 
     private fun startProductsAndOrders(shopId: String) {
         if (productsJob == null) {
             productsJob = viewModelScope.launch {
-                repository.productsFlow(shopId).collect { _products.value = it }
+                repository.productsFlow(shopId)
+                    .catch { error ->
+                        Log.w(TAG, "Products listener failed", error)
+                        _syncError.value = VendorStrings.s("syncError", _lang.value)
+                        // Fall back to the Room mirror instead of a blank list.
+                        if (_products.value.isEmpty()) {
+                            _products.value = repository.cachedProductsSnapshot(shopId)
+                        }
+                    }
+                    .collect { list ->
+                        runCatching { _products.value = list }
+                            .onFailure { Log.w(TAG, "Products update handling failed", it) }
+                    }
             }
         }
         if (ordersJob == null) {
             ordersJob = viewModelScope.launch {
-                repository.ordersFlow(shopId).collect { list ->
-                    val newIds = list.filter { it.orderStatus == OrderStatus.PLACED }
-                        .map { it.cloudId }.toSet()
-                    // A NEW order that was not there before, while the app was
-                    // already open, is a fresh arrival — flash the banner.
-                    if (previousNewIds.isNotEmpty() && (newIds - previousNewIds).isNotEmpty()) {
-                        _newOrderArrived.value = true
+                repository.ordersFlow(shopId)
+                    .catch { error ->
+                        Log.w(TAG, "Orders listener failed", error)
+                        _syncError.value = VendorStrings.s("syncError", _lang.value)
+                        if (_orders.value.isEmpty()) {
+                            _orders.value = repository.cachedOrdersSnapshot(shopId)
+                        }
                     }
-                    previousNewIds = newIds
-                    _orders.value = list
-                    // Keep the open detail screen in sync with live updates.
-                    _selectedOrder.value?.let { selected ->
-                        _selectedOrder.value = list.firstOrNull { it.cloudId == selected.cloudId }
+                    .collect { list ->
+                        runCatching {
+                            val newIds = list.filter { it.orderStatus == OrderStatus.PLACED }
+                                .map { it.cloudId }.toSet()
+                            // A NEW order that was not there before, while the app was
+                            // already open, is a fresh arrival — flash the banner.
+                            if (previousNewIds.isNotEmpty() && (newIds - previousNewIds).isNotEmpty()) {
+                                _newOrderArrived.value = true
+                            }
+                            previousNewIds = newIds
+                            _orders.value = list
+                            // Keep the open detail screen in sync with live updates.
+                            _selectedOrder.value?.let { selected ->
+                                _selectedOrder.value = list.firstOrNull { it.cloudId == selected.cloudId }
+                            }
+                            // Notification tap: open that order once it loads.
+                            pendingNotificationOrderId?.let { pendingId ->
+                                list.firstOrNull { it.cloudId == pendingId }?.let { order ->
+                                    pendingNotificationOrderId = null
+                                    openOrderDetail(order)
+                                }
+                            }
+                            reconcileCancelledOrders(list)
+                        }.onFailure { Log.w(TAG, "Orders update handling failed", it) }
                     }
+            }
+        }
+    }
+
+    /**
+     * CR-2: a CANCELLED order without a stockRestoredAt marker gets its
+     * stock put back (customer cancels cannot restock themselves).
+     * Attempted once per order per session; a denial (expected until
+     * the round-3 rules are redeployed) is logged, never shown, and
+     * retried on the next launch.
+     */
+    private fun reconcileCancelledOrders(list: List<VendorOrder>) {
+        val candidates = list.filter {
+            it.orderStatus == OrderStatus.CANCELLED &&
+                it.stockRestoredAt == 0L &&
+                it.cloudId !in restockAttemptedIds
+        }
+        if (candidates.isEmpty()) return
+        candidates.forEach { restockAttemptedIds.add(it.cloudId) }
+        viewModelScope.launch {
+            restockMutex.withLock {
+                for (order in candidates) {
+                    runCatching { repository.reconcileCancelledOrder(order) }
+                        .onFailure {
+                            Log.w(
+                                TAG,
+                                "Restock reconcile failed for ${order.cloudId} " +
+                                    "(expected until round-3 rules redeploy); " +
+                                    "retry next launch",
+                                it
+                            )
+                        }
                 }
             }
         }
@@ -177,11 +322,12 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun signIn() {
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
             val result = authHelper.signIn()
             _busy.value = false
-            result.onFailure { _message.value = it.message }
+            result.onFailure { _message.value = friendlyError(it) }
             result.onSuccess { firebaseUser ->
                 viewModelScope.launch {
                     val current = repository.userSession.firstOrNull()
@@ -195,45 +341,66 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     )
                 }
-                startShopSync()
+                // The auth-state listener starts the sync for the new uid.
             }
         }
     }
 
     fun signOut() {
         viewModelScope.launch {
+            // While still signed in (rules require the owner): remove
+            // this device's FCM token from the shop so its pushes stop
+            // arriving here, and clear the cached shop data.
+            runCatching {
+                val token = runCatching {
+                    FirebaseMessaging.getInstance().token.await()
+                }.getOrNull()
+                repository.clearFcmToken(token)
+            }.onFailure { Log.w(TAG, "FCM token clear failed", it) }
+            repository.clearCachedShopData()
             val current = repository.userSession.firstOrNull()
             if (current != null) repository.saveUserSession(current.copy(isLoggedIn = false))
+            authHelper.clearCredentialState()
+            auth.signOut() // auth listener resets all session state
         }
-        auth.signOut()
     }
 
-    fun saveShop(shop: Shop) {
+    /**
+     * Saves the shop profile. On success the vendor lands back on the
+     * profile view (SHOP screen, read-only) — not Orders. [onResult]
+     * tells the form whether to leave edit mode: a failed save keeps
+     * the form open with the typed edits intact.
+     */
+    fun saveShop(shop: Shop, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             _busy.value = true
             runCatching { repository.saveShop(shop) }
                 .onSuccess {
                     _shop.value = it
                     _message.value = VendorStrings.s("shopSaved", _lang.value)
-                    _screen.value = VendorScreen.ORDERS
+                    _screen.value = VendorScreen.SHOP
                     startProductsAndOrders(it.cloudId)
                     refreshFcmToken()
+                    onResult(true)
                 }
-                .onFailure { _message.value = it.message }
+                .onFailure {
+                    _message.value = friendlyError(it)
+                    onResult(false)
+                }
             _busy.value = false
         }
     }
 
-    fun saveProduct(product: ShopProduct, imageUri: String) {
+    fun saveProduct(product: ShopProduct, imageUri: String, stockExplicitlySet: Boolean) {
         val shopId = _shop.value?.cloudId ?: return
         viewModelScope.launch {
             _busy.value = true
-            runCatching { repository.saveProduct(shopId, product, imageUri) }
+            runCatching { repository.saveProduct(shopId, product, imageUri, stockExplicitlySet) }
                 .onSuccess {
                     _message.value = VendorStrings.s("productSaved", _lang.value)
                     _screen.value = VendorScreen.PRODUCTS
                 }
-                .onFailure { _message.value = it.message }
+                .onFailure { _message.value = friendlyError(it) }
             _busy.value = false
         }
     }
@@ -243,7 +410,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             runCatching { repository.deleteProduct(shopId, product) }
                 .onSuccess { _message.value = VendorStrings.s("productDeleted", _lang.value) }
-                .onFailure { _message.value = it.message }
+                .onFailure { _message.value = friendlyError(it) }
         }
     }
 
@@ -251,15 +418,16 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         val shopId = _shop.value?.cloudId ?: return
         viewModelScope.launch {
             runCatching { repository.setProductAvailable(shopId, product, isAvailable) }
-                .onFailure { _message.value = it.message }
+                .onFailure { _message.value = friendlyError(it) }
         }
     }
 
     private fun updateOrder(action: suspend (VendorOrder) -> VendorOrder, order: VendorOrder) {
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
             runCatching { action(order) }
-                .onFailure { _message.value = it.message }
+                .onFailure { _message.value = friendlyError(it) }
             _busy.value = false
         }
     }
@@ -268,13 +436,11 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     fun packOrder(order: VendorOrder) = updateOrder({ repository.packOrder(it) }, order)
     fun cancelOrder(order: VendorOrder) = updateOrder({ repository.cancelOrder(it) }, order)
 
-    fun handoverToRider(order: VendorOrder, riderName: String, otpEntered: String) {
-        updateOrder({ repository.handoverToRider(it, riderName, otpEntered) }, order)
+    fun handoverToRider(order: VendorOrder, otpEntered: String) {
+        updateOrder({ repository.handoverToRider(it, otpEntered) }, order)
     }
 
-    fun markDelivered(order: VendorOrder, otpEntered: String) {
-        updateOrder({ repository.markDelivered(it, otpEntered) }, order)
-    }
+    // No vendor mark-delivered: the rider delivers and marks DELIVERED.
 
     /** wa.me link for the shopkeeper to share this order on WhatsApp. Null when there is no customer phone. */
     fun whatsAppLinkFor(order: VendorOrder): String? {
@@ -286,6 +452,21 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     fun openOrderDetail(order: VendorOrder) {
         _selectedOrder.value = order
         _screen.value = VendorScreen.ORDER_DETAIL
+    }
+
+    /** Notification tap: go to Orders, and open the order when it loads. */
+    fun handleNotificationTap(orderId: String?) {
+        if (!orderId.isNullOrBlank()) {
+            val loaded = _orders.value.firstOrNull { it.cloudId == orderId }
+            if (loaded != null) {
+                openOrderDetail(loaded)
+                return
+            }
+            pendingNotificationOrderId = orderId
+        }
+        if (_user.value != null && _shop.value != null) {
+            _screen.value = VendorScreen.ORDERS
+        }
     }
 
     fun openProductEdit(product: ShopProduct?) {
@@ -303,5 +484,26 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissMessage() {
         _message.value = null
+    }
+
+    /** Raw Firebase/English exception text is useless to the shopkeeper. */
+    private fun friendlyError(error: Throwable): String {
+        val hi = _lang.value == "hi"
+        return when {
+            error is FirebaseFirestoreException &&
+                error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                if (hi) "Permission nahi mili — dobara login karke try karein"
+                else "Permission denied — please sign in again and retry"
+            error is FirebaseFirestoreException ->
+                if (hi) "Server se connect nahi ho paya — internet check karke phir try karein"
+                else "Could not reach the server — check your internet and retry"
+            error is IllegalArgumentException || error is IllegalStateException ->
+                error.message ?: VendorStrings.s("syncError", _lang.value)
+            else -> error.message ?: VendorStrings.s("syncError", _lang.value)
+        }
+    }
+
+    private companion object {
+        const val TAG = "VendorViewModel"
     }
 }

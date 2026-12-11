@@ -2,6 +2,7 @@ package com.aistudio.govinto.vendor.ui
 
 import android.content.Context
 import android.util.Base64
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -42,6 +43,15 @@ class GoogleAuthHelper(private val context: Context) {
         val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
         auth.signInWithCredential(firebaseCredential).await().user
             ?: error("Firebase did not return a user")
+    }
+
+    /**
+     * Clears the Credential Manager state on sign-out so the next
+     * sign-in shows the account picker instead of silently reusing
+     * the previous account. Best-effort.
+     */
+    suspend fun clearCredentialState() {
+        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
     }
 
     private fun generateNonce(): String {

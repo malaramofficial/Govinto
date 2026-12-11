@@ -48,7 +48,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +83,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -87,6 +94,7 @@ import com.aistudio.govinto.vendor.data.OrderStatus
 import com.aistudio.govinto.vendor.data.PriceFormat
 import com.aistudio.govinto.vendor.data.Shop
 import com.aistudio.govinto.vendor.data.ShopLocationHelper
+import com.aistudio.govinto.vendor.data.ShopLogic
 import com.aistudio.govinto.vendor.data.ShopProduct
 import com.aistudio.govinto.vendor.data.VendorOrder
 import com.aistudio.govinto.vendor.ui.theme.NewOrderRed
@@ -99,7 +107,12 @@ import com.aistudio.govinto.vendor.ui.theme.SuccessGreen
 import java.io.File
 
 @Composable
-fun VendorApp(viewModel: VendorViewModel = viewModel()) {
+fun VendorApp(
+    viewModel: VendorViewModel = viewModel(),
+    notificationOrderId: String? = null,
+    openOrders: Boolean = false,
+    onNotificationHandled: () -> Unit = {}
+) {
     val lang by viewModel.lang.collectAsState()
     val screen by viewModel.screen.collectAsState()
     val user by viewModel.user.collectAsState()
@@ -108,7 +121,16 @@ fun VendorApp(viewModel: VendorViewModel = viewModel()) {
     val newArrived by viewModel.newOrderArrived.collectAsState()
     val newCount by viewModel.newOrderCount.collectAsState()
     val busy by viewModel.busy.collectAsState()
+    val syncError by viewModel.syncError.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
+
+    // Notification tap: open Orders (and the tapped order when loaded).
+    LaunchedEffect(notificationOrderId, openOrders) {
+        if (openOrders || notificationOrderId != null) {
+            viewModel.handleNotificationTap(notificationOrderId)
+            onNotificationHandled()
+        }
+    }
 
     // MJ-2: system back walks back one step (order detail -> orders,
     // product edit -> products) instead of exiting the app.
@@ -152,7 +174,26 @@ fun VendorApp(viewModel: VendorViewModel = viewModel()) {
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // Listener failure: user-facing error + retry, never a crash
+            // or a silently blank screen.
+            syncError?.let { errorText ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = NewOrderRed),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(errorText, color = Color.White, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.retrySync() }) {
+                            Text(s("retry"), color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
             when (screen) {
                 VendorScreen.LOGIN -> LoginScreen(viewModel, lang)
                 VendorScreen.SHOP -> ShopScreen(viewModel, lang)
@@ -163,6 +204,7 @@ fun VendorApp(viewModel: VendorViewModel = viewModel()) {
             }
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
             }
         }
     }
@@ -305,7 +347,12 @@ private fun LoginScreen(viewModel: VendorViewModel, lang: String) {
         Spacer(Modifier.height(12.dp))
         Text(s("loginSubtitle"), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(32.dp))
-        Button(onClick = { viewModel.signIn() }, modifier = Modifier.fillMaxWidth()) {
+        val busy by viewModel.busy.collectAsState()
+        Button(
+            onClick = { viewModel.signIn() },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Text(s("signInGoogle"))
         }
     }
@@ -318,6 +365,7 @@ fun statusLabel(status: OrderStatus, lang: String): String = when (status) {
     OrderStatus.OUT_FOR_DELIVERY -> VendorStrings.s("statusOut", lang)
     OrderStatus.DELIVERED -> VendorStrings.s("statusDelivered", lang)
     OrderStatus.CANCELLED -> VendorStrings.s("statusCancelled", lang)
+    OrderStatus.UNKNOWN -> VendorStrings.s("statusUnknown", lang)
 }
 
 fun statusColor(status: OrderStatus): Color = when (status) {
@@ -327,14 +375,17 @@ fun statusColor(status: OrderStatus): Color = when (status) {
     OrderStatus.OUT_FOR_DELIVERY -> Color(0xFF6A1B9A)
     OrderStatus.DELIVERED -> SuccessGreen
     OrderStatus.CANCELLED -> Color.Gray
+    OrderStatus.UNKNOWN -> Color.Gray
 }
 
 fun formatTime(millis: Long): String =
     android.text.format.DateFormat.format("dd MMM yyyy, hh:mm a", java.util.Date(millis)).toString()
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     val shop by viewModel.shop.collectAsState()
+    val busy by viewModel.busy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
     val context = LocalContext.current
     // Profile-first: once a shop exists, its details are shown read-only.
@@ -349,7 +400,11 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     var phone by remember(shop?.cloudId, editing) { mutableStateOf(shop?.phone.orEmpty()) }
     var area by remember(shop?.cloudId, editing) { mutableStateOf(shop?.area.orEmpty()) }
     var address by remember(shop?.cloudId, editing) { mutableStateOf(shop?.address.orEmpty()) }
-    var category by remember(shop?.cloudId, editing) { mutableStateOf(shop?.category.orEmpty()) }
+    // Category is always one of the customer app's canonical chips.
+    var category by remember(shop?.cloudId, editing) {
+        mutableStateOf(ShopLogic.canonicalCategory(shop?.category.orEmpty()))
+    }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
     var isOpen by remember(shop?.cloudId, editing) { mutableStateOf(shop?.isOpen ?: true) }
     // Service-area gate: the shop's registered GPS point (8 km radius).
     var shopLat by remember(shop?.cloudId, editing) { mutableStateOf(shop?.shopLat) }
@@ -382,11 +437,54 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
         } else {
             OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text(s("ownerName")) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(s("phone")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = ownerName, onValueChange = { ownerName = it },
+                label = { Text(s("ownerName")) },
+                isError = ownerName.isBlank(),
+                supportingText = { if (ownerName.isBlank()) Text(s("ownerRequired")) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            val phoneValid = ShopLogic.normalizeIndianMobile(phone) != null
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13) },
+                label = { Text(s("phone")) },
+                isError = phone.isNotBlank() && !phoneValid,
+                supportingText = { if (phone.isNotBlank() && !phoneValid) Text(s("invalidPhone")) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s("area")) }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(s("address")) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(s("category")) }, modifier = Modifier.fillMaxWidth())
+            // Dropdown of canonical customer-chip categories — free text
+            // (or Hindi) here would make the shop unfilterable.
+            ExposedDropdownMenuBox(
+                expanded = categoryMenuOpen,
+                onExpandedChange = { categoryMenuOpen = it }
+            ) {
+                OutlinedTextField(
+                    value = categoryLabel(category, lang),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(s("category")) },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryMenuOpen) },
+                    modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                )
+                ExposedDropdownMenu(
+                    expanded = categoryMenuOpen,
+                    onDismissRequest = { categoryMenuOpen = false }
+                ) {
+                    ShopLogic.CATEGORIES.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(categoryLabel(option, lang)) },
+                            onClick = {
+                                category = option
+                                categoryMenuOpen = false
+                            }
+                        )
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(s("openShop"), modifier = Modifier.weight(1f))
                 Switch(checked = isOpen, onCheckedChange = { isOpen = it })
@@ -419,9 +517,12 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                     Text(s("cancel"))
                 }
             }
+            val phoneValidForSave = ShopLogic.normalizeIndianMobile(phone) != null
             Button(
                 onClick = {
                     val existing = shop
+                    // Leave edit mode ONLY on success: a failed save keeps
+                    // this form (and the typed edits) on screen.
                     viewModel.saveShop(
                         Shop(
                             id = existing?.id ?: 0,
@@ -430,20 +531,21 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                             nameEn = nameEn.trim(),
                             nameHi = nameHi.trim(),
                             ownerName = ownerName.trim(),
-                            phone = phone.trim(),
+                            phone = ShopLogic.normalizeIndianMobile(phone) ?: phone.trim(),
                             area = area.trim(),
                             address = address.trim(),
-                            category = canonicalShopCategory(category.trim()),
+                            category = category,
                             isOpen = isOpen,
                             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                             shopLat = shopLat,
                             shopLng = shopLng,
                             deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0
                         )
-                    )
-                    editing = false
+                    ) { success -> if (success) editing = false }
                 },
-                enabled = nameEn.isNotBlank() || nameHi.isNotBlank(),
+                enabled = !busy &&
+                    (nameEn.isNotBlank() || nameHi.isNotBlank()) &&
+                    ownerName.isNotBlank() && phoneValidForSave,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(s("saveShop"))
@@ -469,7 +571,7 @@ private fun ShopProfileView(shop: Shop, s: (String) -> String, onEdit: () -> Uni
             ProfileRow(label = s("phone"), value = shop.phone)
             ProfileRow(label = s("area"), value = shop.area)
             ProfileRow(label = s("address"), value = shop.address)
-            ProfileRow(label = s("category"), value = canonicalShopCategory(shop.category))
+            ProfileRow(label = s("category"), value = ShopLogic.canonicalCategory(shop.category))
             Text(
                 text = if (shop.isOpen) s("openShop") else s("closedNote"),
                 color = if (shop.isOpen) SuccessGreen else NewOrderRed,
@@ -501,10 +603,19 @@ private fun ProfileRow(label: String, value: String) {
     }
 }
 
-/** Stored shop categories sometimes carry the old "eloctronic" typo — show
- *  (and save) the correct "Electronics" instead. */
-private fun canonicalShopCategory(raw: String): String =
-    if (raw.trim().lowercase() == "eloctronic") "Electronics" else raw
+/** Display label for a canonical category value (stored value stays English). */
+private fun categoryLabel(category: String, lang: String): String {
+    if (lang != "hi") return category
+    return when (category) {
+        "Grocery" -> "किराना (Grocery)"
+        "Vegetables" -> "सब्ज़ी (Vegetables)"
+        "General Store" -> "जनरल स्टोर (General Store)"
+        "Pharmacy" -> "दवाई (Pharmacy)"
+        "Bakery" -> "बेकरी (Bakery)"
+        "Electronics" -> "इलेक्ट्रॉनिक्स (Electronics)"
+        else -> "अन्य (Other)"
+    }
+}
 
 @Composable
 private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: Boolean) {
@@ -633,11 +744,10 @@ private fun StatusChip(status: OrderStatus, lang: String) {
 @Composable
 private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
     val order by viewModel.selectedOrder.collectAsState()
+    val busy by viewModel.busy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
     val context = LocalContext.current
     var showHandoverDialog by remember { mutableStateOf(false) }
-    var showDeliveryDialog by remember { mutableStateOf(false) }
-    var riderName by remember { mutableStateOf("") }
     var otpInput by remember { mutableStateOf("") }
 
     val current = order ?: run {
@@ -670,53 +780,108 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
             }
         }
         HorizontalDivider()
+        // Fee split: items subtotal + delivery fee = total, so the item
+        // sum always reconciles with what the customer pays.
+        val itemsSubtotal = if (current.subtotalPaise > 0) current.subtotalPaise
+            else current.items.sumOf { it.totalPaise }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(s("itemsSubtotal"), modifier = Modifier.weight(1f))
+            Text(PriceFormat.formatPaise(itemsSubtotal))
+        }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(s("deliveryFee"), modifier = Modifier.weight(1f))
+            Text(
+                if (current.deliveryFeePaise > 0) PriceFormat.formatPaise(current.deliveryFeePaise)
+                else s("freeDelivery")
+            )
+        }
+        current.deliveryDistanceKm?.let { km ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(s("distanceKm"), modifier = Modifier.weight(1f))
+                Text("%.1f km".format(km))
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(s("total"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(PriceFormat.formatPaise(current.totalPaise), fontWeight = FontWeight.Bold)
+        }
+        if (current.paymentMethod.isNotBlank()) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(s("paymentMethod"), modifier = Modifier.weight(1f))
+                Text(current.paymentMethod)
+            }
+        }
+        if (current.paymentMethod.equals("COD", ignoreCase = true) ||
+            current.paymentMethod.isBlank()
+        ) {
+            Text(
+                "${s("codCollect")}: ${PriceFormat.formatPaise(current.totalPaise)}",
+                fontWeight = FontWeight.Bold, color = BrandBlue
+            )
         }
         if (current.pickupOtp.isNotBlank() &&
             (current.orderStatus == OrderStatus.ACCEPTED || current.orderStatus == OrderStatus.PACKED)
         ) {
             Text("${s("pickupOtp")}: ${current.pickupOtp}", fontWeight = FontWeight.Bold)
         }
-        if (current.deliveryOtp.isNotBlank() &&
-            (current.orderStatus == OrderStatus.PACKED || current.orderStatus == OrderStatus.OUT_FOR_DELIVERY)
-        ) {
-            Text("${s("deliveryOtp")}: ${current.deliveryOtp}", fontWeight = FontWeight.Bold)
-        }
-        if (current.riderName.isNotBlank()) {
-            Text("${s("riderName")}: ${current.riderName}")
+        // The delivery OTP is never shown to the vendor — the customer
+        // states it to the rider at delivery.
+        if (current.riderId.isNotBlank()) {
+            Text(
+                "${s("riderAssigned")}: ${current.riderName.ifBlank { s("riderName") }}",
+                fontWeight = FontWeight.Bold, color = SuccessGreen
+            )
+        } else if (current.orderStatus == OrderStatus.PACKED) {
+            Text(s("riderNotAssigned"), color = NewOrderRed)
         }
 
         when (current.orderStatus) {
             OrderStatus.PLACED -> {
-                Button(onClick = { viewModel.acceptOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { viewModel.acceptOrder(current) },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(s("accept"))
                 }
-                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { viewModel.cancelOrder(current) },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(s("cancelOrder"))
                 }
             }
             OrderStatus.ACCEPTED -> {
-                Button(onClick = { viewModel.packOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { viewModel.packOrder(current) },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(s("pack"))
                 }
-                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { viewModel.cancelOrder(current) },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(s("cancelOrder"))
                 }
             }
             OrderStatus.PACKED -> {
-                Button(onClick = { showHandoverDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                // Packed order cancel NAHI hoga — no cancel button here.
+                // Handover unlocks only once a rider has self-accepted.
+                Button(
+                    onClick = { showHandoverDialog = true },
+                    enabled = !busy && current.riderId.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(s("handover"))
                 }
-                OutlinedButton(onClick = { viewModel.cancelOrder(current) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(s("cancelOrder"))
-                }
+                Text(s("packedNoCancel"), style = MaterialTheme.typography.bodySmall)
             }
             OrderStatus.OUT_FOR_DELIVERY -> {
-                Button(onClick = { showDeliveryDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(s("markDelivered"))
-                }
+                // The rider delivers and marks DELIVERED — no vendor path.
+                Text(s("outForDeliveryNote"), style = MaterialTheme.typography.bodyMedium)
+            }
+            OrderStatus.UNKNOWN -> {
+                Text(s("unknownStatusNote"), color = NewOrderRed)
             }
             OrderStatus.DELIVERED, OrderStatus.CANCELLED -> { /* terminal: no actions */ }
         }
@@ -738,20 +903,18 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
 
     if (showHandoverDialog) {
         AlertDialog(
-            onDismissRequest = { showHandoverDialog = false },
+            onDismissRequest = { showHandoverDialog = false; otpInput = "" },
             title = { Text(s("handover")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = riderName,
-                        onValueChange = { riderName = it },
-                        label = { Text(s("riderName")) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    // The assigned rider's own name — read-only, never
+                    // overwritten by vendor free text.
+                    Text("${s("riderName")}: ${current.riderName}")
                     OutlinedTextField(
                         value = otpInput,
                         onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(4) },
                         label = { Text(s("enterPickupOtp")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -760,43 +923,16 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 TextButton(
                     onClick = {
                         showHandoverDialog = false
-                        viewModel.handoverToRider(current, riderName, otpInput)
-                        riderName = ""
+                        viewModel.handoverToRider(current, otpInput)
                         otpInput = ""
                     },
-                    enabled = riderName.isNotBlank() && otpInput.length == 4
+                    enabled = current.riderId.isNotBlank() && otpInput.length == 4
                 ) { Text(s("confirm")) }
             },
             dismissButton = {
-                TextButton(onClick = { showHandoverDialog = false }) { Text(s("cancel")) }
-            }
-        )
-    }
-
-    if (showDeliveryDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeliveryDialog = false },
-            title = { Text(s("markDelivered")) },
-            text = {
-                OutlinedTextField(
-                    value = otpInput,
-                    onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(4) },
-                    label = { Text(s("enterDeliveryOtp")) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeliveryDialog = false
-                        viewModel.markDelivered(current, otpInput)
-                        otpInput = ""
-                    },
-                    enabled = otpInput.length == 4
-                ) { Text(s("confirm")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeliveryDialog = false }) { Text(s("cancel")) }
+                TextButton(onClick = { showHandoverDialog = false; otpInput = "" }) {
+                    Text(s("cancel"))
+                }
             }
         )
     }
@@ -866,7 +1002,11 @@ private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
     productToDelete?.let { product ->
         AlertDialog(
             onDismissRequest = { productToDelete = null },
-            text = { Text(s("confirmDelete")) },
+            text = {
+                val name = if (lang == "hi") product.nameHi.ifBlank { product.nameEn }
+                    else product.nameEn.ifBlank { product.nameHi }
+                Text("${s("confirmDelete")}\n$name")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     productToDelete = null
@@ -884,6 +1024,7 @@ private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
 private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
     val product by viewModel.editingProduct.collectAsState()
     val shop by viewModel.shop.collectAsState()
+    val busy by viewModel.busy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
 
     var nameEn by remember(product?.cloudId) { mutableStateOf(product?.nameEn.orEmpty()) }
@@ -919,7 +1060,9 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
 
     val pricePaise = PriceFormat.parseRupeesToPaise(priceText)
     val stockQty = stockText.toIntOrNull()
-    val valid = (nameEn.isNotBlank() || nameHi.isNotBlank()) && pricePaise != null
+    // Blank stock is an error, never silently 0-while-available.
+    val valid = (nameEn.isNotBlank() || nameHi.isNotBlank()) &&
+        pricePaise != null && stockQty != null && stockQty >= 0
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -933,10 +1076,19 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
             label = { Text(s("priceRupees")) },
             isError = priceText.isNotBlank() && pricePaise == null,
             supportingText = { if (priceText.isNotBlank() && pricePaise == null) Text(s("invalidPrice")) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = stockText, onValueChange = { stockText = it.filter { ch -> ch.isDigit() } }, label = { Text(s("stock")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = stockText,
+            onValueChange = { stockText = it.filter { ch -> ch.isDigit() }.take(9) },
+            label = { Text(s("stock")) },
+            isError = stockText.isBlank(),
+            supportingText = { if (stockText.isBlank()) Text(s("stockRequired")) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s("available"), modifier = Modifier.weight(1f))
             Switch(checked = isAvailable, onCheckedChange = { isAvailable = it })
@@ -989,10 +1141,16 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
                         isAvailable = isAvailable,
                         createdAt = product?.createdAt ?: System.currentTimeMillis()
                     ),
-                    pickedImageUri?.toString().orEmpty()
+                    pickedImageUri?.toString().orEmpty(),
+                    // Stock is written only when the shopkeeper actually
+                    // changed it here (or for a new product) — an edit
+                    // that leaves the field untouched keeps the live
+                    // stock instead of resurrecting the stale form value.
+                    stockExplicitlySet = product == null ||
+                        stockQty != product?.stockQty
                 )
             },
-            enabled = valid,
+            enabled = valid && !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(s("saveProduct"))
