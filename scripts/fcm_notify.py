@@ -18,6 +18,14 @@ Behaviour — identical to the Cloud Function / HF versions:
       -> "Naya order — ₹X" to the shop's fcmToken.
   - Order updated in the last 15 min with status "CANCELLED"
       -> "Order cancel — ₹X" to the shop's fcmToken.
+  - Order updated in the last 15 min with status "PACKED" and NO rider
+      yet (riderId missing/empty/null)
+      -> "Naya delivery — ₹X" to EVERY rider's fcmToken
+      (riders/{uid}.fcmToken, channel "govinto_rider_new_order").
+      Rider accepts in the app; first accept wins (Firestore
+      transaction in the app). v1 does NOT filter by the rider's
+      Online/Offline switch — the app's own available-orders list
+      doesn't either.
 
 How it runs:
   - .github/workflows/fcm-notify.yml runs this script every 5 min
@@ -144,6 +152,65 @@ def shop_display_name(order):
     )
 
 
+def has_no_rider(order):
+    """True when no rider has taken the order yet (riderId missing,
+    empty or null). Guarded with 'in' — reading a missing field errors
+    in rules, and .get() returning None is the same here."""
+    rider_id = order.get("riderId")
+    return rider_id is None or rider_id == ""
+
+
+def send_to_riders(db, order_id, order, title, body, data):
+    """Send one FCM push to EVERY rider (all riders/{uid}.fcmToken).
+    Returns True when at least one rider got the push. A rider with a
+    stale token is skipped with a warning, like the shop sender."""
+    tokens = []
+    try:
+        for snap in db.collection("riders").stream():
+            rider = snap.to_dict() or {}
+            token = rider.get("fcmToken")
+            if token:
+                tokens.append(token)
+    except Exception as err:
+        print(f"[{order_id}] could not list riders: {err}", flush=True)
+        return False
+    if not tokens:
+        print(f"[{order_id}] no riders with fcmToken yet, skipping push", flush=True)
+        return False
+    sent = 0
+    for token in tokens:
+        try:
+            message_id = messaging.send(
+                messaging.Message(
+                    token=token,
+                    notification=messaging.Notification(title=title, body=body),
+                    data={**data, "orderId": str(order_id)},
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        notification=messaging.AndroidNotification(
+                            channel_id="govinto_rider_new_order",
+                            sound="default",
+                        ),
+                    ),
+                )
+            )
+            print(f"[{order_id}] rider push sent: {message_id}", flush=True)
+            sent += 1
+        except Exception as err:  # never crash the run on a bad token
+            code = getattr(err, "code", "unknown")
+            if code in (
+                "messaging/registration-token-not-registered",
+                "messaging/invalid-registration-token",
+            ):
+                print(
+                    f"[{order_id}] stale rider fcmToken, rider app refreshes it on next launch",
+                    flush=True,
+                )
+            else:
+                print(f"[{order_id}] rider FCM send failed ({code}): {err}", flush=True)
+    return sent > 0
+
+
 def send_to_shop(db, order_id, order, title, body, data):
     """Send one FCM push to the order's shop. Returns True on success."""
     shop_id = order.get("shopId")
@@ -247,6 +314,36 @@ def main():
             sent += 1
         else:
             failed += 1
+
+    # Orders packed in the window with no rider yet — notify all riders.
+    # The rider dedup key is cleared when the order leaves the pool
+    # (accepted, delivered, out for delivery, cancelled) so that a
+    # release-back into the pool notifies again.
+    for doc in db.collection("orders").where("updatedAt", ">", cutoff).stream():
+        order = doc.to_dict() or {}
+        key = f"{doc.id}|rider"
+        if order.get("status") == "PACKED" and has_no_rider(order):
+            if key in notified:
+                skipped += 1
+                continue
+            total = format_rupees(order.get("totalPaise"))
+            count = item_count(order)
+            ok = send_to_riders(
+                db,
+                doc.id,
+                order,
+                title=f"Naya delivery — {total}",
+                body=f"{shop_display_name(order)}: {count} item{'s' if count != 1 else ''}, pickup ke liye ready hai. Accept karo!",
+                data={"type": "rider_available_order"},
+            )
+            if ok:
+                notified[key] = now_ms
+                sent += 1
+            else:
+                failed += 1
+        elif key in notified:
+            # Order taken, delivered or cancelled — out of the pool.
+            del notified[key]
 
     save_notified(notified)
     print(f"done: sent={sent} skipped={skipped} failed={failed}", flush=True)
