@@ -14,88 +14,120 @@ the second one: a scheduled GitHub Actions workflow that polls
 Firestore every 5 minutes and sends the same FCM pushes. The repo is
 PUBLIC, so scheduled runs are free (unlimited minutes for public repos).
 
-Behaviour:
-  - Order created in the last 15 min with status != "CANCELLED"
-      -> "Naya order — ₹X" to the shop's fcmToken
-      (channel "govinto_vendor_new_order", dedup key "<id>|new").
-      Keying on createdAt rather than status == "PLACED" means an
-      order the vendor accepts/packs before the first poll after it
-      was placed still notifies (round-3 X-9).
-  - Order cancelled, found either way:
-      * created in the last 6 hours with status "CANCELLED", OR
-      * updated in the last 15 min with status "CANCELLED"
-      -> "Order cancel — ₹X" to the shop's fcmToken
-      (dedup key "<id>|cancel"). The 6-hour createdAt scan exists
-      because a CUSTOMER cancel writes only status — no updatedAt
-      (round-3 X-5) — so an updatedAt-only window never sees it.
-      The body is neutral ("order cancel ho gaya hai"): the poller
-      cannot tell whether the customer or the vendor cancelled, and
-      must not claim the customer did. Dedup entries live 24 h, far
-      longer than the 6 h scan, so each cancel notifies once; on the
-      first run after this change (or after a cache loss) cancels up
-      to 6 h old may notify once, late.
-  - Order updated in the last 15 min with status "PACKED" and NO
-    rider yet (riderId missing/empty/null)
+IMPORTANT — GitHub cron is unreliable: observed 2026-12-11, the
+"*/5 * * * *" schedule fired only ONE scheduled run in ~22 hours
+(~264 expected). GitHub delays/drops scheduled runs, especially on
+public repos at busy times. Therefore every window below is 24 HOURS,
+not 15 minutes: a cron gap of many hours must not permanently lose a
+push. Duplicates are prevented by the dedup cache (notified.json,
+24 h TTL), not by a narrow window. The trade-off is that after a long
+gap (or on the first run after this change / a cache loss) a push can
+arrive late, once — far better than never. Android ttl + collapse_key
++ notification tag (see _send_push) make a late/stale push replace,
+not stack on top of, any earlier one for the same order + audience.
+
+Behaviour (all windows 24 h; dedup key in brackets):
+  - Order created in the last 24 h with status PLACED, ACCEPTED or
+    PACKED -> "Naya order — ₹X" to the shop's fcmToken
+    (channel "govinto_vendor_new_order") ["<id>|new"]. Keying on
+    createdAt rather than status == "PLACED" means an order the
+    vendor accepts/packs before the first poll after it was placed
+    still notifies (round-3 X-9). DELIVERED / OUT_FOR_DELIVERY /
+    CANCELLED / unknown statuses get NO vendor-new push: by then a
+    "naya order" alert is stale noise (cancel has its own push).
+  - Order CANCELLED and (created in the last 24 h OR updated in the
+    last 24 h) -> "Order cancel — ₹X" to the shop's fcmToken
+    ["<id>|cancel"]. The createdAt scan exists because a CUSTOMER
+    cancel writes only status — no updatedAt (round-3 X-5) — so an
+    updatedAt-only window never sees it. The body is neutral
+    ("order cancel ho gaya hai"): the poller cannot tell whether the
+    customer or the vendor cancelled, and must not claim the
+    customer did.
+  - Order PACKED with NO rider yet (riderId missing/empty/null) and
+    created in the last 24 h, REGARDLESS of updatedAt age (still in
+    the pool = still relevant, even if packed hours ago)
       -> "Naya delivery — ₹X" to every ELIGIBLE rider's fcmToken
-      (riders/{uid}.fcmToken, channel "govinto_rider_new_order",
-      dedup key "<id>|rider"). Eligible = approved is exactly true
-      AND isOnline is not false: a missing approved means NOT
-      approved (new riders wait for approval), while a missing
-      isOnline means online (legacy profiles predate the switch).
-      The dedup key is cleared when a poll sees the order leave the
-      pool (accepted / out for delivery / delivered / cancelled), so
-      a release-back into the pool notifies again — unless accept and
-      release both happen between two polls, in which case no poll
-      ever saw the intermediate state and the key stays set.
-      Rider accepts in the app; first accept wins (Firestore
-      transaction in the app).
-  - Order updated in the last 15 min with status ACCEPTED, PACKED,
-    OUT_FOR_DELIVERY or DELIVERED
+      (riders/{uid}.fcmToken, channel "govinto_rider_new_order")
+      ["<id>|rider|<riderUid>" — PER RIDER, so a rider who is
+      approved / comes online / registers a token after the first
+      blast still gets the push on a later poll, while riders who
+      already got it are not re-pushed]. Eligible = approved is
+      exactly true AND isOnline is not false: a missing approved
+      means NOT approved (new riders wait for approval), while a
+      missing isOnline means online (legacy profiles predate the
+      switch). All rider keys for an order are cleared when a poll
+      sees the order leave the pool (accepted / out for delivery /
+      delivered / cancelled / aged out), so a release-back into the
+      pool notifies again — unless accept and release both happen
+      between two polls, in which case no poll ever saw the
+      intermediate state and the keys stay set. Migration: the old
+      single key "<id>|rider" is honoured as already-notified for
+      everyone (no duplicate blast on upgrade) and cleared with the
+      rest when the order leaves the pool.
+  - Order created or updated in the last 24 h with status ACCEPTED,
+    PACKED, OUT_FOR_DELIVERY, DELIVERED or CANCELLED
       -> Hindi status push to users/{customerUid}.fcmToken
       (channel "govinto_customer_orders",
-      data {type: "order_status", orderId, status},
-      dedup key "<id>|cust|<status>"). A customer with no token
-      (missing user doc / missing fcmToken) is skipped quietly: not
-      marked notified, not counted as failed, retried on later polls
-      while the order is still in the window. If the status moves
-      twice between polls only the latest status notifies.
+      data {type: "order_status", orderId, status})
+      ["<id>|cust|<status>"]. The CANCELLED body is neutral about
+      who cancelled. A customer with no token (missing user doc /
+      missing fcmToken) is skipped with a logged reason: not marked
+      notified, not counted as failed, retried on later polls while
+      the order is still in the window. If the status moves twice
+      between polls only the latest status notifies.
 
 How it runs:
   - .github/workflows/fcm-notify.yml runs this script every 5 min
-    (cron "*/5 * * * *") plus on manual dispatch.
+    (cron "*/5 * * * *") plus on manual dispatch. Treat the cron as
+    best-effort only (see above); the 24 h windows are the safety net.
   - The Firebase service-account key goes in as a GitHub repo SECRET
     named FIREBASE_KEY_JSON (the whole JSON text). NEVER in code.
     Use the RESTRICTED service account govinto-fcm-sender@... (roles:
     Firebase Cloud Messaging Admin + Cloud Datastore Viewer). It is
-    Firestore READ-ONLY: this script can never write Firestore — no
+    Firestore READ-ONLY except for one best-effort write: clearing a
+    stale fcmToken (set to "") after FCM says UNREGISTERED /
+    invalid-registration-token. With a read-only SA that write is
+    denied; the script logs "cannot clear token: SA needs Datastore
+    User role" and carries on (the app refreshes its token on next
+    launch anyway). Granting Cloud Datastore User would make the
+    cleanup work; nothing else here writes Firestore — no
     restock-on-cancel, no "notified" markers on order docs. Dedup
     lives only in the cache file below.
   - Duplicates are avoided with a notified.json file, restored and
     saved between runs by actions/cache (key fcm-notified-<run_id>).
     A fresh runner has no memory, so the cache is the dedup store.
+    Entries live 24 h (NOTIFIED_TTL_MS), which always outlives the
+    24 h scan window for an event notified after it happened, so an
+    event cannot re-notify at the window boundary.
 
 Robustness:
   - One bad doc or bad token never crashes the run: every doc, every
-    token send and every section is isolated, the failure is logged,
-    and notified.json is still saved so already-sent pushes do not
-    repeat next run.
+    token send and every section is isolated, the failure is logged
+    with a clear reason (no token / already notified / not approved
+    or offline counts / FCM error code), and notified.json is still
+    saved so already-sent pushes do not repeat next run.
+  - A failed Firestore query logs "ERROR: ..." loudly (it must never
+    look like "no orders"), the other query/section still runs, and
+    the process still exits 0 so the workflow's cache step saves the
+    dedup file for whatever did send. Rider keys for orders not seen
+    in either scan are only swept when BOTH queries succeeded — a
+    failed query must not wipe dedup and cause a re-blast.
   - Queries use a single range filter only (createdAt / updatedAt),
     with all other filtering in Python — so no Firestore composite
     index is needed. Two queries per run: orders created in the last
-    6 h (new-order + cancel scans) and orders updated in the last
-    15 min (cancel union + rider pool + customer status).
+    24 h and orders updated in the last 24 h, merged by doc id.
 
 Caveats (same jugaad class as HF, not a production SLA):
-  - A notification can arrive up to ~5 min late (poll interval), and
-    GitHub can delay or drop a scheduled run at busy times.
-  - Orders older than the windows above are skipped — if runs are
-    dropped for longer than the window, those pushes never send (the
-    apps still show the orders). The 15-min window is wider than the
-    5-min interval for tolerance.
+  - A notification can arrive late — minutes normally, hours if
+    GitHub drops scheduled runs. The 24 h window means it still
+    arrives; it does not make GitHub's cron punctual.
+  - Orders older than 24 h are skipped — if NO run happens for over
+    24 h, those pushes never send (the apps still show the orders).
   - Scheduled workflows run only on the DEFAULT branch (main) and are
     auto-disabled after 60 days with no repository activity.
 """
 
+import datetime
 import json
 import os
 import sys
@@ -104,16 +136,29 @@ import time
 import firebase_admin
 from firebase_admin import credentials, firestore, messaging
 
-WINDOW_MINUTES = 15
-CANCEL_SCAN_HOURS = 6
+# 24 h, not 15 min: GitHub cron gaps must not lose pushes (see header).
+WINDOW_HOURS = 24
+WINDOW_MS = WINDOW_HOURS * 60 * 60 * 1000
 NOTIFIED_FILE = os.environ.get("NOTIFIED_FILE", "notified.json")
 NOTIFIED_TTL_MS = 24 * 60 * 60 * 1000
+# A push that cannot be delivered within an hour is stale; let FCM
+# drop it instead of delivering an ancient alert when a phone returns.
+PUSH_TTL_SECONDS = 3600
 
 VENDOR_CHANNEL = "govinto_vendor_new_order"
 RIDER_CHANNEL = "govinto_rider_new_order"
 CUSTOMER_CHANNEL = "govinto_customer_orders"
 
-CUSTOMER_STATUSES = ("ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED")
+# Vendor-new only while the order is still actionable for the shop.
+VENDOR_NEW_STATUSES = ("PLACED", "ACCEPTED", "PACKED")
+CUSTOMER_STATUSES = ("ACCEPTED", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED")
+
+# FCM error codes meaning "this token is dead, stop using it".
+STALE_TOKEN_CODES = (
+    "messaging/registration-token-not-registered",
+    "messaging/invalid-registration-token",
+    "UNREGISTERED",
+)
 
 
 def format_rupees(total_paise):
@@ -207,20 +252,20 @@ def is_recent(value, cutoff_ms):
 
 
 def is_new_order_candidate(order, cutoff_ms):
-    """Created in the window and not cancelled. Deliberately NOT
-    status == 'PLACED': accept/pack before the first poll must still
-    notify the vendor."""
-    return is_recent(order.get("createdAt"), cutoff_ms) and status_of(order) != "CANCELLED"
+    """Created in the 24 h window and still actionable for the shop
+    (PLACED/ACCEPTED/PACKED). Deliberately NOT status == 'PLACED':
+    accept/pack before the first poll must still notify the vendor.
+    DELIVERED/OUT_FOR_DELIVERY/CANCELLED/unknown: no stale alert."""
+    return is_recent(order.get("createdAt"), cutoff_ms) and status_of(order) in VENDOR_NEW_STATUSES
 
 
-def is_cancel_candidate(order, now_ms, cutoff_ms):
-    """Cancelled and either created within the 6 h scan (catches
-    customer cancels, which write no updatedAt) or updated within the
-    normal window (catches vendor cancels of older orders)."""
+def is_cancel_candidate(order, cutoff_ms):
+    """Cancelled and either created within 24 h (catches customer
+    cancels, which write no updatedAt) or updated within 24 h
+    (catches vendor cancels of older orders)."""
     if status_of(order) != "CANCELLED":
         return False
-    cancel_cutoff_ms = now_ms - CANCEL_SCAN_HOURS * 60 * 60 * 1000
-    return is_recent(order.get("createdAt"), cancel_cutoff_ms) or is_recent(
+    return is_recent(order.get("createdAt"), cutoff_ms) or is_recent(
         order.get("updatedAt"), cutoff_ms
     )
 
@@ -236,6 +281,66 @@ def has_no_rider(order):
     empty or null)."""
     rider_id = order.get("riderId")
     return rider_id is None or rider_id == ""
+
+
+def is_rider_pool_candidate(order, cutoff_ms):
+    """PACKED, no rider yet, created within 24 h — regardless of
+    updatedAt age. Still in the pool = still relevant."""
+    return (
+        status_of(order) == "PACKED"
+        and has_no_rider(order)
+        and is_recent(order.get("createdAt"), cutoff_ms)
+    )
+
+
+def is_customer_candidate(order, cutoff_ms):
+    """Customer-notifiable status and created or updated within 24 h
+    (createdAt catches customer cancels, which write no updatedAt)."""
+    if status_of(order) not in CUSTOMER_STATUSES:
+        return False
+    return is_recent(order.get("createdAt"), cutoff_ms) or is_recent(
+        order.get("updatedAt"), cutoff_ms
+    )
+
+
+def legacy_rider_key(order_id):
+    """Pre-per-rider dedup key. Honoured as already-notified for all
+    riders so upgrading never causes one duplicate blast."""
+    return f"{order_id}|rider"
+
+
+def rider_key(order_id, rider_uid):
+    return f"{order_id}|rider|{rider_uid}"
+
+
+def clear_rider_keys(notified, order_id):
+    """Delete every rider dedup key for one order (legacy + per-rider).
+    Returns how many were removed. Other orders' keys are untouched —
+    the prefix includes the trailing '|' so order 'abc' never matches
+    order 'abcd'."""
+    prefix = f"{order_id}|rider|"
+    doomed = [
+        key
+        for key in notified
+        if key == legacy_rider_key(order_id) or key.startswith(prefix)
+    ]
+    for key in doomed:
+        del notified[key]
+    return len(doomed)
+
+
+def sweep_rider_keys_for_unseen(notified, seen_order_ids):
+    """Clear rider keys whose order appeared in NEITHER scan (aged out
+    of the 24 h window / deleted). Caller must only invoke this when
+    both queries succeeded. Returns how many keys were removed."""
+    doomed = []
+    for key in notified:
+        parts = key.split("|")
+        if len(parts) >= 2 and parts[1] == "rider" and parts[0] not in seen_order_ids:
+            doomed.append(key)
+    for key in doomed:
+        del notified[key]
+    return len(doomed)
 
 
 def item_count(order):
@@ -270,7 +375,8 @@ def shop_display_name(order):
 
 def customer_status_text(status, order):
     """(title, body) Hindi push for a customer status, or None when
-    the status gets no customer push."""
+    the status gets no customer push. CANCELLED is neutral about who
+    cancelled — the poller cannot know."""
     total = format_rupees(order.get("totalPaise"))
     shop = shop_display_name(order)
     texts = {
@@ -289,6 +395,10 @@ def customer_status_text(status, order):
         "DELIVERED": (
             f"Order deliver ho gaya — {total}",
             f"{shop}: aapka order deliver ho gaya hai. Dhanyavaad!",
+        ),
+        "CANCELLED": (
+            f"Order cancel ho gaya — {total}",
+            f"{shop}: aapka order cancel ho gaya hai. Koi dikkat ho to dukaan se sampark karo.",
         ),
     }
     return texts.get(status)
@@ -312,126 +422,230 @@ def _valid_token(token):
     return isinstance(token, str) and bool(token.strip())
 
 
-def _send_push(order_id, token, title, body, data, channel_id, label):
+def is_stale_token_error(err):
+    return getattr(err, "code", None) in STALE_TOKEN_CODES
+
+
+def clear_stale_token(db, collection, doc_id, order_id, label):
+    """Best-effort: blank a dead fcmToken so later polls skip fast
+    instead of failing on it every run. The SA is normally read-only
+    (Cloud Datastore Viewer), so a permission error is expected —
+    log exactly what role would fix it, never crash."""
+    try:
+        db.collection(collection).document(doc_id).update({"fcmToken": ""})
+        print(
+            f"[{order_id}] cleared stale {label} fcmToken on {collection}/{doc_id}",
+            flush=True,
+        )
+        return True
+    except Exception as err:
+        code = str(getattr(err, "code", "") or "")
+        text = f"{code} {err}".lower()
+        if "permission" in text or "datastore" in text and "denied" in text:
+            print(
+                f"[{order_id}] cannot clear token: SA needs Datastore User role "
+                f"({collection}/{doc_id}: {err})",
+                flush=True,
+            )
+        else:
+            print(
+                f"[{order_id}] cannot clear token on {collection}/{doc_id}: {err}",
+                flush=True,
+            )
+        return False
+
+
+def _android_config(order_id, audience, channel_id):
+    """High priority (wake a closed app), 1 h TTL (drop stale pushes),
+    collapse_key + notification tag per order+audience so a newer
+    push for the same order replaces the old one instead of stacking."""
+    tag = f"{order_id}-{audience}"
+    return messaging.AndroidConfig(
+        priority="high",
+        ttl=datetime.timedelta(seconds=PUSH_TTL_SECONDS),
+        collapse_key=tag,
+        notification=messaging.AndroidNotification(
+            channel_id=channel_id,
+            sound="default",
+            tag=tag,
+        ),
+    )
+
+
+def _send_push(order_id, token, title, body, data, channel_id, label, db=None, token_ref=None):
     """One FCM send. Returns True on success, False on any failure —
-    a bad token must never crash the run."""
+    a bad token must never crash the run. token_ref=(collection,
+    doc_id) enables stale-token cleanup on UNREGISTERED errors."""
     try:
         message_id = messaging.send(
             messaging.Message(
                 token=token,
                 notification=messaging.Notification(title=title, body=body),
                 data={**data, "orderId": str(order_id)},
-                android=messaging.AndroidConfig(
-                    priority="high",
-                    notification=messaging.AndroidNotification(
-                        channel_id=channel_id,
-                        sound="default",
-                    ),
-                ),
+                android=_android_config(order_id, label, channel_id),
             )
         )
         print(f"[{order_id}] {label} push sent: {message_id}", flush=True)
         return True
     except Exception as err:
         code = getattr(err, "code", "unknown")
-        if code in (
-            "messaging/registration-token-not-registered",
-            "messaging/invalid-registration-token",
-        ):
+        if is_stale_token_error(err):
             print(
-                f"[{order_id}] stale {label} fcmToken, app refreshes it on next launch",
+                f"[{order_id}] {label} FCM send failed ({code}): stale fcmToken, "
+                f"app refreshes it on next launch",
                 flush=True,
             )
+            if db is not None and token_ref is not None:
+                clear_stale_token(db, token_ref[0], token_ref[1], order_id, label)
         else:
             print(f"[{order_id}] {label} FCM send failed ({code}): {err}", flush=True)
         return False
 
 
 def send_to_shop(db, order_id, order, title, body, data):
-    """Send one FCM push to the order's shop. Returns True on success."""
+    """Send one FCM push to the order's shop.
+    Returns 'sent', 'missing' (no shopId / shop doc / token — skip,
+    caller must not mark notified) or 'failed'."""
     shop_id = order.get("shopId")
     if not isinstance(shop_id, str) or not shop_id:
-        print(f"[{order_id}] no shopId, skipping push", flush=True)
-        return False
+        print(f"[{order_id}] skip vendor push: no shopId on order", flush=True)
+        return "missing"
     try:
         snap = db.collection("shops").document(shop_id).get()
         if not snap.exists:
-            print(f"[{order_id}] shop doc not found, skipping push", flush=True)
-            return False
+            print(f"[{order_id}] skip vendor push: shop doc {shop_id} not found", flush=True)
+            return "missing"
         shop = snap.to_dict() or {}
     except Exception as err:
-        print(f"[{order_id}] could not read shop doc: {err}", flush=True)
-        return False
+        print(f"[{order_id}] vendor push failed: could not read shop doc {shop_id}: {err}", flush=True)
+        return "failed"
     token = shop.get("fcmToken") if isinstance(shop, dict) else None
     if not _valid_token(token):
-        print(f"[{order_id}] shop has no fcmToken, skipping push", flush=True)
-        return False
-    return _send_push(order_id, token, title, body, data, VENDOR_CHANNEL, "vendor")
+        print(f"[{order_id}] skip vendor push: shop {shop_id} has no fcmToken", flush=True)
+        return "missing"
+    ok = _send_push(
+        order_id, token, title, body, data, VENDOR_CHANNEL, "vendor",
+        db=db, token_ref=("shops", shop_id),
+    )
+    return "sent" if ok else "failed"
 
 
-def send_to_riders(db, order_id, order, title, body, data):
-    """Send one FCM push to every eligible rider (approved and not
-    offline). Returns True when at least one rider got the push."""
-    tokens = []
+def send_to_riders(db, order_id, order, title, body, data, notified, now_ms):
+    """Send one FCM push to every eligible rider who has not already
+    been notified for this order (per-rider dedup keys, marked here
+    on success). Returns (sent, skipped, failed) counts. Every skip
+    is logged with its reason, including not-approved / offline /
+    no-token totals."""
+    if legacy_rider_key(order_id) in notified:
+        print(
+            f"[{order_id}] skip rider push: legacy dedup key "
+            f"{legacy_rider_key(order_id)} present (already notified pre-upgrade)",
+            flush=True,
+        )
+        return (0, 1, 0)
     try:
         rider_snaps = list(db.collection("riders").stream())
     except Exception as err:
-        print(f"[{order_id}] could not list riders: {err}", flush=True)
-        return False
+        print(f"[{order_id}] rider push failed: could not list riders: {err}", flush=True)
+        return (0, 0, 1)
+
+    sent = skipped = failed = 0
+    not_approved = offline = no_token = already = 0
+    seen_tokens = set()
     for snap in rider_snaps:
+        rider_uid = snap.id
         try:
             rider = snap.to_dict() or {}
         except Exception as err:
-            print(f"[{order_id}] skipping unreadable rider doc: {err}", flush=True)
+            failed += 1
+            print(f"[{order_id}] rider {rider_uid}: unreadable rider doc: {err}", flush=True)
             continue
-        if not isinstance(rider, dict) or not rider_eligible(rider):
+        if not isinstance(rider, dict) or rider.get("approved") is not True:
+            not_approved += 1
+            continue
+        if rider.get("isOnline") is False:
+            offline += 1
+            continue
+        key = rider_key(order_id, rider_uid)
+        if key in notified:
+            already += 1
+            skipped += 1
             continue
         token = rider.get("fcmToken")
-        if _valid_token(token) and token not in tokens:
-            tokens.append(token)
-    if not tokens:
+        if not _valid_token(token):
+            no_token += 1
+            skipped += 1
+            print(f"[{order_id}] skip rider {rider_uid}: no fcmToken", flush=True)
+            continue
+        if token in seen_tokens:
+            # Same device under two rider docs: one push is enough,
+            # mark this uid notified so it is not retried every poll.
+            notified[key] = now_ms
+            skipped += 1
+            print(
+                f"[{order_id}] skip rider {rider_uid}: same fcmToken as another rider, already pushed",
+                flush=True,
+            )
+            continue
+        seen_tokens.add(token)
+        if _send_push(
+            order_id, token, title, body, data, RIDER_CHANNEL, "rider",
+            db=db, token_ref=("riders", rider_uid),
+        ):
+            notified[key] = now_ms
+            sent += 1
+        else:
+            failed += 1
+    print(
+        f"[{order_id}] rider pool: sent={sent} already_notified={already} "
+        f"not_approved={not_approved} offline={offline} no_token={no_token} failed={failed}",
+        flush=True,
+    )
+    if sent == 0 and failed == 0 and already == 0:
+        # Nobody could be pushed at all (no eligible rider / no token):
+        # count one skip so the summary shows the order was seen.
+        skipped += 1
         print(
-            f"[{order_id}] no approved online riders with fcmToken, skipping push",
+            f"[{order_id}] skip rider push: no approved online rider with fcmToken yet",
             flush=True,
         )
-        return False
-    sent = 0
-    for token in tokens:
-        if _send_push(order_id, token, title, body, data, RIDER_CHANNEL, "rider"):
-            sent += 1
-    return sent > 0
+    return (sent, skipped, failed)
 
 
 def send_to_customer(db, order_id, order, title, body, data):
     """Send one FCM push to the order's customer.
     Returns 'sent', 'missing' (no customerUid / user doc / token —
-    skip quietly, caller must not mark notified or count failed) or
+    skip, caller must not mark notified or count failed) or
     'failed' (token exists but the send failed)."""
     customer_uid = order.get("customerUid")
     if not isinstance(customer_uid, str) or not customer_uid:
-        print(f"[{order_id}] no customerUid, skipping customer push", flush=True)
+        print(f"[{order_id}] skip customer push: no customerUid on order", flush=True)
         return "missing"
     try:
         snap = db.collection("users").document(customer_uid).get()
         if not snap.exists:
-            print(f"[{order_id}] customer doc not found, skipping push", flush=True)
+            print(f"[{order_id}] skip customer push: user doc {customer_uid} not found", flush=True)
             return "missing"
         user = snap.to_dict() or {}
     except Exception as err:
-        print(f"[{order_id}] could not read customer doc: {err}", flush=True)
+        print(f"[{order_id}] customer push failed: could not read user doc {customer_uid}: {err}", flush=True)
         return "failed"
     token = user.get("fcmToken") if isinstance(user, dict) else None
     if not _valid_token(token):
-        print(f"[{order_id}] customer has no fcmToken, skipping push", flush=True)
+        print(f"[{order_id}] skip customer push: customer {customer_uid} has no fcmToken", flush=True)
         return "missing"
-    ok = _send_push(order_id, token, title, body, data, CUSTOMER_CHANNEL, "customer")
+    ok = _send_push(
+        order_id, token, title, body, data, CUSTOMER_CHANNEL, "customer",
+        db=db, token_ref=("users", customer_uid),
+    )
     return "sent" if ok else "failed"
 
 
 def collect_orders(db, field, cutoff_ms):
-    """[(doc_id, order_dict)] for orders where field > cutoff.
-    Single-range query only. A failed query or one unreadable doc
-    yields what it can instead of crashing the run."""
+    """([(doc_id, order_dict)], ok) for orders where field > cutoff.
+    Single-range query only. A failed query logs ERROR loudly and
+    returns ok=False (never silently looks like "no orders"); one
+    unreadable doc is skipped, the rest are still returned."""
     docs = []
     try:
         snaps = db.collection("orders").where(field, ">", cutoff_ms).stream()
@@ -444,32 +658,61 @@ def collect_orders(db, field, cutoff_ms):
             except Exception as err:
                 print(f"skipping unreadable order doc ({field} scan): {err}", flush=True)
     except Exception as err:
-        print(f"orders {field} scan failed: {err}", flush=True)
-    return docs
+        print(f"ERROR: orders {field} scan FAILED: {err}", flush=True)
+        return docs, False
+    return docs, True
 
 
 def main():
     db = init_firebase()
     notified = load_notified()
     now_ms = int(time.time() * 1000)
-    cutoff = now_ms - WINDOW_MINUTES * 60 * 1000
-    cancel_cutoff = now_ms - CANCEL_SCAN_HOURS * 60 * 60 * 1000
+    cutoff = now_ms - WINDOW_MS
     sent = skipped = failed = 0
 
-    # Two single-range queries feed every section below.
-    created_docs = collect_orders(db, "createdAt", cancel_cutoff)
-    updated_docs = collect_orders(db, "updatedAt", cutoff)
+    # Two single-range queries (24 h each) feed every section below.
+    created_docs, created_ok = collect_orders(db, "createdAt", cutoff)
+    updated_docs, updated_ok = collect_orders(db, "updatedAt", cutoff)
+    if not (created_ok and updated_ok):
+        # Loud, but exit 0 at the end (no sys.exit): whatever did send
+        # must have its dedup saved by the workflow cache step, and a
+        # red run would not retry sooner than the next cron tick.
+        print(
+            "ERROR: at least one orders query failed above — results are "
+            "PARTIAL, this does not mean there are no orders",
+            flush=True,
+        )
+    # Merge by doc id; the updatedAt copy overlays the createdAt copy.
+    orders = {}
+    for doc_id, order in created_docs:
+        orders[doc_id] = order
+    for doc_id, order in updated_docs:
+        orders[doc_id] = order
+    print(
+        f"scan: created_24h={len(created_docs)} updated_24h={len(updated_docs)} "
+        f"unique_orders={len(orders)}",
+        flush=True,
+    )
 
-    # 1. New orders created in the window, whatever status they have
-    #    reached by now (except cancelled) — accept-before-first-poll
-    #    must still notify.
+    # 1. New orders created in the 24 h window, status still actionable
+    #    (PLACED/ACCEPTED/PACKED) — accept-before-first-poll must still
+    #    notify; DELIVERED/CANCELLED/etc. must not get a stale alert.
     try:
-        for doc_id, order in created_docs:
+        for doc_id, order in orders.items():
             try:
-                if not is_new_order_candidate(order, cutoff):
+                if not is_recent(order.get("createdAt"), cutoff):
+                    continue
+                if status_of(order) not in VENDOR_NEW_STATUSES:
+                    print(
+                        f"[{doc_id}] skip vendor-new push: status "
+                        f"{status_of(order) or '(missing)'} not in {VENDOR_NEW_STATUSES}",
+                        flush=True,
+                    )
+                    skipped += 1
                     continue
                 key = f"{doc_id}|new"
                 if key in notified:
+                    print(f"[{doc_id}] skip vendor-new push: already notified", flush=True)
                     skipped += 1
                     continue
                 total = format_rupees(order.get("totalPaise"))
@@ -477,7 +720,7 @@ def main():
                 customer = _first_text(
                     order, ("customerName", "customerPhone"), "customer"
                 )
-                ok = send_to_shop(
+                result = send_to_shop(
                     db,
                     doc_id,
                     order,
@@ -485,33 +728,33 @@ def main():
                     body=f"{shop_display_name(order)}: {count} item{'s' if count != 1 else ''}, {customer} se. Turant dekho!",
                     data={"type": "new_order"},
                 )
-                if ok:
+                if result == "sent":
                     notified[key] = now_ms
                     sent += 1
-                else:
+                elif result == "failed":
                     failed += 1
+                else:  # missing shop/token: retry on a later poll
+                    skipped += 1
             except Exception as err:
                 failed += 1
-                print(f"[{doc_id}] new-order push error: {err}", flush=True)
+                print(f"[{doc_id}] vendor-new push error: {err}", flush=True)
     except Exception as err:
-        print(f"new-order section failed: {err}", flush=True)
+        print(f"ERROR: vendor-new section failed: {err}", flush=True)
 
-    # 2. Cancelled orders: 6 h createdAt scan (customer cancels write
-    #    no updatedAt) UNION updated-in-window cancels (vendor cancels
-    #    of older orders). Neutral body — actor is unknown.
+    # 2. Cancelled orders (created OR updated within 24 h) -> shop.
+    #    Neutral body — actor is unknown.
     try:
-        cancelled = {}
-        for doc_id, order in created_docs + updated_docs:
-            if doc_id not in cancelled and is_cancel_candidate(order, now_ms, cutoff):
-                cancelled[doc_id] = order
-        for doc_id, order in cancelled.items():
+        for doc_id, order in orders.items():
             try:
+                if not is_cancel_candidate(order, cutoff):
+                    continue
                 key = f"{doc_id}|cancel"
                 if key in notified:
+                    print(f"[{doc_id}] skip vendor-cancel push: already notified", flush=True)
                     skipped += 1
                     continue
                 total = format_rupees(order.get("totalPaise"))
-                ok = send_to_shop(
+                result = send_to_shop(
                     db,
                     doc_id,
                     order,
@@ -519,66 +762,91 @@ def main():
                     body=f"{shop_display_name(order)}: order cancel ho gaya hai. Packing roko, app me check karo.",
                     data={"type": "order_cancelled"},
                 )
-                if ok:
+                if result == "sent":
                     notified[key] = now_ms
                     sent += 1
-                else:
+                elif result == "failed":
                     failed += 1
+                else:
+                    skipped += 1
             except Exception as err:
                 failed += 1
-                print(f"[{doc_id}] cancel push error: {err}", flush=True)
+                print(f"[{doc_id}] vendor-cancel push error: {err}", flush=True)
     except Exception as err:
-        print(f"cancel section failed: {err}", flush=True)
+        print(f"ERROR: vendor-cancel section failed: {err}", flush=True)
 
-    # 3. Orders packed in the window with no rider yet — notify every
-    #    approved, not-offline rider. The dedup key is cleared when
-    #    the order leaves the pool so a release-back notifies again.
+    # 3. Rider pool: PACKED + no rider + created within 24 h, whatever
+    #    updatedAt says. Per-rider dedup inside send_to_riders. Keys
+    #    are cleared when the order leaves the pool so a release-back
+    #    notifies again.
     try:
-        for doc_id, order in updated_docs:
+        for doc_id, order in orders.items():
             try:
-                key = f"{doc_id}|rider"
-                if status_of(order) == "PACKED" and has_no_rider(order):
-                    if key in notified:
-                        skipped += 1
-                        continue
+                if is_rider_pool_candidate(order, cutoff):
                     total = format_rupees(order.get("totalPaise"))
                     count = item_count(order)
-                    ok = send_to_riders(
+                    r_sent, r_skipped, r_failed = send_to_riders(
                         db,
                         doc_id,
                         order,
                         title=f"Naya delivery — {total}",
                         body=f"{shop_display_name(order)}: {count} item{'s' if count != 1 else ''}, pickup ke liye ready hai. Accept karo!",
                         data={"type": "rider_available_order"},
+                        notified=notified,
+                        now_ms=now_ms,
                     )
-                    if ok:
-                        notified[key] = now_ms
-                        sent += 1
-                    else:
-                        failed += 1
-                elif key in notified:
-                    # Order taken, delivered or cancelled — out of pool.
-                    del notified[key]
+                    sent += r_sent
+                    skipped += r_skipped
+                    failed += r_failed
+                else:
+                    removed = clear_rider_keys(notified, doc_id)
+                    if removed:
+                        print(
+                            f"[{doc_id}] order left rider pool (status "
+                            f"{status_of(order) or '(missing)'}), cleared {removed} rider dedup key(s)",
+                            flush=True,
+                        )
             except Exception as err:
                 failed += 1
                 print(f"[{doc_id}] rider push error: {err}", flush=True)
+        if created_ok and updated_ok:
+            removed = sweep_rider_keys_for_unseen(notified, set(orders))
+            if removed:
+                print(
+                    f"cleared {removed} rider dedup key(s) for orders outside the 24h window",
+                    flush=True,
+                )
+        else:
+            print(
+                "skip rider dedup sweep: a query failed, unseen orders may still be in the pool",
+                flush=True,
+            )
     except Exception as err:
-        print(f"rider section failed: {err}", flush=True)
+        print(f"ERROR: rider section failed: {err}", flush=True)
 
-    # 4. Customer status pushes for orders updated in the window.
-    #    Missing token = skip quietly (not marked, not failed).
+    # 4. Customer status pushes (incl. CANCELLED), created or updated
+    #    within 24 h. Missing token = skip (not marked, not failed).
     try:
-        for doc_id, order in updated_docs:
+        for doc_id, order in orders.items():
             try:
-                status = status_of(order)
-                if status not in CUSTOMER_STATUSES:
+                if not is_customer_candidate(order, cutoff):
                     continue
+                status = status_of(order)
                 key = f"{doc_id}|cust|{status}"
                 if key in notified:
+                    print(
+                        f"[{doc_id}] skip customer push ({status}): already notified",
+                        flush=True,
+                    )
                     skipped += 1
                     continue
                 text = customer_status_text(status, order)
                 if text is None:
+                    print(
+                        f"[{doc_id}] skip customer push: no text for status {status}",
+                        flush=True,
+                    )
+                    skipped += 1
                     continue
                 title, body = text
                 result = send_to_customer(
@@ -594,16 +862,18 @@ def main():
                     sent += 1
                 elif result == "failed":
                     failed += 1
-                # "missing": leave unmarked so a later poll can retry
-                # once the customer app saves a token.
+                else:  # missing: retry once the app saves a token
+                    skipped += 1
             except Exception as err:
                 failed += 1
                 print(f"[{doc_id}] customer push error: {err}", flush=True)
     except Exception as err:
-        print(f"customer section failed: {err}", flush=True)
+        print(f"ERROR: customer section failed: {err}", flush=True)
 
     save_notified(notified)
     print(f"done: sent={sent} skipped={skipped} failed={failed}", flush=True)
+    # Exit 0 even after a partial query failure (see above): the
+    # workflow cache step must save dedup for whatever did send.
 
 
 if __name__ == "__main__":
