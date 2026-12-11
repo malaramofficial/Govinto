@@ -87,7 +87,8 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private var previousNewIds: Set<String> = emptySet()
     private var syncStarted = false
     private var currentUid: String? = null
-    private var fcmTokenSaved = false
+    /** The exact token last confirmed saved; a rotated token differs and re-saves. */
+    private var fcmTokenSavedFor: String? = null
     private var fcmTokenInFlight = false
     private var ordersJob: Job? = null
     private var productsJob: Job? = null
@@ -139,7 +140,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         productsJob?.cancel(); productsJob = null
         shopJob?.cancel(); shopJob = null
         syncStarted = false
-        fcmTokenSaved = false
+        fcmTokenSavedFor = null
         fcmTokenInFlight = false
         previousNewIds = emptySet()
         restockAttemptedIds.clear()
@@ -206,20 +207,21 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * Sends this device's FCM token to the shop document so the poller
-     * can target this device when a new order arrives. Marked saved
-     * ONLY on a confirmed save — a failure (or a not-yet-registered
-     * shop) leaves the flag false so the next shop update retries.
-     * Token refreshes are handled by VendorMessagingService.onNewToken.
+     * can target this device when a new order arrives. Remembered ONLY
+     * on a confirmed save, and by exact token value — a failure (or a
+     * not-yet-registered shop) retries on the next shop update, and a
+     * rotated token (onNewToken) differs from the remembered one, so it
+     * is re-saved here even if onNewToken's own save failed.
      */
     private fun refreshFcmToken() {
-        if (fcmTokenSaved || fcmTokenInFlight) return
+        if (fcmTokenInFlight) return
         fcmTokenInFlight = true
         viewModelScope.launch {
             runCatching {
                 val token = FirebaseMessaging.getInstance().token.await()
-                repository.saveFcmToken(token)
-            }.onSuccess { saved ->
-                if (saved) fcmTokenSaved = true
+                if (token != fcmTokenSavedFor && repository.saveFcmToken(token)) {
+                    fcmTokenSavedFor = token
+                }
             }.onFailure { Log.w(TAG, "FCM token save failed; will retry", it) }
             fcmTokenInFlight = false
         }
