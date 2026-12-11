@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "366008628364-8pid5k85r8akm5jlqi65p3n0fivu5e4o.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.rider",
+            "certificate_hash": "19c995bdbe2147341217131f4f7422317954b256"
+          }
+        },
+        {
           "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
           "client_type": 3
         }
