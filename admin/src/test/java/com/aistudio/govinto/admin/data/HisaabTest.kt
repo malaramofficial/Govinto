@@ -1,0 +1,135 @@
+package com.aistudio.govinto.admin.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HisaabTest {
+
+    private fun order(
+        id: String = "o1",
+        shopId: String = "shop1",
+        riderId: String = "rider1",
+        status: String = OrderStatus.DELIVERED.name,
+        subtotal: Long = 30000, // ₹300
+        fee: Long = 2000, // ₹20
+        distanceKm: Double? = 2.0,
+        updatedAt: Long = 1_000_000L,
+        createdAt: Long = 900_000L
+    ) = AdminOrder(
+        cloudId = id,
+        shopId = shopId,
+        shopNameEn = "Mahadev Electronic",
+        subtotalPaise = subtotal,
+        deliveryFeePaise = fee,
+        totalPaise = subtotal + fee,
+        deliveryDistanceKm = distanceKm,
+        status = status,
+        riderId = riderId,
+        riderName = "Ramesh",
+        createdAt = createdAt,
+        updatedAt = updatedAt
+    )
+
+    @Test
+    fun commissionIsTenPercent() {
+        assertEquals(3000L, ProfitModel.commissionPaise(30000))
+        assertEquals(0L, ProfitModel.commissionPaise(0))
+        assertEquals(995L, ProfitModel.commissionPaise(9950))
+    }
+
+    @Test
+    fun riderPayBaseCoversThreeKm() {
+        assertEquals(2500L, ProfitModel.riderPayPaise(null))
+        assertEquals(2500L, ProfitModel.riderPayPaise(1.0))
+        assertEquals(2500L, ProfitModel.riderPayPaise(3.0))
+        assertEquals(3300L, ProfitModel.riderPayPaise(4.0)) // 25 + 8
+        assertEquals(6500L, ProfitModel.riderPayPaise(8.0)) // 25 + 5*8
+    }
+
+    @Test
+    fun profitMatchesDecidedModel() {
+        // AOV ₹300, fee by slab: 0-3km ₹20, 3-5km ₹30, 5-8km ₹45.
+        // 2 km: 30 + 20 - 25 = +₹25
+        assertEquals(2500L, ProfitModel.profitPaise(order(fee = 2000, distanceKm = 2.0), null))
+        // 4 km: 30 + 30 - 33 = +₹27
+        assertEquals(2700L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 4.0), null))
+        // 5 km: 30 + 30 - 41 = +₹19
+        assertEquals(1900L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 5.0), null))
+        // 8 km: 30 + 45 - 65 = +₹10
+        assertEquals(1000L, ProfitModel.profitPaise(order(fee = 4500, distanceKm = 8.0), null))
+    }
+
+    @Test
+    fun distanceFallsBackToHaversineThenFlat() {
+        val shop = AdminShop(cloudId = "shop1", shopLat = 25.4089, shopLng = 71.6025)
+        val near = order(distanceKm = null).copy(deliveryLat = 25.4189, deliveryLng = 71.6025)
+        val d = ProfitModel.distanceKm(near, shop)
+        assertTrue(d != null && d in 1.0..1.25) // ~1.11 km for 0.01° latitude
+        assertEquals(2500L, ProfitModel.riderPayPaise(near, shop))
+        // No coords anywhere -> flat base.
+        assertEquals(null, ProfitModel.distanceKm(order(distanceKm = null), null))
+        assertEquals(2500L, ProfitModel.riderPayPaise(order(distanceKm = null), null))
+    }
+
+    @Test
+    fun summaryCountsOnlyDeliveredInPeriod() {
+        val now = Hisaab.startOfDayMs(1_800_000_000_000L) + 12 * 3600_000L // today noon
+        val today = order(id = "a", updatedAt = now - 3600_000)
+        val yesterday = order(id = "b", updatedAt = now - 30 * 3600_000L)
+        val cancelled = order(
+            id = "c",
+            status = OrderStatus.CANCELLED.name,
+            updatedAt = now - 3600_000
+        )
+        val active = order(
+            id = "d",
+            status = OrderStatus.PACKED.name,
+            updatedAt = now - 3600_000
+        )
+        val orders = listOf(today, yesterday, cancelled, active)
+
+        val todaySummary = Hisaab.summary(orders, emptyMap(), HisaabPeriod.TODAY, now)
+        assertEquals(1, todaySummary.deliveredOrders)
+        assertEquals(30000L, todaySummary.salesPaise)
+        assertEquals(2500L, todaySummary.profitPaise)
+
+        val allSummary = Hisaab.summary(orders, emptyMap(), HisaabPeriod.ALL, now)
+        assertEquals(2, allSummary.deliveredOrders)
+        assertEquals(5000L, allSummary.profitPaise)
+    }
+
+    @Test
+    fun perShopAndPerRiderAggregation() {
+        val now = Hisaab.startOfDayMs(1_800_000_000_000L) + 12 * 3600_000L
+        val orders = listOf(
+            order(id = "a", shopId = "s1", riderId = "r1", updatedAt = now),
+            order(id = "b", shopId = "s1", riderId = "r2", updatedAt = now),
+            order(id = "c", shopId = "s2", riderId = "r1", subtotal = 10000, fee = 2000, updatedAt = now)
+        )
+        val shops = Hisaab.perShop(orders, HisaabPeriod.TODAY, now)
+        assertEquals(2, shops.size)
+        val s1 = shops.first { it.shopId == "s1" }
+        assertEquals(2, s1.deliveredOrders)
+        assertEquals(60000L, s1.salesPaise)
+        assertEquals(6000L, s1.commissionPaise)
+        assertEquals(54000L, s1.payableToShopPaise)
+
+        val riders = Hisaab.perRider(orders, emptyMap(), HisaabPeriod.TODAY, now)
+        val r1 = riders.first { it.riderId == "r1" }
+        assertEquals(2, r1.deliveries)
+        assertEquals(5000L, r1.earningsPaise) // 2 × ₹25
+        assertEquals(32000L + 12000L, r1.cashCollectedPaise)
+        assertEquals(44000L - 5000L, r1.cashToDepositPaise)
+    }
+
+    @Test
+    fun potentialProfitFromActiveOrders() {
+        val orders = listOf(
+            order(id = "a", status = OrderStatus.PACKED.name),
+            order(id = "b", status = OrderStatus.DELIVERED.name),
+            order(id = "c", status = OrderStatus.CANCELLED.name)
+        )
+        assertEquals(2500L, Hisaab.potentialProfitPaise(orders, emptyMap()))
+    }
+}

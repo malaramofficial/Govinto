@@ -27,3 +27,5 @@ rootProject.name = "My Application"
 include(":app")
 include(":vendor")
 include(":rider")
+
+include(":admin")
