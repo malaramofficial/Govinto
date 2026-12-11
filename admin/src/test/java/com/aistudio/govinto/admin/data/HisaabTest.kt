@@ -88,12 +88,12 @@ class HisaabTest {
     @Test
     fun profitReconcilesWithRiderKamayi() {
         // Rohit's 2026-12-11 order: ₹100 item + ₹20 fee.
-        // At 3.49 km rider pay = 25 + 0.49*8 = ₹28.93;
-        // fayda = commission ₹10 + fee ₹20 − rider ₹28.93 = ₹1.07.
+        // At 3.49 km rider pay = 25 + 0.49*8 = ₹28.92;
+        // fayda = commission ₹10 + fee ₹20 − rider ₹28.92 = ₹1.08.
         val far = order(subtotal = 10000, fee = 2000, distanceKm = 3.49)
         assertEquals(1000L, ProfitModel.commissionPaise(far.subtotalPaise))
-        assertEquals(2893L, ProfitModel.riderPayPaise(far, null))
-        assertEquals(107L, ProfitModel.profitPaise(far, null))
+        assertEquals(2892L, ProfitModel.riderPayPaise(far, null))
+        assertEquals(108L, ProfitModel.profitPaise(far, null))
         // Unknown distance -> flat ₹25 rider pay, fayda ₹5.
         val unknown = order(subtotal = 10000, fee = 2000, distanceKm = null)
         assertEquals(2500L, ProfitModel.riderPayPaise(unknown, null))
