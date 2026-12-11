@@ -97,7 +97,13 @@ class RiderViewModel(
         get() = RiderOrderLogic.earningsEstimatePaise(_myOrders.value)
 
     init {
-        service.currentUid?.let { uid -> startSession(uid) }
+        // Already-logged-in restart: restore the session AND refresh the FCM
+        // token, so a rotated/previously-unsaved token is re-saved without
+        // needing a fresh login.
+        service.currentUid?.let { uid ->
+            startSession(uid)
+            saveFcmTokenSoon()
+        }
     }
 
     fun clearMessage() {
