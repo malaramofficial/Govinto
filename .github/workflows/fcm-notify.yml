@@ -1,24 +1,39 @@
-# Govinto — vendor order alerts, free via GitHub Actions.
+# Govinto — order alerts, free via GitHub Actions.
 #
-# Polls Firestore every 5 minutes and sends FCM pushes for new /
-# cancelled orders (scripts/fcm_notify.py). The repo is PUBLIC, so
-# scheduled runs are free. Runs only on the DEFAULT branch (main).
-# Needs the repo secret FIREBASE_KEY_JSON (restricted service-account
-# key JSON — never commit it). Manual runs: Actions tab -> FCM Notify
-# -> Run workflow.
+# scripts/fcm_notify.py polls Firestore and sends FCM pushes (vendor
+# new/cancel, rider pool, customer status). The repo is PUBLIC, so
+# runs are free. Runs only on the DEFAULT branch (main). Needs the
+# repo secret FIREBASE_KEY_JSON (restricted service-account key JSON
+# — never commit it). Manual runs: Actions tab -> FCM Notify -> Run
+# workflow.
+#
+# NOTE (2026-12-11): GitHub cron is unreliable — only 1 scheduled run
+# fired in ~22 h, so pushes were lost. Fix: the script now loops
+# internally (polls every ~60 s for ~5.5 h per run) with 24 h
+# catch-up windows + dedup, so one run covers hours and cron gaps
+# delay instead of losing pushes. The concurrency group queues the
+# next trigger behind the running loop (no overlap, no double-send,
+# notified.json cache stays consistent); off-peak cron minutes
+# reduce GitHub dropping scheduled runs. A long-running FCM Notify
+# job in the Actions tab is EXPECTED — that is the coverage.
 name: FCM Notify
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: fcm-notify
+  cancel-in-progress: false
+
 jobs:
   notify:
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
 
