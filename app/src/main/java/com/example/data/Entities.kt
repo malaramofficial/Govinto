@@ -11,7 +11,9 @@ data class UserSession(
     val email: String = "",
     val displayName: String = "",
     val photoUrl: String = "",
-    val isLoggedIn: Boolean = false
+    val isLoggedIn: Boolean = false,
+    /** Firebase uid this session belongs to — reconciled with FirebaseAuth on launch. */
+    val uid: String = ""
 )
 
 @Entity(

@@ -1,19 +1,36 @@
 rules_version = '2';
 
-// GoVinto Firestore security rules — CANONICAL copy (CR-2 / CR-4 fix).
-// This file MUST be identical on every branch (customer branch
-// feature/shop-ordering and vendor branch feature/govinto-vendor-app).
-// Deploy ONCE with:
+// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-3).
+// This file MUST be byte-identical on every branch (customer
+// feature/shop-ordering, vendor feature/govinto-vendor-app, rider
+// feature/govinto-rider-app). Deploy the copy from ANY branch with:
 //   firebase deploy --only firestore:rules
-// (Firebase project: govinto-3b4ca). Until it is deployed, the rules in the
-// Firebase console apply — if orders fail or chat shows PERMISSION_DENIED,
-// check the console copy first (see CR-6 in the audit).
+// (Firebase project: govinto-3b4ca), or paste it in the Firebase console
+// (Firestore Database -> Rules) and Publish. Until a new copy is deployed,
+// the rules already in the Firebase console apply.
 //
-// ONE order contract, both apps, UPPERCASE statuses:
+// ROUND-3 CHANGES vs the copy deployed 2026-12-11 11:07 IST (functional —
+// a console redeploy with Rohit IS required for these to take effect):
+//  - PACKED orders can never be cancelled (Rohit, 2026-12-11): owner
+//    transition whitelist enforces PLACED/ACCEPTED -> CANCELLED only.
+//  - Rider pool read/accept gated on riders/{uid}.approved == true
+//    (Rohit approves a rider by setting approved=true in the console;
+//    the app itself can never set it).
+//  - Vendor orders list query made provable (shopId == uid branch).
+//  - Order-create validation (shop exists, sane totals/items/OTPs).
+//  - Customer cancel may also write updatedAt; vendor restock marker
+//    stockRestoredAt allowed on cancelled orders (CR-2).
+//  - riders docs readable only by the rider themself; users/{uid}
+//    (customer FCM token) self-only; chat rooms cannot be hijacked.
+//
+// ONE order contract, all three apps, UPPERCASE statuses:
 //   PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED
-//   PLACED / ACCEPTED / PACKED -> CANCELLED
+//   PLACED / ACCEPTED -> CANCELLED        (PACKED cancel: NEVER)
 // Shop identity: the shop document id IS the owner's uid
 // (vendor app writes shops/{uid}); a shop's ownerUid must match it.
+// Rider identity: the rider document id IS the rider's uid
+// (rider app writes riders/{uid}); an order's riderId is that uid,
+// "" while unassigned.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -27,51 +44,112 @@ service cloud.firestore {
     }
 
     function isShopOwner(shopId) {
-      let shop = get(/databases/$(database)/documents/shops/$(shopId)).data;
-      return shop.ownerUid == request.auth.uid;
+      return exists(/databases/$(database)/documents/shops/$(shopId))
+        && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid;
+    }
+
+    // Approved rider: profile exists AND Rohit set approved=true in the
+    // console. The rider app creates the profile with approved=false and
+    // can never change it (see match /riders below).
+    function isApprovedRider() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/riders/$(request.auth.uid))
+        && get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("approved", false) == true;
+    }
+
+    // True when this order already belongs to the signed-in rider.
+    function isOrderRider(order) {
+      return ("riderId" in order) && order.riderId == request.auth.uid;
+    }
+
+    // True when no rider has taken the order yet (field missing, empty
+    // or null). Guarded with "in" — reading a missing field errors.
+    function hasNoRider(order) {
+      return !("riderId" in order) || order.riderId == "" || order.riderId == null;
+    }
+
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // Vendor (shop owner) order transitions — whitelist, PACKED can
+    // never be cancelled, DELIVERED is rider-only, terminal states are
+    // final. The CANCELLED -> CANCELLED branch is the CR-2 restock
+    // marker write after a customer cancel (stock itself is restored
+    // on the product docs, which the owner may update).
+    function ownerTransitionOk() {
+      let from = resource.data.status;
+      let to = request.resource.data.status;
+      return (from == "PLACED" && to == "ACCEPTED" && changedOnly(["status", "pickupOtp", "updatedAt"]))
+        || (from == "ACCEPTED" && to == "PACKED" && changedOnly(["status", "deliveryOtp", "updatedAt"]))
+        || (from == "PACKED" && to == "OUT_FOR_DELIVERY"
+            && !hasNoRider(resource.data)
+            && changedOnly(["status", "riderName", "updatedAt"]))
+        || ((from == "PLACED" || from == "ACCEPTED") && to == "CANCELLED"
+            && changedOnly(["status", "updatedAt"]))
+        || (from == "CANCELLED" && to == "CANCELLED"
+            && changedOnly(["stockRestoredAt", "updatedAt"]));
     }
 
     // Listings (old pre-loved marketplace): kept for existing data and chat.
-    // The customer app no longer shows listings on Home and no longer creates
-    // them, but the data is NOT deleted and old chat rooms keep working.
     match /listings/{listingId} {
       allow read: if true;
       allow create: if isSignedIn()
         && request.resource.data.ownerUid == request.auth.uid;
-      allow update, delete: if isSignedIn()
+      allow update: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid;
     }
 
-    // Shops: anyone may read; only a signed-in user may create a shop under
-    // their own uid, and only the owner may update it. Nobody may delete a
-    // shop (deleting would orphan its products and orders).
+    // Customer private doc (FCM token). Self-only; the GitHub Actions
+    // poller reads it with the Admin SDK.
+    match /users/{userId} {
+      allow read, create, update: if isSignedIn() && userId == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Shops: anyone may read the catalogue; only the owner may write.
+    // NOTE: shop phone/GPS/fcmToken are in this public doc (known
+    // residual exposure — see round-3 audit).
     match /shops/{shopId} {
       allow read: if true;
       allow create: if isSignedIn()
         && shopId == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        && (!("deliveryRadiusKm" in request.resource.data)
+            || (request.resource.data.deliveryRadiusKm is number
+                && request.resource.data.deliveryRadiusKm >= 0
+                && request.resource.data.deliveryRadiusKm <= 10));
       allow update: if isSignedIn()
         && shopId == request.auth.uid
         && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        && (!("deliveryRadiusKm" in request.resource.data)
+            || (request.resource.data.deliveryRadiusKm is number
+                && request.resource.data.deliveryRadiusKm >= 0
+                && request.resource.data.deliveryRadiusKm <= 10));
       allow delete: if false;
 
-      // Products: anyone may read the catalogue; only the shop owner may
-      // create, update or delete products.
-      // EXCEPTION (C-1 fix, round-2 audit): a signed-in customer placing an
-      // order may decrement stockQty inside the placeOrder transaction —
-      // ONLY stockQty + updatedAt may change, stockQty may only go DOWN,
-      // never below 0, and by at most 20 units per write. A customer can
-      // never change a price, name or availability, and can never RAISE
-      // stock. (Restock on cancel is a separate CR-2 fix, after the
-      // PACKED-cancel decision.)
+      // Products: anyone may read; only the shop owner may write.
+      // EXCEPTION (C-1): a signed-in customer placing an order may
+      // decrement stockQty in the placeOrder transaction — ONLY
+      // stockQty + updatedAt, down-only, never below 0, at most 20 per
+      // write (cart caps qty at 20 to match). KNOWN RESIDUAL: rules
+      // cannot prove the decrement belongs to a real order; closing
+      // that needs server-side order placement (billing).
       match /products/{productId} {
         allow read: if true;
-        allow create, update, delete: if isSignedIn()
-          && isShopOwner(shopId);
+        allow create, update: if isSignedIn()
+          && isShopOwner(shopId)
+          && request.resource.data.pricePaise is int
+          && request.resource.data.pricePaise > 0
+          && request.resource.data.stockQty is int
+          && request.resource.data.stockQty >= 0;
+        allow delete: if isSignedIn() && isShopOwner(shopId);
         allow update: if isSignedIn()
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(["stockQty", "updatedAt"])
+          && changedOnly(["stockQty", "updatedAt"])
           && request.resource.data.stockQty is int
           && resource.data.stockQty is int
           && request.resource.data.stockQty < resource.data.stockQty
@@ -80,48 +158,99 @@ service cloud.firestore {
       }
     }
 
-    // Orders: the customer who placed the order and the shop owner may read
-    // it. A signed-in customer may create an order for themselves, starting
-    // at status "PLACED" (UPPERCASE — the code writes OrderStatus.PLACED.name).
-    // The shop owner may update only the status flow fields (status, OTPs,
-    // rider name, updatedAt). The customer may only cancel their own order
-    // (PLACED/ACCEPTED -> CANCELLED, and only the status field may change).
-    // Nobody may delete an order.
+    // Riders. One document per rider, id == Firebase uid. Only the
+    // rider themself may read/write it. The app creates the profile
+    // with approved=false and can NEVER change approved — only Rohit
+    // sets approved=true in the console.
+    match /riders/{riderId} {
+      allow read: if isSignedIn() && riderId == request.auth.uid;
+      allow create: if isSignedIn()
+        && riderId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.get("approved", false) == false;
+      allow update: if isSignedIn()
+        && riderId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.get("approved", false) == resource.data.get("approved", false);
+      allow delete: if false;
+    }
+
+    // Orders. Read: customer, shop owner (shopId == uid branch keeps
+    // the vendor list query provable), assigned rider, or an APPROVED
+    // rider looking at the PACKED pool. Create: signed-in customer for
+    // themself, PLACED, shop exists, sane totals/items/OTPs. Update:
+    // owner whitelist; customer cancel PLACED/ACCEPTED only; rider
+    // accept/release/deliver. Handover needs an accepted rider.
     match /orders/{orderId} {
       allow read: if isSignedIn()
         && (resource.data.customerUid == request.auth.uid
-          || isShopOwner(resource.data.shopId));
+          || resource.data.shopId == request.auth.uid
+          || isShopOwner(resource.data.shopId)
+          || isOrderRider(resource.data)
+          || (resource.data.status == "PACKED" && isApprovedRider()));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.status == "PLACED"
         && request.resource.data.shopId is string
-        && request.resource.data.items is list;
+        && exists(/databases/$(database)/documents/shops/$(request.resource.data.shopId))
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.items.size() <= 50
+        && request.resource.data.totalPaise is int
+        && request.resource.data.totalPaise > 0
+        && request.resource.data.subtotalPaise is int
+        && request.resource.data.subtotalPaise > 0
+        && request.resource.data.deliveryFeePaise is int
+        && request.resource.data.deliveryFeePaise >= 0
+        && request.resource.data.customerPhone is string
+        && request.resource.data.customerPhone.size() == 10
+        && request.resource.data.pickupOtp is string
+        && request.resource.data.pickupOtp.size() == 4
+        && request.resource.data.deliveryOtp is string
+        && request.resource.data.deliveryOtp.size() == 4
+        && (!("riderId" in request.resource.data) || request.resource.data.riderId == "")
+        && request.resource.data.createdAt is int;
       allow update: if isSignedIn() && (
-        (isShopOwner(resource.data.shopId)
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(["status", "pickupOtp", "deliveryOtp", "riderName", "updatedAt"]))
+        (isShopOwner(resource.data.shopId) && ownerTransitionOk())
         || (resource.data.customerUid == request.auth.uid
           && request.resource.data.status == "CANCELLED"
           && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
-          && request.resource.data.diff(resource.data).affectedKeys() == ["status"].toSet())
+          && changedOnly(["status", "updatedAt"]))
+        || (isOrderRider(resource.data)
+          && resource.data.status == "OUT_FOR_DELIVERY"
+          && request.resource.data.status == "DELIVERED"
+          && changedOnly(["status", "updatedAt"]))
+        || (isApprovedRider()
+          && resource.data.status == "PACKED"
+          && hasNoRider(resource.data)
+          && request.resource.data.riderId == request.auth.uid
+          && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
+        || (isOrderRider(resource.data)
+          && resource.data.status == "PACKED"
+          && (request.resource.data.riderId == "" || request.resource.data.riderId == null)
+          && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
       );
       allow delete: if false;
     }
 
-    // Chat rooms: one room per (listing, buyer). Only the buyer and the
-    // seller may read it; either of them may create/replace it with their
-    // own uid as buyer or seller. Nobody may delete a room.
+    // Chat rooms: only buyer/seller read. Create: requester is buyer
+    // or seller. Update: existing participant only, identity fields
+    // immutable (no room hijack).
     match /chats/{chatId} {
       allow read: if isSignedIn()
         && (resource.data.buyerUid == request.auth.uid
           || resource.data.sellerUid == request.auth.uid);
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
         && (request.resource.data.buyerUid == request.auth.uid
           || request.resource.data.sellerUid == request.auth.uid);
+      allow update: if isSignedIn()
+        && (resource.data.buyerUid == request.auth.uid
+          || resource.data.sellerUid == request.auth.uid)
+        && request.resource.data.buyerUid == resource.data.buyerUid
+        && request.resource.data.sellerUid == resource.data.sellerUid
+        && request.resource.data.listingCloudId == resource.data.listingCloudId;
       allow delete: if false;
 
-      // Messages: only room participants may read; only a participant may
-      // send, and only as themselves.
       match /messages/{messageId} {
         allow read: if isSignedIn() && isChatParticipant(chatId);
         allow create: if isSignedIn()

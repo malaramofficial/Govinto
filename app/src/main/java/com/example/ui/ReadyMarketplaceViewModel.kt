@@ -8,23 +8,30 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.Cart
 import com.example.data.ChatMessage
+import com.example.data.CustomerFcm
 import com.example.data.CustomerOrder
 import com.example.data.DeliveryLocation
 import com.example.data.DeliveryPolicy
 import com.example.data.DeliveryQuote
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
+import com.example.data.MAX_QTY_PER_PRODUCT
+import com.example.data.PhoneValidation
 import com.example.data.SHOP_CATEGORIES
-import com.example.data.canonicalCategory
 import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.UserSession
+import com.example.data.canonicalCategory
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -93,8 +100,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     /** Customer tapped "Notify me" for an out-of-range shop (local for now — see GATE.md). */
     val notifyMeRequested = MutableStateFlow(false)
 
-    // ---- My orders ----
-    val myOrders: StateFlow<List<CustomerOrder>> = repository.allOrders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // ---- My orders (uid-scoped: never another account's orders) ----
+    val myOrders: StateFlow<List<CustomerOrder>> = userSession
+        .map { it.uid }
+        .distinctUntilChanged()
+        .flatMapLatest { uid -> repository.ordersForUser(uid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Why an Add/stepper tap did nothing (closed / out of stock / cap / range) — shown in shop detail. */
+    val cartMessage = MutableStateFlow("")
 
     val authError = MutableStateFlow("")
     val authLoading = MutableStateFlow(false)
@@ -106,11 +119,69 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     private val _chatRoomId = MutableStateFlow<String?>(null)
     val chatRoomId: StateFlow<String?> = _chatRoomId.asStateFlow()
     private var chatListenerJob: Job? = null
-    private var orderListenerJob: Job? = null
+    private val orderWatcherJobs = mutableMapOf<String, Job>()
 
     init {
-        viewModelScope.launch { refreshShops() }
+        viewModelScope.launch {
+            reconcileAuthSession()
+            refreshShops()
+        }
+        // Live order updates (M-4): watch every non-terminal order of this
+        // account so status / OTP / riderName update in-app without refresh.
+        viewModelScope.launch {
+            myOrders.collect { orders -> syncOrderWatchers(orders) }
+        }
     }
+
+    /**
+     * Room session vs FirebaseAuth reconciliation on launch (R3-10): if Room
+     * says logged-in but Firebase has no user (revoked/expired) or a
+     * DIFFERENT uid, force re-login and clear per-account data. If they
+     * match, refresh the FCM token.
+     */
+    private suspend fun reconcileAuthSession() {
+        val session = runCatching { repository.userSession.first() }.getOrNull() ?: UserSession()
+        val firebaseUser = FirebaseAuth.getInstance().currentUser
+        when {
+            session.isLoggedIn && firebaseUser == null -> {
+                repository.clearAccountData()
+                repository.saveUserSession(UserSession(selectedLanguage = session.selectedLanguage))
+            }
+            session.isLoggedIn && session.uid.isNotBlank() && session.uid != firebaseUser?.uid -> {
+                repository.clearAccountData()
+                repository.saveUserSession(UserSession(selectedLanguage = session.selectedLanguage))
+            }
+            session.isLoggedIn && firebaseUser != null -> {
+                if (session.uid.isBlank()) {
+                    // Pre-round-3 session without uid: cached rows may belong
+                    // to another account — clear them, adopt the Firebase uid,
+                    // orders re-sync from the cloud for this account.
+                    repository.clearAccountData()
+                    repository.saveUserSession(session.copy(uid = firebaseUser.uid))
+                }
+                CustomerFcm.refreshAndSaveToken()
+            }
+        }
+    }
+
+    /** Localised, user-safe error text — never raw Firebase English (R3-13). */
+    private fun friendlyError(e: Exception, fallbackHi: String, fallbackEn: String): String {
+        val hi = userSession.value.selectedLanguage == "hi"
+        val firestoreCode = (e as? FirebaseFirestoreException)?.code
+        return when {
+            firestoreCode == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                if (hi) "अनुमति नहीं मिली — लॉगिन फिर से करके कोशिश करें।" else "Permission denied — please sign in again and retry."
+            firestoreCode == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                firestoreCode == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                if (hi) "इंटरनेट/सर्वर से संपर्क नहीं हो सका — फिर कोशिश करें।" else "Could not reach the server — please retry."
+            // Our own validation messages are already in Hindi.
+            e is IllegalArgumentException || e is IllegalStateException ->
+                e.message?.takeIf { it.isNotBlank() } ?: if (hi) fallbackHi else fallbackEn
+            else -> if (hi) fallbackHi else fallbackEn
+        }
+    }
+
+    private fun hi(): Boolean = userSession.value.selectedLanguage == "hi"
 
     /** Loads the shop list from Firestore into Room. Errors are surfaced, not swallowed. */
     suspend fun refreshShops() {
@@ -118,7 +189,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             repository.syncShopsFromCloud()
             syncError.value = ""
         } catch (e: Exception) {
-            syncError.value = "दुकानें अपडेट नहीं हो सकीं: ${e.message ?: "Network/Firebase error"}"
+            // Last-good shops stay visible; this banner says they may be stale.
+            syncError.value = friendlyError(e, "दुकानें अपडेट नहीं हो सकीं — पुरानी सूची दिख रही है, फिर कोशिश करें।", "Shops could not update — showing the last list, please retry.")
         }
     }
 
@@ -149,10 +221,32 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         return DeliveryPolicy.quote(cart.value.subtotalPaise(), distanceToShop(shop), shop.deliveryRadiusKm)
     }
 
-    /** True only when the distance is known AND beyond the shop's radius. Unknown distance never blocks (legacy path). */
+    /** Effective (8 km-capped) radius for a shop, even for stale Room rows. */
+    fun effectiveRadiusKm(shop: Shop): Double = DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
+
+    /** True only when the distance is known AND beyond the shop's effective radius. */
     fun isShopOutOfRange(shop: Shop): Boolean {
         val distance = distanceToShop(shop) ?: return false
-        return distance > shop.deliveryRadiusKm
+        return distance > effectiveRadiusKm(shop)
+    }
+
+    fun shopHasGps(shop: Shop): Boolean = shop.shopLat != null && shop.shopLng != null
+
+    /**
+     * Why this shop cannot be ordered from right now, or null when it can.
+     * Round-3: closed, no shop GPS, no customer location and out-of-range
+     * all block ordering with a clear reason (no silent legacy bypass).
+     */
+    fun shopOrderBlockReason(shop: Shop): String? = when {
+        !shop.isOpen -> if (hi()) "दुकान अभी बंद है — सामान देख सकते हैं, ऑर्डर नहीं होगा।" else "This shop is closed — you can browse, but cannot order."
+        !shopHasGps(shop) -> if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now."
+        deliveryLocation.value == null -> if (hi()) "ऑर्डर के लिए अपनी location set करें — 'मेरी location' button दबाएँ।" else "Set your location to order — tap 'My location'."
+        isShopOutOfRange(shop) -> {
+            val distance = distanceToShop(shop) ?: 0.0
+            if (hi()) "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
+            else "Govinto does not serve your area yet — ${"%.1f".format(distance)} km from this shop (limit ${effectiveRadiusKm(shop).toInt()} km)."
+        }
+        else -> null
     }
 
     /** Customer tapped "Notify me" for an out-of-range shop. */
@@ -178,28 +272,64 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     val email = user.email.orEmpty()
                     val photo = user.photoUrl?.toString().orEmpty()
                     viewModelScope.launch {
-                        repository.saveUserSession(userSession.value.copy(displayName = name, email = email, photoUrl = photo, isLoggedIn = true))
+                        // Different account on this phone: wipe the previous
+                        // account's orders/chat before showing anything.
+                        val previousUid = userSession.value.uid
+                        if (previousUid.isNotBlank() && previousUid != user.uid) {
+                            repository.clearAccountData()
+                            clearAccountUiState()
+                        }
+                        repository.saveUserSession(
+                            userSession.value.copy(
+                                displayName = name, email = email, photoUrl = photo,
+                                isLoggedIn = true, uid = user.uid
+                            )
+                        )
+                        // Token save is caught inside (denied until round-3 rules redeploy).
+                        CustomerFcm.refreshAndSaveToken()
                         refreshShops()
                     }
-                }.onFailure { e -> authError.value = e.message ?: "Google sign-in failed" }
+                }.onFailure { e ->
+                    authError.value = friendlyError(e, "Google लॉगिन नहीं हो सका — फिर कोशिश करें।", "Google sign-in failed — please retry.")
+                }
             } finally {
                 authLoading.value = false
             }
         }
     }
 
-    fun signOut() = viewModelScope.launch {
+    /** Clears every per-account UI state (cart, checkout PII, chats, errors, location). */
+    private fun clearAccountUiState() {
         stopChatListener()
-        stopOrderListener()
-        try { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() } catch (_: Exception) {}
-        // Keep the chosen language: signing out must not force language selection again.
-        repository.saveUserSession(UserSession(selectedLanguage = userSession.value.selectedLanguage))
+        stopAllOrderWatchers()
         _screen.value = "home"
         _selectedShop.value = null
         checkoutOpen.value = false
         cart.value = Cart()
+        pendingCartProduct.value = null
+        checkoutName.value = ""
+        checkoutPhone.value = ""
+        checkoutAddress.value = ""
+        orderError.value = ""
+        orderSuccess.value = ""
+        cartMessage.value = ""
+        syncError.value = ""
+        chatError.value = ""
+        conversations.value = emptyList()
+        deliveryLocation.value = null
+        serviceUnavailable.value = false
+        notifyMeRequested.value = false
         _chatId.value = null
         _chatRoomId.value = null
+    }
+
+    fun signOut() = viewModelScope.launch {
+        clearAccountUiState()
+        try { FirebaseAuth.getInstance().signOut() } catch (_: Exception) {}
+        // Per-account Room data (orders/OTPs/chat) must not survive sign-out.
+        runCatching { repository.clearAccountData() }
+        // Keep the chosen language: signing out must not force language selection again.
+        repository.saveUserSession(UserSession(selectedLanguage = userSession.value.selectedLanguage))
     }
 
     fun setScreen(value: String) {
@@ -215,7 +345,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
         if (value == "messages") loadConversations()
         if (value == "orders") refreshMyOrders()
-        if (value != "orders") stopOrderListener()
+        // Order watchers keep running on other tabs: status/OTP/rider stay live.
     }
 
     // ---- Shops / catalogue ----
@@ -227,7 +357,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             try {
                 repository.syncProductsFromCloud(shop.shopId)
             } catch (e: Exception) {
-                syncError.value = "दुकान का सामान लोड नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+                syncError.value = friendlyError(e, "दुकान का सामान लोड नहीं हो सका — फिर कोशिश करें।", "Could not load this shop's items — please retry.")
             }
         }
     }
@@ -239,13 +369,30 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     // ---- Cart ----
 
-    fun addToCart(product: ShopProduct, qty: Int = 1) {
-        // A closed shop can be browsed but not ordered from (CR-5);
-        // placeOrder also refuses it server-side.
-        if (_selectedShop.value?.isOpen == false) return
-        // Service-area gate: an out-of-range shop can be browsed but not ordered from.
+    /** Why this product cannot be added/increased right now, or null when it can. */
+    fun productBlockReason(product: ShopProduct, includeShopReason: Boolean = true): String? {
         val shop = _selectedShop.value
-        if (shop != null && isShopOutOfRange(shop)) return
+        if (includeShopReason && shop != null) shopOrderBlockReason(shop)?.let { return it }
+        val inCart = cart.value.items.find { it.product.productId == product.productId }?.qty ?: 0
+        return when {
+            !product.available || product.stock <= 0 ->
+                if (hi()) "यह सामान स्टॉक में नहीं है।" else "This item is out of stock."
+            product.pricePaise <= 0 ->
+                if (hi()) "इस सामान की कीमत set नहीं है।" else "This item's price is not set."
+            inCart >= minOf(product.stock, MAX_QTY_PER_PRODUCT) ->
+                if (product.stock <= MAX_QTY_PER_PRODUCT) {
+                    if (hi()) "स्टॉक में सिर्फ़ ${product.stock} है।" else "Only ${product.stock} in stock."
+                } else {
+                    if (hi()) "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।"
+                    else "At most $MAX_QTY_PER_PRODUCT of one item per order."
+                }
+            else -> null
+        }
+    }
+
+    fun addToCart(product: ShopProduct, qty: Int = 1) {
+        productBlockReason(product)?.let { cartMessage.value = it; return }
+        cartMessage.value = ""
         val current = cart.value
         if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
             // MJ-4: never silently wipe the other shop's cart — ask first.
@@ -259,6 +406,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun confirmCartSwitch() {
         val product = pendingCartProduct.value ?: return
         pendingCartProduct.value = null
+        if (!product.available || product.stock <= 0 || product.pricePaise <= 0) {
+            cartMessage.value = if (hi()) "यह सामान अभी उपलब्ध नहीं है।" else "This item is not available right now."
+            return
+        }
         cart.value = Cart().add(product, 1)
     }
 
@@ -267,10 +418,27 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     }
 
     fun setCartQty(productId: String, qty: Int) {
-        // Cap the stepper at the product's stock (CR-5).
+        val currentQty = cart.value.items.find { it.product.productId == productId }?.qty ?: 0
+        // Increasing is blocked with a reason when the shop/product became
+        // unorderable; decreasing/removing always works.
+        if (qty > currentQty) {
+            val product = shopProducts.value.find { it.productId == productId }
+                ?: cart.value.items.find { it.product.productId == productId }?.product
+            if (product != null) {
+                productBlockReason(product)?.let { cartMessage.value = it; return }
+            }
+        }
+        cartMessage.value = ""
         val product = shopProducts.value.find { it.productId == productId }
-        val capped = if (product != null && product.stock > 0) minOf(qty, product.stock) else qty
-        cart.value = cart.value.setQty(productId, capped)
+        val cap = if (product != null && product.stock > 0) {
+            minOf(product.stock, MAX_QTY_PER_PRODUCT)
+        } else MAX_QTY_PER_PRODUCT
+        if (qty > cap) {
+            cartMessage.value = if (hi()) {
+                "एक सामान ज़्यादा से ज़्यादा $cap ही ऑर्डर हो सकता है।"
+            } else "At most $cap of one item per order."
+        }
+        cart.value = cart.value.setQty(productId, minOf(qty, cap))
     }
 
     fun removeFromCart(productId: String) {
@@ -283,6 +451,36 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun openCheckout() {
         if (cart.value.isEmpty) return
+        val shop = _selectedShop.value
+        if (shop != null) {
+            shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
+        }
+        // Re-validate the cart against the freshest catalogue: stock/price/
+        // availability may have changed since items were added.
+        val freshById = shopProducts.value.associateBy { it.productId }
+        var changed = false
+        val revalidated = cart.value.items.mapNotNull { item ->
+            val fresh = freshById[item.product.productId] ?: return@mapNotNull item
+            if (!fresh.available || fresh.stock <= 0 || fresh.pricePaise <= 0) {
+                changed = true
+                null
+            } else {
+                val cappedQty = minOf(item.qty, fresh.stock, MAX_QTY_PER_PRODUCT)
+                if (cappedQty != item.qty || fresh.pricePaise != item.product.pricePaise) changed = true
+                item.copy(product = fresh, qty = cappedQty)
+            }
+        }
+        cart.value = cart.value.copy(items = revalidated)
+        if (revalidated.isEmpty()) {
+            cartMessage.value = if (hi()) "कार्ट का सामान अब उपलब्ध नहीं है।" else "The items in your cart are no longer available."
+            return
+        }
+        if (changed) {
+            cartMessage.value = if (hi()) "कुछ सामान की कीमत/स्टॉक बदल गया है — कार्ट अपडेट कर दिया गया है।"
+            else "Some prices/stock changed — your cart has been updated."
+        } else {
+            cartMessage.value = ""
+        }
         if (checkoutName.value.isBlank()) checkoutName.value = userSession.value.displayName
         orderError.value = ""
         checkoutOpen.value = true
@@ -303,29 +501,50 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             return
         }
         val name = checkoutName.value.trim()
-        val phone = checkoutPhone.value.trim()
         val address = checkoutAddress.value.trim()
         if (name.length < 2) { orderError.value = "कृपया सही नाम लिखें।"; return }
-        if (!phone.matches(Regex("\\d{10}"))) { orderError.value = "कृपया सही 10 अंकों का मोबाइल नंबर लिखें।"; return }
+        val phone = PhoneValidation.normalize(checkoutPhone.value)
+        if (phone == null) {
+            orderError.value = "कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू होने वाला 10 अंकों का नंबर)।"
+            return
+        }
+        checkoutPhone.value = phone
         if (address.length < 10) { orderError.value = "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।"; return }
-        // Service-area gate (client-side; placeOrder re-checks it server-side).
+        // Re-validate cart impossibility at checkout (shop may have closed,
+        // stock/price may have changed since the cart was built).
+        shopOrderBlockReason(shop)?.let { orderError.value = it; return }
+        val freshById = shopProducts.value.associateBy { it.productId }
+        for (item in currentCart.items) {
+            if (item.qty !in 1..MAX_QTY_PER_PRODUCT) {
+                orderError.value = "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।"
+                return
+            }
+            val fresh = freshById[item.product.productId]
+            if (fresh != null && (!fresh.available || fresh.stock < item.qty || fresh.pricePaise <= 0)) {
+                orderError.value = if (hi()) "कुछ सामान का स्टॉक/कीमत बदल गया है — कार्ट फिर से देखें।"
+                else "Stock/price of some items changed — please review your cart."
+                return
+            }
+        }
         val location = deliveryLocation.value
         if (location == null) {
             orderError.value = "Delivery के लिए अपनी location share करें — ऊपर 'मेरी location' button दबाएँ।"
             return
         }
         val distance = distanceToShop(shop)
-        if (distance != null && distance > shop.deliveryRadiusKm) {
-            serviceUnavailable.value = true
-            orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${shop.deliveryRadiusKm.toInt()} km)।"
+        if (distance == null) {
+            orderError.value = "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।"
             return
         }
-        if (distance != null) {
-            val minimum = DeliveryPolicy.minimumOrderPaise(distance)
-            if (currentCart.subtotalPaise() < minimum) {
-                orderError.value = "इस दूरी पर कम से कम ${com.example.data.PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
-                return
-            }
+        if (distance > effectiveRadiusKm(shop)) {
+            serviceUnavailable.value = true
+            orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
+            return
+        }
+        val minimum = DeliveryPolicy.minimumOrderPaise(distance)
+        if (currentCart.subtotalPaise() < minimum) {
+            orderError.value = "इस दूरी पर कम से कम ${com.example.data.PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
+            return
         }
 
         placingOrder.value = true
@@ -348,7 +567,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 _screen.value = "orders"
                 refreshMyOrders()
             } catch (e: Exception) {
-                orderError.value = "ऑर्डर नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+                orderError.value = friendlyError(e, "ऑर्डर नहीं हो सका — फिर कोशिश करें।", "Order could not be placed — please retry.")
             } finally {
                 placingOrder.value = false
             }
@@ -362,25 +581,47 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             repository.syncMyOrdersFromCloud()
             syncError.value = ""
         } catch (e: Exception) {
-            syncError.value = "ऑर्डर अपडेट नहीं हो सके: ${e.message ?: "Network/Firebase error"}"
+            syncError.value = friendlyError(e, "ऑर्डर अपडेट नहीं हो सके — पुरानी सूची दिख रही है, फिर कोशिश करें।", "Orders could not update — showing the last list, please retry.")
         }
     }
 
-    /** Listens live to one order so the customer sees status changes without refreshing. */
-    fun watchOrder(order: CustomerOrder) {
-        stopOrderListener()
-        orderListenerJob = viewModelScope.launch {
-            try {
-                repository.orderUpdatesFlow(order.orderId).collect { }
-            } catch (_: Exception) {
-                // Live updates are a bonus; the list still refreshes on open.
+    /**
+     * Live listeners for every non-terminal order (M-4): status, OTPs and
+     * riderName land in Room as the vendor/rider write them, so the Orders
+     * card is never stale. Terminal/removed orders stop being watched.
+     */
+    private fun syncOrderWatchers(orders: List<CustomerOrder>) {
+        val activeIds = orders.filter { !it.statusEnum.isTerminal }.map { it.orderId }.toSet()
+        (orderWatcherJobs.keys - activeIds).forEach { orderId ->
+            orderWatcherJobs.remove(orderId)?.cancel()
+        }
+        activeIds.forEach { orderId ->
+            if (orderId !in orderWatcherJobs) {
+                orderWatcherJobs[orderId] = viewModelScope.launch {
+                    try {
+                        repository.orderUpdatesFlow(orderId).collect { }
+                    } catch (_: Exception) {
+                        // Live updates are a bonus; the list still refreshes on open.
+                    }
+                }
             }
         }
     }
 
-    private fun stopOrderListener() {
-        orderListenerJob?.cancel()
-        orderListenerJob = null
+    /** Listens live to one order (kept for explicit callers; syncOrderWatchers is the main path). */
+    fun watchOrder(order: CustomerOrder) {
+        if (order.orderId in orderWatcherJobs) return
+        orderWatcherJobs[order.orderId] = viewModelScope.launch {
+            try {
+                repository.orderUpdatesFlow(order.orderId).collect { }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun stopAllOrderWatchers() {
+        orderWatcherJobs.values.forEach { it.cancel() }
+        orderWatcherJobs.clear()
     }
 
     fun cancelOrder(order: CustomerOrder) = viewModelScope.launch {
@@ -388,7 +629,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             repository.cancelOrder(order)
             orderSuccess.value = "ऑर्डर रद्द कर दिया गया।"
         } catch (e: Exception) {
-            orderError.value = "ऑर्डर रद्द नहीं हो सका: ${e.message ?: "Network/Firebase error"}"
+            orderError.value = friendlyError(e, "ऑर्डर रद्द नहीं हो सका — फिर कोशिश करें।", "Order could not be cancelled — please retry.")
         }
     }
 
@@ -405,7 +646,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 val roomId = repository.openChatRoom(listing)
                 startChat(listing, roomId)
             } catch (e: Exception) {
-                chatError.value = e.message ?: "Chat could not be opened"
+                chatError.value = friendlyError(e, "चैट नहीं खुल सकी — फिर कोशिश करें।", "Chat could not be opened — please retry.")
             }
         }
     }
@@ -423,7 +664,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     startChat(listing, conversation.roomId)
                 }
             } catch (e: Exception) {
-                chatError.value = "चैट नहीं खुल सकी: ${e.message ?: "Network/Firebase error"}"
+                chatError.value = friendlyError(e, "चैट नहीं खुल सकी — फिर कोशिश करें।", "Chat could not be opened — please retry.")
             }
         }
     }
@@ -439,7 +680,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 // each batch in Room, and the UI reads messages from Room.
                 repository.chatMessagesFlow(roomId, listing).collect { }
             } catch (e: Exception) {
-                chatError.value = "संदेश अपडेट नहीं हो सके: ${e.message ?: "Network/Firebase error"}"
+                chatError.value = friendlyError(e, "संदेश अपडेट नहीं हो सके — फिर कोशिश करें।", "Messages could not update — please retry.")
             }
         }
     }
@@ -469,7 +710,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 )
             }
         } catch (e: Exception) {
-            chatError.value = "चैट सूची लोड नहीं हो सकी: ${e.message ?: "Network/Firebase error"}"
+            chatError.value = friendlyError(e, "चैट सूची लोड नहीं हो सकी — फिर कोशिश करें।", "Chat list could not load — please retry.")
         }
     }
 
@@ -481,7 +722,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             try {
                 repository.sendChatMessage(roomId, listing, text)
             } catch (e: Exception) {
-                chatError.value = "संदेश नहीं भेजा जा सका: ${e.message ?: "Network/Firebase error"}"
+                chatError.value = friendlyError(e, "संदेश नहीं भेजा जा सका — फिर कोशिश करें।", "Message could not be sent — please retry.")
             }
         }
     }

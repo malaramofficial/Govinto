@@ -3,19 +3,25 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlin.math.roundToLong
 
 /**
  * Firestore access for shop ordering: `shops` (with a `products`
- * sub-collection per shop) and `orders`. Mirrors the style of
- * FirebaseListingService — Firestore is the source of truth, Room is the
- * offline cache. Shops/products are created by shop owners (vendor app or
- * the Firebase console for now); this customer app only reads them and
- * creates orders. See firestore.rules for who may read/write what.
+ * sub-collection per shop) and `orders`. Firestore is the source of truth,
+ * Room is the offline cache. Shops/products are created by the vendor app;
+ * this customer app only reads them and creates orders.
+ *
+ * Round-3 integrity rules enforced here (honest-client side; firestore.rules
+ * is the other half): every numeric field is read via Number coercion
+ * (Double/Long both work — a Double pricePaise used to read as Rs 0, M-10),
+ * price must be > 0, qty per product is 1..[MAX_QTY_PER_PRODUCT], the
+ * delivery radius is clamped to 8 km, a missing isOpen means CLOSED, and a
+ * shop without a GPS point (or a customer without a delivery location) is
+ * not orderable — no more legacy gate bypass (R3-05/R3-06).
  */
 class ShopService {
     private val auth = FirebaseAuth.getInstance()
@@ -24,37 +30,28 @@ class ShopService {
     private val ordersCollection = firestore.collection("orders")
 
     suspend fun fetchShops(): List<Shop> {
-        val snapshot = shopsCollection.orderBy("nameEn", Query.Direction.ASCENDING).get().await()
+        // No orderBy(nameEn): a shop with a blank/missing nameEn would silently
+        // vanish from the list (M-11). Sort client-side instead.
+        val snapshot = shopsCollection.get().await()
         return snapshot.documents.map { documentToShop(it) }
+            .sortedBy { it.name.lowercase() }
     }
 
     suspend fun fetchProducts(shopId: String): List<ShopProduct> {
         val snapshot = shopsCollection.document(shopId)
             .collection("products")
-            .orderBy("nameEn", Query.Direction.ASCENDING)
             .get().await()
         return snapshot.documents.map { documentToProduct(it, shopId) }
+            .sortedBy { it.nameEn.ifBlank { it.nameHi }.lowercase() }
     }
 
     /**
-     * Places an order from the cart. The customer must be signed in (Google).
-     * Pickup/delivery OTPs are generated here so the customer can show them
-     * to the shop/rider; the shop advances the status (vendor app).
-     *
-     * CR-5 fix: the whole placement runs in ONE Firestore transaction that
-     * re-reads the shop and every product from the server — a closed shop
-     * cannot be ordered from, stock is checked AND decremented, and the
-     * price charged is the server price, never the cached cart price.
-     * Payment is COD only (MJ-1): the UPI option collected no payment.
-     *
-     * Service-area gate: when the shop has a registered GPS point AND the
-     * customer shared a delivery location, the transaction also requires
-     * the distance to be within the shop's delivery radius (default 8 km),
-     * the subtotal to meet the distance minimum, and charges the
-     * distance-based fee (see [DeliveryPolicy]). When either side has no
-     * location yet (legacy shops/customers), the gate cannot judge and the
-     * order proceeds on the old flat-fee path — the vendor app prompts the
-     * shopkeeper to save a location, and checkout asks the customer for one.
+     * Places an order from the cart in ONE Firestore transaction that re-reads
+     * the shop and every product from the server: closed shop, missing shop
+     * GPS, out-of-range, unavailable/out-of-stock item, price <= 0, qty
+     * outside 1..20 and below-minimum subtotal are all refused; stock is
+     * checked AND decremented; the price charged is the server price.
+     * Payment is COD only. The customer app is the single OTP generator.
      */
     suspend fun placeOrder(
         cart: Cart,
@@ -66,10 +63,24 @@ class ShopService {
         customerLat: Double? = null,
         customerLng: Double? = null
     ): CustomerOrder {
-        val user = auth.currentUser ?: error("Google login required")
-        require(cart.items.isNotEmpty()) { "Cart is empty" }
-        require(cart.shopId == shop.shopId) { "Cart belongs to a different shop" }
-        require(paymentMethod == "COD") { "Only Cash on Delivery is available right now" }
+        val user = auth.currentUser ?: error("पहले Google से लॉगिन करें।")
+        require(cart.items.isNotEmpty()) { "कार्ट खाली है। पहले सामान चुनें।" }
+        require(cart.shopId == shop.shopId) { "कार्ट किसी दूसरी दुकान का है।" }
+        require(paymentMethod == "COD") { "अभी सिर्फ़ नकद (COD) उपलब्ध है।" }
+        require(customerName.trim().length >= 2) { "कृपया सही नाम लिखें।" }
+        val phone = PhoneValidation.normalize(customerPhone)
+            ?: throw IllegalArgumentException("कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू, 10 अंक)।")
+        require(customerAddress.trim().length >= 10) { "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" }
+        require(customerLat != null && customerLng != null) {
+            "Delivery के लिए अपनी location share करें — 'मेरी location' button दबाएँ।"
+        }
+        val deliveryLat: Double = customerLat
+        val deliveryLng: Double = customerLng
+        cart.items.forEach { item ->
+            require(item.qty in 1..MAX_QTY_PER_PRODUCT) {
+                "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।"
+            }
+        }
 
         val doc = ordersCollection.document()
         val createdAt = System.currentTimeMillis()
@@ -77,34 +88,44 @@ class ShopService {
 
         val placed = firestore.runTransaction { tx ->
             val shopSnap = tx.get(shopRef)
-            require(shopSnap.exists()) { "Shop not found" }
-            require(shopSnap.getBoolean("isOpen") ?: true) { "Shop is closed right now" }
+            require(shopSnap.exists()) { "दुकान नहीं मिली।" }
+            // Missing isOpen = closed (never assume open).
+            require(shopSnap.getBoolean("isOpen") == true) { "दुकान अभी बंद है — ऑर्डर नहीं होगा।" }
 
             // Service-area gate (server-side, inside the transaction).
-            val shopLat = shopSnap.getDouble("shopLat")
-            val shopLng = shopSnap.getDouble("shopLng")
-            val radiusKm = shopSnap.getDouble("deliveryRadiusKm") ?: DeliveryPolicy.SERVICE_RADIUS_KM
-            val distanceKm = if (shopLat != null && shopLng != null && customerLat != null && customerLng != null) {
-                DeliveryPolicy.haversineKm(shopLat, shopLng, customerLat, customerLng)
-            } else null
-            if (distanceKm != null) {
-                require(distanceKm <= radiusKm) {
-                    "Govinto abhi aapke area mein nahi hai — dukaan se ${"%.1f".format(distanceKm)} km door hai (limit ${radiusKm.toInt()} km)"
-                }
+            val shopLat = shopSnap.numberField("shopLat")?.toDouble()
+            val shopLng = shopSnap.numberField("shopLng")?.toDouble()
+            require(shopLat != null && shopLng != null) {
+                "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता। दुकानदार से location set करवाएँ।"
+            }
+            val shopLatValue: Double = shopLat
+            val shopLngValue: Double = shopLng
+            val radiusKm = DeliveryPolicy.effectiveRadiusKm(
+                shopSnap.numberField("deliveryRadiusKm")?.toDouble()
+            )
+            val distanceKm = DeliveryPolicy.haversineKm(shopLatValue, shopLngValue, deliveryLat, deliveryLng)
+            require(distanceKm <= radiusKm) {
+                "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distanceKm)} km दूर है (limit ${radiusKm.toInt()} km)।"
             }
 
             var subtotal = 0L
             val items = cart.items.map { cartItem ->
                 val productRef = shopRef.collection("products").document(cartItem.product.productId)
                 val snap = tx.get(productRef)
-                require(snap.exists()) { "Product no longer available" }
-                require(snap.getBoolean("isAvailable") ?: true) { "Product is not available" }
-                val stock = snap.getLong("stockQty") ?: snap.getLong("stock") ?: 0L
+                val displayName = snap.getString("nameHi")?.takeIf { it.isNotBlank() }
+                    ?: snap.getString("nameEn").orEmpty()
+                require(snap.exists()) { "एक सामान अब उपलब्ध नहीं है। कार्ट फिर से देखें।" }
+                require(snap.getBoolean("isAvailable") ?: snap.getBoolean("available") ?: true) {
+                    "$displayName अभी उपलब्ध नहीं है।"
+                }
+                val stock = (snap.numberField("stockQty") ?: snap.numberField("stock"))?.toLong() ?: 0L
                 require(stock >= cartItem.qty) {
-                    "Only $stock left in stock for ${snap.getString("nameEn").orEmpty()}"
+                    "$displayName का सिर्फ़ $stock स्टॉक बचा है।"
                 }
                 // Server price wins — never trust the cached cart price.
-                val pricePaise = snap.getLong("pricePaise") ?: 0L
+                // Number-coerced: a Double pricePaise must not become Rs 0.
+                val pricePaise = snap.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L
+                require(pricePaise > 0) { "$displayName की कीमत set नहीं है — ऑर्डर नहीं हो सकता।" }
                 tx.update(
                     productRef, mapOf(
                         "stockQty" to stock - cartItem.qty,
@@ -121,26 +142,26 @@ class ShopService {
                     pricePaise = pricePaise
                 )
             }
-            // Distance-based fee + distance minimum (no-loss model).
-            if (distanceKm != null) {
-                val minimum = DeliveryPolicy.minimumOrderPaise(distanceKm)
-                require(subtotal >= minimum) {
-                    "Is doori par kam se kam ${PriceFormat.formatPaise(minimum)} ka order chahiye"
-                }
+            val minimum = DeliveryPolicy.minimumOrderPaise(distanceKm)
+            require(subtotal >= minimum) {
+                "इस दूरी पर कम से कम ${PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
             }
             val deliveryFee = DeliveryPolicy.deliveryFeePaise(subtotal, distanceKm)
             val pickupOtp = generateOtp()
             val deliveryOtp = generateOtp()
+            val shopNameEn = shopSnap.getString("nameEn")?.takeIf { it.isNotBlank() } ?: shop.name
+            val shopNameHi = shopSnap.getString("nameHi")?.takeIf { it.isNotBlank() }
+                ?: shop.nameHi.takeIf { it.isNotBlank() } ?: shopNameEn
             val data = hashMapOf<String, Any>(
                 "shopId" to shop.shopId,
-                "shopName" to shop.name,
-                "shopNameEn" to shop.name,
-                "shopNameHi" to "",
+                "shopName" to shopNameEn,
+                "shopNameEn" to shopNameEn,
+                "shopNameHi" to shopNameHi,
                 "customerUid" to user.uid,
-                "customerName" to customerName,
-                "customerPhone" to customerPhone,
-                "customerAddress" to customerAddress,
-                "deliveryAddress" to customerAddress,
+                "customerName" to customerName.trim(),
+                "customerPhone" to phone,
+                "customerAddress" to customerAddress.trim(),
+                "deliveryAddress" to customerAddress.trim(),
                 "items" to items.map {
                     mapOf(
                         "productId" to it.productId,
@@ -158,22 +179,27 @@ class ShopService {
                 "status" to OrderStatus.PLACED.name,
                 "pickupOtp" to pickupOtp,
                 "deliveryOtp" to deliveryOtp,
-                "createdAt" to createdAt
+                // Round-3 talmel: rider pool query + poller freshness + rider map pin.
+                "riderId" to "",
+                "riderName" to "",
+                "deliveryLat" to deliveryLat,
+                "deliveryLng" to deliveryLng,
+                "deliveryDistanceKm" to distanceKm,
+                "createdAt" to createdAt,
+                "updatedAt" to createdAt
             )
-            // Service-area audit trail: how far the delivery point was.
-            if (distanceKm != null) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
-            PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp)
+            PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp, shopNameEn)
         }.await()
 
         return CustomerOrder(
             orderId = doc.id,
             shopId = shop.shopId,
-            shopName = shop.name,
+            shopName = placed.shopName,
             customerUid = user.uid,
-            customerName = customerName,
-            customerPhone = customerPhone,
-            customerAddress = customerAddress,
+            customerName = customerName.trim(),
+            customerPhone = phone,
+            customerAddress = customerAddress.trim(),
             itemsJson = placed.items.toItemsJson(),
             subtotalPaise = placed.subtotal,
             deliveryFeePaise = placed.deliveryFee,
@@ -182,6 +208,7 @@ class ShopService {
             status = OrderStatus.PLACED.name,
             pickupOtp = placed.pickupOtp,
             deliveryOtp = placed.deliveryOtp,
+            riderName = "",
             createdAt = createdAt
         )
     }
@@ -192,29 +219,35 @@ class ShopService {
         val subtotal: Long,
         val deliveryFee: Long,
         val pickupOtp: String,
-        val deliveryOtp: String
+        val deliveryOtp: String,
+        val shopName: String
     )
 
-    /** All orders of the signed-in customer, newest first. */
+    /**
+     * All orders of the signed-in customer, newest first. The query keeps ONLY
+     * the customerUid equality (provable under the rules) and sorts client-side,
+     * so no composite index is needed (X-6).
+     */
     suspend fun fetchMyOrders(): List<CustomerOrder> {
         val uid = auth.currentUser?.uid ?: return emptyList()
-        val snapshot = ordersCollection.whereEqualTo("customerUid", uid)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .get().await()
+        val snapshot = ordersCollection.whereEqualTo("customerUid", uid).get().await()
         return snapshot.documents.map { documentToOrder(it) }
+            .sortedByDescending { it.createdAt }
     }
 
     /**
-     * Changes an order's status. Firestore rules enforce who may do what:
-     * the shop owner may advance it; the customer may only cancel their own
-     * order (PLACED/ACCEPTED -> CANCELLED, status field only).
+     * Cancels an order: status field ONLY. The currently deployed rules allow
+     * exactly ["status"] for a customer cancel; the round-3 rules also allow
+     * updatedAt, but writing status-only keeps working under BOTH, so do not
+     * add updatedAt here until the round-3 rules are redeployed (and even
+     * then status-only stays valid).
      */
-    suspend fun updateOrderStatus(orderId: String, status: OrderStatus) {
+    suspend fun cancelOrder(orderId: String) {
         if (orderId.isBlank()) return
-        ordersCollection.document(orderId).update("status", status.name).await()
+        ordersCollection.document(orderId).update("status", OrderStatus.CANCELLED.name).await()
     }
 
-    /** Live updates for one order, so the customer sees status changes. */
+    /** Live updates for one order, so the customer sees status/OTP/rider changes. */
     fun orderFlow(orderId: String): Flow<CustomerOrder?> = callbackFlow {
         val registration = ordersCollection.document(orderId)
             .addSnapshotListener { snapshot, error ->
@@ -222,76 +255,92 @@ class ShopService {
                     close(error)
                     return@addSnapshotListener
                 }
-                trySend(snapshot?.let { documentToOrder(it) })
+                trySend(snapshot?.takeIf { it.exists() }?.let { documentToOrder(it) })
             }
         awaitClose { registration.remove() }
     }
 
-    private fun documentToShop(doc: DocumentSnapshot): Shop = Shop(
-        shopId = doc.id,
-        ownerUid = doc.getString("ownerUid").orEmpty(),
-name = doc.getString("nameEn") ?: doc.getString("name") ?: doc.getString("nameHi").orEmpty(),
-        ownerName = doc.getString("ownerName").orEmpty(),
-        ownerPhone = doc.getString("ownerPhone") ?: doc.getString("phone").orEmpty(),
-        area = doc.getString("area").orEmpty(),
-        address = doc.getString("address").orEmpty(),
-        category = doc.getString("category") ?: "General Store",
-        isOpen = doc.getBoolean("isOpen") ?: true,
-        // Service-area gate: registered GPS point + radius (vendor app).
-        shopLat = doc.getDouble("shopLat"),
-        shopLng = doc.getDouble("shopLng"),
-        deliveryRadiusKm = doc.getDouble("deliveryRadiusKm") ?: DeliveryPolicy.SERVICE_RADIUS_KM,
-        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
-    )
+    /** Number coercion: Firestore numbers may arrive as Long or Double. */
+    private fun DocumentSnapshot.numberField(name: String): Number? = get(name) as? Number
+
+    private fun documentToShop(doc: DocumentSnapshot): Shop {
+        val nameEn = doc.getString("nameEn")?.takeIf { it.isNotBlank() }
+        val nameHi = doc.getString("nameHi")?.takeIf { it.isNotBlank() }
+        return Shop(
+            shopId = doc.id,
+            ownerUid = doc.getString("ownerUid").orEmpty(),
+            name = nameEn ?: doc.getString("name")?.takeIf { it.isNotBlank() } ?: nameHi.orEmpty(),
+            nameHi = nameHi.orEmpty(),
+            ownerName = doc.getString("ownerName").orEmpty(),
+            ownerPhone = doc.getString("ownerPhone")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("phone").orEmpty(),
+            area = doc.getString("area").orEmpty(),
+            address = doc.getString("address").orEmpty(),
+            category = doc.getString("category")?.takeIf { it.isNotBlank() } ?: "General Store",
+            // Missing isOpen = closed.
+            isOpen = doc.getBoolean("isOpen") ?: false,
+            shopLat = doc.numberField("shopLat")?.toDouble(),
+            shopLng = doc.numberField("shopLng")?.toDouble(),
+            deliveryRadiusKm = DeliveryPolicy.effectiveRadiusKm(
+                doc.numberField("deliveryRadiusKm")?.toDouble()
+            ),
+            createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
+        )
+    }
 
     private fun documentToProduct(doc: DocumentSnapshot, shopId: String): ShopProduct = ShopProduct(
         productId = doc.id,
         shopId = shopId,
         nameEn = doc.getString("nameEn").orEmpty(),
         nameHi = doc.getString("nameHi").orEmpty(),
-        pricePaise = doc.getLong("pricePaise") ?: 0L,
+        pricePaise = doc.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L,
         unit = doc.getString("unit").orEmpty(),
-        stock = (doc.getLong("stockQty") ?: doc.getLong("stock") ?: 0L).toInt(),
+        stock = ((doc.numberField("stockQty") ?: doc.numberField("stock"))?.toLong() ?: 0L)
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         imageUrl = doc.getString("imageUrl").orEmpty(),
         available = doc.getBoolean("isAvailable") ?: doc.getBoolean("available") ?: true,
-        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+        createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
     )
 
     @Suppress("UNCHECKED_CAST")
     private fun documentToOrder(doc: DocumentSnapshot): CustomerOrder {
-        val rawItems = (doc.get("items") as? List<Map<String, Any>>).orEmpty()
-        val items = rawItems.map {
+        val rawItems = (doc.get("items") as? List<*>).orEmpty()
+        val items = rawItems.mapNotNull { raw ->
+            val map = raw as? Map<String, Any> ?: return@mapNotNull null
             // Canonical keys (CR-3): nameEn/nameHi/quantity/unit.
             // Legacy fallback: orders written before the fix used name/qty.
             OrderItem(
-                productId = it["productId"] as? String ?: "",
-                nameEn = (it["nameEn"] as? String).orEmpty()
-                    .ifBlank { it["name"] as? String ?: "" },
-                nameHi = it["nameHi"] as? String ?: "",
-                quantity = (it["quantity"] as? Number)?.toInt()
-                    ?: (it["qty"] as? Number)?.toInt() ?: 0,
-                unit = it["unit"] as? String ?: "",
-                pricePaise = (it["pricePaise"] as? Number)?.toLong() ?: 0L
+                productId = map["productId"] as? String ?: "",
+                nameEn = (map["nameEn"] as? String).orEmpty()
+                    .ifBlank { map["name"] as? String ?: "" },
+                nameHi = map["nameHi"] as? String ?: "",
+                quantity = (map["quantity"] as? Number)?.toInt()
+                    ?: (map["qty"] as? Number)?.toInt() ?: 0,
+                unit = map["unit"] as? String ?: "",
+                pricePaise = (map["pricePaise"] as? Number)?.toDouble()?.roundToLong() ?: 0L
             )
         }
         return CustomerOrder(
             orderId = doc.id,
             shopId = doc.getString("shopId").orEmpty(),
-            // Canonical header keys; fall back to the legacy single fields.
-            shopName = doc.getString("shopNameEn") ?: doc.getString("shopName").orEmpty(),
+            shopName = doc.getString("shopNameEn")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("shopName")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("shopNameHi").orEmpty(),
             customerUid = doc.getString("customerUid").orEmpty(),
             customerName = doc.getString("customerName").orEmpty(),
             customerPhone = doc.getString("customerPhone").orEmpty(),
-            customerAddress = doc.getString("deliveryAddress") ?: doc.getString("customerAddress").orEmpty(),
+            customerAddress = doc.getString("deliveryAddress")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("customerAddress").orEmpty(),
             itemsJson = items.toItemsJson(),
-            subtotalPaise = doc.getLong("subtotalPaise") ?: 0L,
-            deliveryFeePaise = doc.getLong("deliveryFeePaise") ?: 0L,
-            totalPaise = doc.getLong("totalPaise") ?: 0L,
+            subtotalPaise = doc.numberField("subtotalPaise")?.toDouble()?.roundToLong() ?: 0L,
+            deliveryFeePaise = doc.numberField("deliveryFeePaise")?.toDouble()?.roundToLong() ?: 0L,
+            totalPaise = doc.numberField("totalPaise")?.toDouble()?.roundToLong() ?: 0L,
             paymentMethod = doc.getString("paymentMethod") ?: "COD",
             status = doc.getString("status") ?: OrderStatus.PLACED.name,
             pickupOtp = doc.getString("pickupOtp").orEmpty(),
             deliveryOtp = doc.getString("deliveryOtp").orEmpty(),
-            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            riderName = doc.getString("riderName").orEmpty(),
+            createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
         )
     }
 }

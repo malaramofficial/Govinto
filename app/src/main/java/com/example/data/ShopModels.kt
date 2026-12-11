@@ -3,6 +3,7 @@ package com.example.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.security.SecureRandom
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,8 +70,17 @@ const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // Rs 499
 fun deliveryFeeFor(subtotalPaise: Long, distanceKm: Double? = null): Long =
     DeliveryPolicy.deliveryFeePaise(subtotalPaise, distanceKm)
 
-/** 4-digit OTP the customer shows at pickup / delivery. */
-fun generateOtp(): String = (1000..9999).random().toString()
+/** Max qty of one product per order — matches the firestore.rules stock-decrement cap (<=20/write). */
+const val MAX_QTY_PER_PRODUCT: Int = 20
+
+private val secureRandom = SecureRandom()
+
+/**
+ * 4-digit OTP the customer shows at pickup / delivery. The CUSTOMER app is
+ * the single OTP generator (round-3 talmel): vendor/rider must never
+ * regenerate these, or the customer's card goes stale.
+ */
+fun generateOtp(): String = (1000 + secureRandom.nextInt(9000)).toString()
 
 @Entity(tableName = "shops")
 data class Shop(
@@ -82,13 +92,14 @@ data class Shop(
     val area: String = "",
     val address: String = "",
     val category: String = "General Store",
-    val isOpen: Boolean = true,
+    val nameHi: String = "",
+    /** Missing isOpen in Firestore is treated as CLOSED (round-3) — never assume open. */
+    val isOpen: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     /**
      * Service-area gate: GPS point where the vendor registered this shop.
-     * Null for shops registered before the gate (e.g. the live shop) — the
-     * gate cannot judge distance for them until the vendor app saves a
-     * location, so orders are still allowed (legacy path).
+     * Null for shops registered before the gate — such shops are NOT
+     * orderable until the vendor app saves a location (round-3, no bypass).
      */
     val shopLat: Double? = null,
     val shopLng: Double? = null,
@@ -156,6 +167,8 @@ data class CustomerOrder(
     val pickupOtp: String = "",
     /** Shown to the customer: share with the rider at delivery. */
     val deliveryOtp: String = "",
+    /** Assigned rider's display name (written by rider accept); blank until then. */
+    val riderName: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val statusEnum: OrderStatus
@@ -180,23 +193,31 @@ data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()
     /** Adds to the cart; adding from a different shop starts a fresh cart for that shop. */
     fun add(product: ShopProduct, qty: Int = 1): Cart {
         require(qty > 0) { "Quantity must be positive" }
-        // Never let the cart hold more than the shop has in stock (CR-5).
-        val cappedQty = if (product.stock > 0) minOf(qty, product.stock) else qty
+        require(product.stock > 0) { "Product is out of stock" }
+        require(product.pricePaise > 0) { "Product price is not set" }
+        // Cap at stock AND at MAX_QTY_PER_PRODUCT (rules decrement cap, R3-03):
+        // qty 21+ would fail the whole placeOrder transaction.
+        val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+        val cappedQty = minOf(qty, cap)
         if (shopId.isNotBlank() && shopId != product.shopId) return Cart(product.shopId, listOf(CartItem(product, cappedQty)))
         val existing = items.find { it.product.productId == product.productId }
         val updated = if (existing == null) {
             items + CartItem(product, cappedQty)
         } else {
-            val newQty = existing.qty + cappedQty
-            val cappedTotal = if (product.stock > 0) minOf(newQty, product.stock) else newQty
-            items.map { if (it.product.productId == product.productId) it.copy(qty = cappedTotal) else it }
+            val cappedTotal = minOf(existing.qty + cappedQty, cap)
+            items.map { if (it.product.productId == product.productId) it.copy(product = product, qty = cappedTotal) else it }
         }
         return Cart(product.shopId, updated)
     }
 
     fun setQty(productId: String, qty: Int): Cart {
         if (qty <= 0) return remove(productId)
-        return copy(items = items.map { if (it.product.productId == productId) it.copy(qty = qty) else it })
+        return copy(items = items.map {
+            if (it.product.productId == productId) {
+                val cap = if (it.product.stock > 0) minOf(it.product.stock, MAX_QTY_PER_PRODUCT) else MAX_QTY_PER_PRODUCT
+                it.copy(qty = minOf(qty, cap))
+            } else it
+        })
     }
 
     fun remove(productId: String): Cart =

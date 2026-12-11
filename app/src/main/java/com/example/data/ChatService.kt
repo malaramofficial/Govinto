@@ -3,6 +3,7 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -31,10 +32,13 @@ class ChatService {
     fun roomId(listingCloudId: String, buyerUid: String): String = "${listingCloudId}__${buyerUid}"
 
     /**
-     * Creates (or replaces, with identical fields) the room document and returns
-     * its id. The caller must be the buyer, never the owner of the listing.
-     * No read-then-write: a get() on a not-yet-existing room would be denied
-     * by the security rules, so the room is written directly.
+     * Creates the room document (merge-set, so re-opening never wipes other
+     * fields or resets createdAt — M-9) and returns its id. The caller must
+     * be the buyer, never the owner of the listing. No read-then-write: a
+     * get() on a not-yet-existing room would be denied by the security
+     * rules, so the room is written directly. createdAt is deliberately not
+     * in the merge payload (it would be overwritten on every open); new
+     * rooms carry lastOpenedAt instead and nothing reads chat createdAt.
      */
     suspend fun ensureRoom(listing: Listing): String {
         val user = auth.currentUser ?: error("Google login required")
@@ -49,8 +53,9 @@ class ChatService {
                 "listingCloudId" to listing.cloudId,
                 "listingTitleEn" to listing.titleEn,
                 "listingTitleHi" to listing.titleHi,
-                "createdAt" to System.currentTimeMillis()
-            )
+                "lastOpenedAt" to System.currentTimeMillis()
+            ),
+            SetOptions.merge()
         ).await()
         return id
     }

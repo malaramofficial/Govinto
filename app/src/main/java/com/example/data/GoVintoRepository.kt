@@ -1,15 +1,33 @@
 package com.example.data
 
+import androidx.room.withTransaction
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 
 class GoVintoRepository(
     private val dao: GoVintoDao,
+    private val database: AppDatabase? = null,
     private val firebase: FirebaseListingService = FirebaseListingService(),
     private val chat: ChatService = ChatService(),
     private val shops: ShopService = ShopService()
 ) {
+    /** Runs [block] in one Room transaction when the database handle is available. */
+    private suspend fun <T> inTransaction(block: suspend () -> T): T =
+        if (database != null) database.withTransaction { block() } else block()
+
+    /**
+     * Clears every per-account Room row (orders incl. OTPs/PII, cached chat).
+     * Public catalogue (shops/products) stays. Called on sign-out and when a
+     * different account signs in on this phone (M-3 privacy).
+     */
+    suspend fun clearAccountData() {
+        inTransaction {
+            dao.deleteAllOrders()
+            dao.deleteAllChatMessages()
+        }
+    }
     val userSession: Flow<UserSession?> = dao.getUserSession()
     val allListings: Flow<List<Listing>> = dao.getAllListings()
 
@@ -85,22 +103,37 @@ class GoVintoRepository(
     // ---- Shop ordering ----
 
     val allShops: Flow<List<Shop>> = dao.getAllShops()
-    val allOrders: Flow<List<CustomerOrder>> = dao.getAllOrders()
+
+    /** Orders of one account only; blank uid (signed out) = no orders, never another account's. */
+    fun ordersForUser(uid: String): Flow<List<CustomerOrder>> =
+        if (uid.isBlank()) flowOf(emptyList()) else dao.getOrdersForUser(uid)
 
     fun getProductsForShop(shopId: String): Flow<List<ShopProduct>> = dao.getProductsForShop(shopId)
 
-    /** Syncs the shop list from Firestore into Room. Returns how many shops were found. */
+    /**
+     * Syncs the shop list from Firestore into Room, replace-all in one
+     * transaction: a shop deleted/renamed on the server disappears locally
+     * too (R3-08). On fetch failure nothing is touched — last-good data
+     * stays and the caller shows the error.
+     */
     suspend fun syncShopsFromCloud(): Int {
         val cloudShops = shops.fetchShops()
-        dao.insertAllShops(cloudShops)
+        inTransaction {
+            dao.deleteAllShops()
+            if (cloudShops.isEmpty()) dao.deleteAllProducts()
+            else dao.deleteProductsOfMissingShops(cloudShops.map { it.shopId })
+            dao.insertAllShops(cloudShops)
+        }
         return cloudShops.size
     }
 
-    /** Syncs one shop's catalogue from Firestore into Room. Returns how many products were found. */
+    /** Syncs one shop's catalogue, delete+insert atomically. Returns how many products were found. */
     suspend fun syncProductsFromCloud(shopId: String): Int {
         val products = shops.fetchProducts(shopId)
-        dao.deleteProductsForShop(shopId)
-        dao.insertAllProducts(products)
+        inTransaction {
+            dao.deleteProductsForShop(shopId)
+            dao.insertAllProducts(products)
+        }
         return products.size
     }
 
@@ -120,11 +153,18 @@ class GoVintoRepository(
         return order
     }
 
-    /** Syncs the signed-in customer's orders from Firestore into Room. */
+    /**
+     * Syncs the signed-in customer's orders into Room, replace-all for THIS
+     * uid in one transaction (stale/other-account rows cannot linger). On
+     * fetch failure last-good orders stay and the caller shows the error.
+     */
     suspend fun syncMyOrdersFromCloud(): Int {
-        if (FirebaseAuth.getInstance().currentUser == null) return 0
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return 0
         val orders = shops.fetchMyOrders()
-        dao.insertAllOrders(orders)
+        inTransaction {
+            dao.deleteOrdersForUser(uid)
+            dao.insertAllOrders(orders)
+        }
         return orders.size
     }
 
@@ -133,15 +173,22 @@ class GoVintoRepository(
      * already out for delivery, can no longer be cancelled by the customer). */
     suspend fun cancelOrder(order: CustomerOrder) {
         require(order.statusEnum == OrderStatus.PLACED || order.statusEnum == OrderStatus.ACCEPTED) {
-            "This order can no longer be cancelled"
+            "यह ऑर्डर अब रद्द नहीं हो सकता (पैक होने के बाद रद्द नहीं होता)।"
         }
-        shops.updateOrderStatus(order.orderId, OrderStatus.CANCELLED)
+        // Status-only write: valid under both deployed and round-3 rules.
+        shops.cancelOrder(order.orderId)
         dao.insertOrder(order.copy(status = OrderStatus.CANCELLED.name))
     }
 
-    /** Live Firestore updates for one order; every emission is also cached in Room. */
+    /**
+     * Live Firestore updates for one order; every emission is cached in Room
+     * (only when it still belongs to the signed-in account).
+     */
     fun orderUpdatesFlow(orderId: String): Flow<CustomerOrder?> =
         shops.orderFlow(orderId).onEach { order ->
-            if (order != null) dao.insertOrder(order)
+            val uid = FirebaseAuth.getInstance().currentUser?.uid
+            if (order != null && uid != null && order.customerUid == uid) {
+                dao.insertOrder(order)
+            }
         }
 }

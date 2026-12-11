@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,9 +36,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
@@ -71,11 +73,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,41 +90,48 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.TextUnit
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.AppDatabase
 import com.example.data.CustomerOrder
-import com.example.R
+import com.example.data.DeliveryPolicy
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.LocationHelper
+import com.example.data.MAX_QTY_PER_PRODUCT
 import com.example.data.OrderStatus
 import com.example.data.PriceFormat
 import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.canonicalCategory
+import com.example.ui.theme.GoVintoBackground
+import com.example.ui.theme.GoVintoBg
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
+import com.example.ui.theme.TrueWhite
 import com.example.ui.theme.TrustBlue100
 import com.example.ui.theme.TrustBlue500
 import com.example.ui.theme.TrustBlue700
-import com.example.ui.theme.GoVintoBackground
-import com.example.ui.theme.GoVintoBg
-import com.example.ui.theme.TrueWhite
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun ReadyAppContent(application: android.app.Application) {
+fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int = 0) {
     val db = remember { AppDatabase.getDatabase(application) }
-    val repository = remember { GoVintoRepository(db.goVintoDao()) }
+    val repository = remember { GoVintoRepository(db.goVintoDao(), db) }
     val vm: ReadyMarketplaceViewModel = viewModel(factory = ReadyMarketplaceViewModelFactory(application, repository))
     val session by vm.userSession.collectAsState()
+    // Notification tap (FCM) opens the Orders tab.
+    LaunchedEffect(openOrdersSignal, session.isLoggedIn) {
+        if (openOrdersSignal > 0 && session.isLoggedIn) vm.setScreen("orders")
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
             session.selectedLanguage.isBlank() -> ReadyLanguageScreen(vm)
@@ -189,13 +199,24 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     val chatId by vm.chatId.collectAsState()
     val pendingProduct by vm.pendingCartProduct.collectAsState()
     val hi = session.selectedLanguage == "hi"
-    // MJ-2: system back walks back one step (chat -> list, checkout -> shop,
-    // shop -> home) instead of exiting the app.
-    BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null) {
+    // Customer FCM: ask for notification permission once inside the app.
+    val context = LocalContext.current
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    // MJ-2/R3-13: system back walks back one step (chat -> list, checkout ->
+    // shop, shop -> home, other tabs -> home) instead of exiting the app.
+    BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null || screen != "home") {
         when {
             chatId != null -> vm.closeChat()
             checkoutOpen -> vm.closeCheckout()
             selectedShop != null -> vm.closeShop()
+            screen != "home" -> vm.setScreen("home")
         }
     }
     // MJ-4: adding from a second shop asks before wiping the first cart.
@@ -267,27 +288,74 @@ private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val context = LocalContext.current
     val location by vm.deliveryLocation.collectAsState()
     var status by remember { mutableStateOf("") }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) {
-            status = if (hi) "Location की permission नहीं मिली — Settings से location on करें।" else "Location permission denied — turn it on in Settings."
-            return@rememberLauncherForActivityResult
+    var fetching by remember { mutableStateOf(false) }
+
+    fun acceptFound() {
+        // Approximate (coarse-only) permission is enough for the 8 km gate.
+        val last = LocationHelper.lastKnownLocation(context)
+        if (last != null && last.isFresh()) {
+            vm.setDeliveryLocation(last)
+            status = if (last.isApproximate) {
+                if (hi) "अंदाज़न location set है — सही fee के लिए precise location भी दे सकते हैं।"
+                else "Approximate location set — precise location gives the exact fee."
+            } else ""
+            return
         }
-        val found = LocationHelper.lastKnownLocation(context)
-        if (found == null) {
-            status = if (hi) "Location नहीं मिली — GPS on करके फिर कोशिश करें।" else "Location not found — turn on GPS and try again."
+        // Stale/missing fix: request one fresh update with a timeout.
+        fetching = true
+        status = if (hi) "Location ढूँढ रहे हैं…" else "Finding your location…"
+        LocationHelper.requestFreshLocation(context) { fresh ->
+            fetching = false
+            when {
+                fresh != null -> {
+                    vm.setDeliveryLocation(fresh)
+                    status = ""
+                }
+                last != null && last.ageMs() <= LocationHelper.FALLBACK_FIX_AGE_MS -> {
+                    vm.setDeliveryLocation(last)
+                    status = if (hi) "Location पुरानी है — 'बदलें' दबाकर refresh करें, वरना fee/दूरी ग़लत हो सकती है।"
+                    else "Location is old — tap Change to refresh, or the fee/distance may be wrong."
+                }
+                else -> {
+                    status = if (hi) "Location नहीं मिली — GPS on करके फिर कोशिश करें।"
+                    else "Location not found — turn on GPS and try again."
+                }
+            }
+        }
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            LocationHelper.hasAnyPermission(context)
+        if (!granted) {
+            status = if (hi) "Location की permission नहीं मिली — ऑर्डर के लिए location ज़रूरी है। Settings से location on करके फिर कोशिश करें।"
+            else "Location permission denied — location is required to order. Turn it on in Settings and retry."
         } else {
-            vm.setDeliveryLocation(found)
-            status = ""
+            acceptFound()
         }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
             if (location != null) if (hi) "📍 Location set है" else "📍 Location set"
-            else if (hi) "📍 अपनी location set करें — सही delivery fee और पास की दुकानें दिखेंगी" else "📍 Set your location — see the right delivery fee and nearby shops",
+            else if (hi) "📍 अपनी location set करें — ऑर्डर और सही delivery fee के लिए ज़रूरी है" else "📍 Set your location — required to order and for the right delivery fee",
             color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
         )
-        OutlinedButton(onClick = { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }) {
-            Text(if (location != null) if (hi) "बदलें" else "Change" else if (hi) "मेरी location" else "My location", fontSize = 12.sp)
+        OutlinedButton(
+            onClick = {
+                if (LocationHelper.hasAnyPermission(context)) acceptFound()
+                else launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+            enabled = !fetching
+        ) {
+            Text(
+                when {
+                    fetching -> if (hi) "ढूँढ रहे हैं…" else "Finding…"
+                    location != null -> if (hi) "बदलें / Refresh" else "Change / Refresh"
+                    else -> if (hi) "मेरी location" else "My location"
+                },
+                fontSize = 12.sp
+            )
         }
     }
     if (status.isNotBlank()) {
@@ -335,7 +403,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
 @Composable private fun ReadyShopCard(shop: Shop, hi: Boolean, distanceKm: Double? = null, onOpen: () -> Unit) {
     // Service-area gate: an out-of-range shop stays visible (never silently
     // hidden) but is badged so the customer knows delivery is not available.
-    val outOfRange = distanceKm != null && distanceKm > shop.deliveryRadiusKm
+    val outOfRange = distanceKm != null && distanceKm > DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(shopCategoryEmoji(shop.category), fontSize = 30.sp) }
@@ -371,6 +439,9 @@ private fun displayProductName(item: ShopProduct, hi: Boolean) = if (hi && item.
 private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean) {
     val products by vm.shopProducts.collectAsState()
     val cart by vm.cart.collectAsState()
+    val cartMessage by vm.cartMessage.collectAsState()
+    val syncError by vm.syncError.collectAsState()
+    val deliveryLocation by vm.deliveryLocation.collectAsState()
     val cartQtyByProduct = cart.items.associate { it.product.productId to it.qty }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -384,23 +455,25 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 color = if (shop.isOpen) TrustBlue700 else Slate600, fontWeight = FontWeight.Bold, fontSize = 12.sp
             )
         }
-        if (!shop.isOpen) {
-            // CR-5: a closed shop can be browsed but not ordered from.
+        // One clear reason when ordering is impossible (closed / no shop GPS /
+        // no customer location / out of range) — browsing always works.
+        val distanceKm = vm.distanceToShop(shop)
+        val blockReason = vm.shopOrderBlockReason(shop)
+        if (blockReason != null) {
             Text(
-                if (hi) "दुकान अभी बंद है — सामान देख सकते हैं, ऑर्डर नहीं होगा।" else "This shop is closed right now — you can browse, but cannot order.",
+                blockReason,
                 color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
             )
         }
-        // Service-area gate: an out-of-range shop can be browsed but not ordered from.
-        val distanceKm = vm.distanceToShop(shop)
-        if (distanceKm != null && distanceKm > shop.deliveryRadiusKm) {
-            Text(
-                if (hi) "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distanceKm)} km दूर है (limit ${shop.deliveryRadiusKm.toInt()} km)। सामान देख सकते हैं, ऑर्डर नहीं होगा।"
-                else "Govinto does not serve your area yet — ${"%.1f".format(distanceKm)} km from this shop (limit ${shop.deliveryRadiusKm.toInt()} km). You can browse, but cannot order.",
-                color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
-            )
+        if (deliveryLocation == null) LocationCaptureButton(vm, hi)
+        if (syncError.isNotBlank()) {
+            Text(syncError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+        if (cartMessage.isNotBlank()) {
+            Text(cartMessage, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
         }
         if (products.isEmpty()) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -412,7 +485,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                 items(products) { product ->
                     val qty = cartQtyByProduct[product.productId] ?: 0
-                    ReadyProductRow(product, qty, hi,
+                    ReadyProductRow(product, qty, hi, blockReason = vm.productBlockReason(product), displayReason = vm.productBlockReason(product, includeShopReason = false),
                         onAdd = { vm.addToCart(product) },
                         onMore = { vm.setCartQty(product.productId, qty + 1) },
                         onLess = { vm.setCartQty(product.productId, qty - 1) })
@@ -438,8 +511,10 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     }
 }
 
-@Composable private fun ReadyProductRow(product: ShopProduct, qty: Int, hi: Boolean, onAdd: () -> Unit, onMore: () -> Unit, onLess: () -> Unit) {
+@Composable private fun ReadyProductRow(product: ShopProduct, qty: Int, hi: Boolean, blockReason: String?, displayReason: String?, onAdd: () -> Unit, onMore: () -> Unit, onLess: () -> Unit) {
     val outOfStock = !product.available || product.stock <= 0
+    val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+    val atCap = qty >= cap && cap > 0
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
@@ -449,17 +524,23 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 Text(displayProductName(product, hi), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (product.unit.isNotBlank()) Text(product.unit, color = Slate600, fontSize = 12.sp)
                 Text(PriceFormat.formatPaise(product.pricePaise), color = TrustBlue700, fontSize = 16.sp, fontWeight = FontWeight.Black)
-                if (outOfStock) Text(if (hi) "स्टॉक में नहीं" else "Out of stock", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (displayReason != null) {
+                    Text(displayReason, color = MaterialTheme.colorScheme.error, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                } else if (!outOfStock && product.stock <= 5) {
+                    Text(if (hi) "सिर्फ़ ${product.stock} बचे हैं" else "Only ${product.stock} left", color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            if (outOfStock) {
+            if (outOfStock || product.pricePaise <= 0) {
                 Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 11.sp)
             } else if (qty == 0) {
-                OutlinedButton(onClick = onAdd) { Text(if (hi) "जोड़ें" else "Add") }
+                OutlinedButton(onClick = onAdd, enabled = blockReason == null) { Text(if (hi) "जोड़ें" else "Add") }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onLess) { Icon(Icons.Default.Remove, null, tint = TrustBlue700) }
                     Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    IconButton(onClick = onMore) { Icon(Icons.Default.Add, null, tint = TrustBlue700) }
+                    IconButton(onClick = onMore, enabled = blockReason == null && !atCap) {
+                        Icon(Icons.Default.Add, null, tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
+                    }
                 }
             }
         }
@@ -479,7 +560,9 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     // Service-area gate: distance-based fee/minimum for this shop + cart.
     val distanceKm = vm.distanceToShop(shop)
     val quote = vm.deliveryQuote()
-    val outOfRange = quote?.outOfRange == true
+    val effectiveRadius = vm.effectiveRadiusKm(shop)
+    val outOfRange = distanceKm != null && distanceKm > effectiveRadius
+    val blockReason = vm.shopOrderBlockReason(shop)
     val serviceUnavailable by vm.serviceUnavailable.collectAsState()
     val notifyRequested by vm.notifyMeRequested.collectAsState()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
@@ -490,9 +573,9 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         Text(shop.name, color = Slate600, fontWeight = FontWeight.Bold)
         LocationCaptureButton(vm, hi)
         if (distanceKm != null) {
-            Text(if (hi) "दुकान से ${"%.1f".format(distanceKm)} km दूर • Delivery ${shop.deliveryRadiusKm.toInt()} km तक" else "${"%.1f".format(distanceKm)} km from this shop • Delivery within ${shop.deliveryRadiusKm.toInt()} km", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        } else if (shop.shopLat == null) {
-            Text(if (hi) "दुकान की location अभी set नहीं है — ऑर्डर फिर भी होगा" else "This shop has not set its location yet — you can still order", color = Slate600, fontSize = 12.sp)
+            Text(if (hi) "दुकान से ${"%.1f".format(distanceKm)} km दूर • Delivery ${effectiveRadius.toInt()} km तक" else "${"%.1f".format(distanceKm)} km from this shop • Delivery within ${effectiveRadius.toInt()} km", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        } else if (shop.shopLat == null || shop.shopLng == null) {
+            Text(if (hi) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(14.dp))
         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
@@ -530,7 +613,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         Spacer(Modifier.height(14.dp))
         OutlinedTextField(value = name, onValueChange = { vm.checkoutName.value = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "आपका नाम" else "Your name") }, singleLine = true, enabled = !placing)
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(value = phone, onValueChange = { vm.checkoutPhone.value = it.filter { ch -> ch.isDigit() }.take(10) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "मोबाइल नंबर (10 अंक)" else "Mobile number (10 digits)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, enabled = !placing)
+        OutlinedTextField(value = phone, onValueChange = { vm.checkoutPhone.value = it.filter { ch -> ch.isDigit() }.take(12) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "मोबाइल नंबर (10 अंक)" else "Mobile number (10 digits)") }, supportingText = { Text(if (hi) "+91 के साथ भी लिख सकते हैं" else "You may include +91") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, enabled = !placing)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(110.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
         Spacer(Modifier.height(14.dp))
@@ -548,7 +631,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                 Column(Modifier.padding(14.dp)) {
                     Text(if (hi) "Govinto अभी आपके area में नहीं है" else "Govinto does not serve your area yet", fontWeight = FontWeight.Black, fontSize = 16.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text(if (hi) "यह दुकान आपके यहाँ ${shop.deliveryRadiusKm.toInt()} km के अंदर delivery नहीं करती। जैसे ही Govinto आपके area में आएगा, आपको बता दिया जाएगा।" else "This shop does not deliver within ${shop.deliveryRadiusKm.toInt()} km of you. We will let you know as soon as Govinto reaches your area.", fontSize = 12.sp, color = Slate600)
+                    Text(if (hi) "यह दुकान आपके यहाँ ${effectiveRadius.toInt()} km के अंदर delivery नहीं करती। जैसे ही Govinto आपके area में आएगा, आपको बता दिया जाएगा।" else "This shop does not deliver within ${effectiveRadius.toInt()} km of you. We will let you know as soon as Govinto reaches your area.", fontSize = 12.sp, color = Slate600)
                     Spacer(Modifier.height(10.dp))
                     if (notifyRequested) {
                         Text(if (hi) "✓ Noted — Govinto आपके area में आते ही आपको सूचित किया जाएगा।" else "✓ Noted — we will let you know when Govinto reaches your area.", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -559,8 +642,12 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             }
         }
         Spacer(Modifier.height(14.dp))
-        val belowMinimum = quote != null && cart.subtotalPaise() < quote.minimumOrderPaise
-        Button(onClick = { vm.placeOrder() }, enabled = !placing && !outOfRange && !belowMinimum, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+        val belowMinimum = quote != null && distanceKm != null && cart.subtotalPaise() < quote.minimumOrderPaise
+        if (blockReason != null) {
+            Text(blockReason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(onClick = { vm.placeOrder() }, enabled = !placing && !outOfRange && !belowMinimum && blockReason == null, modifier = Modifier.fillMaxWidth().height(54.dp)) {
             if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
             else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
         }
@@ -624,6 +711,9 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 Text(PriceFormat.formatPaise(order.totalPaise), fontWeight = FontWeight.Black, color = TrustBlue700, fontSize = 16.sp)
             }
             Text("#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)} • ${if (order.paymentMethod == "UPI") "UPI" else if (hi) "नकद (COD)" else "Cash (COD)"}", color = Slate600, fontSize = 11.sp)
+            if (order.riderName.isNotBlank() && !status.isTerminal) {
+                Text(if (hi) "🛵 राइडर: ${order.riderName}" else "🛵 Rider: ${order.riderName}", color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
             Spacer(Modifier.height(8.dp))
             order.items.forEach { item ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

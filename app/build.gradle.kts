@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.govinto.ufwzqd"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
         // never from hardcoded source. The defaults below keep existing builds
@@ -26,14 +26,31 @@ android {
         buildConfigField("String", "CLOUDINARY_CLOUD_NAME", "\"$cloudinaryCloudName\"")
         buildConfigField("String", "CLOUDINARY_UPLOAD_PRESET", "\"$cloudinaryUploadPreset\"")
     }
-    // Release signing only applies when the upload keystore exists. CI creates it
-    // from the KEYSTORE_FILE secret (see .github/workflows/main.yml). On a fresh
-    // checkout without the keystore, a local release build falls back to the
-    // debug key instead of failing, so `./gradlew assembleRelease` always runs.
+    // Release signing (round-3, R3-11): in CI a release build MUST fail loudly
+    // when the keystore/passwords are missing — silently debug-signing a
+    // "release" APK ships something Play rejects and users cannot update over.
+    // Locally (no CI env) the debug fallback keeps `./gradlew assembleRelease`
+    // working on a fresh checkout.
     val releaseKeystoreFile = file("${rootDir}/my-upload-key.jks")
+    val isCi = System.getenv("CI") == "true" || System.getenv("GITHUB_ACTIONS") == "true"
+    val releaseSigningReady = releaseKeystoreFile.exists() &&
+        !System.getenv("STORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("KEY_PASSWORD").isNullOrBlank()
+    if (isCi && !releaseSigningReady) {
+        gradle.taskGraph.whenReady {
+            val wantsRelease = allTasks.any { it.name.contains("release", ignoreCase = true) }
+            if (wantsRelease) {
+                throw GradleException(
+                    "Release signing is not configured in CI: my-upload-key.jks and " +
+                        "STORE_PASSWORD/KEY_PASSWORD env must be present. Refusing to " +
+                        "produce a debug-signed release build."
+                )
+            }
+        }
+    }
     signingConfigs {
         create("release") {
-            if (releaseKeystoreFile.exists()) {
+            if (releaseSigningReady) {
                 storeFile = releaseKeystoreFile
                 storePassword = System.getenv("STORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
@@ -48,7 +65,7 @@ android {
             // with minify passes on a device/CI.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (releaseKeystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            signingConfig = if (releaseSigningReady) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -84,6 +101,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    implementation(libs.firebase.messaging)
     implementation(libs.okhttp)
     implementation(libs.play.services.auth)
     implementation("androidx.credentials:credentials:1.3.0")

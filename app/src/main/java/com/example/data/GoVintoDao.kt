@@ -70,8 +70,27 @@ interface GoVintoDao {
     @Query("DELETE FROM shop_products WHERE shopId = :shopId")
     suspend fun deleteProductsForShop(shopId: String)
 
-    @Query("SELECT * FROM customer_orders ORDER BY createdAt DESC")
-    fun getAllOrders(): Flow<List<CustomerOrder>>
+    /** Orders are uid-scoped: a second account on this phone must never see the first account's orders/OTPs. */
+    @Query("SELECT * FROM customer_orders WHERE customerUid = :uid ORDER BY createdAt DESC")
+    fun getOrdersForUser(uid: String): Flow<List<CustomerOrder>>
+
+    @Query("DELETE FROM customer_orders")
+    suspend fun deleteAllOrders()
+
+    @Query("DELETE FROM customer_orders WHERE customerUid = :uid")
+    suspend fun deleteOrdersForUser(uid: String)
+
+    @Query("DELETE FROM shops")
+    suspend fun deleteAllShops()
+
+    @Query("DELETE FROM shop_products WHERE shopId NOT IN (:shopIds)")
+    suspend fun deleteProductsOfMissingShops(shopIds: List<String>)
+
+    @Query("DELETE FROM shop_products")
+    suspend fun deleteAllProducts()
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun deleteAllChatMessages()
 
     @Query("SELECT * FROM customer_orders WHERE orderId = :orderId LIMIT 1")
     fun getOrderById(orderId: String): Flow<CustomerOrder?>
