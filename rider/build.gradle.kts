@@ -72,6 +72,15 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.messaging)
+    // Google Sign-In (same as the vendor app): Credential Manager +
+    // Google ID token -> Firebase credential. Phone+OTP login was
+    // removed 2026-12-11 — Firebase Phone Auth needs a billing account
+    // (Blaze) since Sept 2024 and this project is on Spark.
+    implementation(libs.play.services.auth)
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     // lintVitalRelease (release builds only) fails without this:
     // MainActivity uses registerForActivityResult, which needs Fragment
     // >= 1.3.0. The rider module's other deps resolve an older Fragment

@@ -14,8 +14,11 @@ Third app in the Govinto repo (same repo, same Firebase project
 
 No vendor assignment. The rider opens the app and takes orders himself:
 
-1. **Login** — phone number + OTP (Firebase Phone Auth). First login asks
-   for the rider's name, which is saved on `riders/{uid}`.
+1. **Login** — Google Sign-In (Firebase Auth, same as the vendor app).
+   First login takes the rider's name from the Google account when it
+   has one, otherwise it asks for a name; the name is saved on
+   `riders/{uid}`. Google gives no phone number, so a new rider's phone
+   is empty until they add it from Profile.
 2. **Naye Orders** — live list of PACKED orders with no rider yet, newest
    first. Tap one to see shop, customer, items, total and address.
 3. **Accept** — first come, first served (a Firestore transaction refuses
@@ -59,12 +62,13 @@ No vendor assignment. The rider opens the app and takes orders himself:
    the file in the repo is a PLACEHOLDER (fake api key / app id) that only
    lets CI compile. Firebase Auth/Firestore/FCM will NOT work on a device
    until the real file is in place.
-2. **Authentication → Sign-in method → Phone → Enable.** Phone+OTP login
-   needs the Phone provider on (the vendor app uses Google Sign-In, so
-   this may never have been enabled).
-3. **Add the debug SHA-1** (and later the release SHA-1) for the rider
-   app in the Firebase console, otherwise Phone Auth falls back to a
-   web reCAPTCHA flow on device.
+2. **Authentication → Sign-in method → Google → Enable** (Phone Auth is
+   NOT used — it needs a billing account / Blaze plan since Sept 2024 and
+   this project is on Spark, so phone+OTP login was removed 2026-12-11).
+3. **Add the release SHA-1** (and the debug SHA-1 for local builds) for
+   the rider app in the Firebase console, otherwise Google Sign-In fails
+   with a "developer error" — the signed release SHA-1 is already
+   registered, so the release APK is the one to test sign-in on.
 4. Deploy `firestore.rules` from this branch (see above).
 5. **Release signing**: Rider CI builds the debug APK only. A release
    needs its OWN upload keystore for this applicationId — do not reuse

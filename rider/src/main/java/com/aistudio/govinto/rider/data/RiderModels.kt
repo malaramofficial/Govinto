@@ -78,9 +78,12 @@ data class RiderOrder(
 
 /**
  * Rider profile. Firestore collection "riders", document id == Firebase uid.
- * Created once after phone-OTP login (name step); the rider edits name and
- * online status afterwards. fcmToken is written by RiderMessagingService so
- * a future sender can push new-order alerts to this device.
+ * Created once after Google Sign-In — the name comes from the Google
+ * account when it has one, otherwise the rider is asked for a name.
+ * "phone" is empty for Google logins (Google gives no phone number) and
+ * can be added later from Profile. fcmToken is written by
+ * RiderMessagingService so a future sender can push new-order alerts to
+ * this device.
  */
 data class RiderProfile(
     val uid: String = "",

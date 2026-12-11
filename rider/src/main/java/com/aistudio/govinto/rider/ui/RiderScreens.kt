@@ -65,7 +65,7 @@ fun RiderApp(viewModel: RiderViewModel = viewModel()) {
     Column(Modifier.fillMaxSize()) {
         BrandHeader()
         when (step) {
-            AuthStep.PHONE, AuthStep.OTP_SENT -> LoginScreen(viewModel, step)
+            AuthStep.LOGIN -> LoginScreen(viewModel)
             AuthStep.REGISTER_NAME -> RegisterScreen(viewModel)
             AuthStep.SIGNED_IN -> HomeScreen(viewModel)
         }
@@ -103,45 +103,23 @@ private fun BrandHeader() {
 }
 
 @Composable
-private fun LoginScreen(viewModel: RiderViewModel, step: AuthStep) {
+private fun LoginScreen(viewModel: RiderViewModel) {
     val context = LocalContext.current
-    var phone by remember { mutableStateOf("") }
-    var otp by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Rider Login", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Apna mobile number daalein — OTP se login hoga.")
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(10) },
-            label = { Text("Mobile number") },
-            prefix = { Text("+91 ") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Text("Apne Google account se login karein — OTP ki zaroorat nahi.")
         Button(
             onClick = {
                 val activity = context as? Activity ?: return@Button
-                viewModel.sendOtp(activity, phone)
+                viewModel.signInWithGoogle(activity)
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
-        ) { Text(if (step == AuthStep.OTP_SENT) "OTP dobara bhejein" else "OTP bhejein") }
-        if (step == AuthStep.OTP_SENT) {
-            OutlinedTextField(
-                value = otp,
-                onValueChange = { otp = it.filter { ch -> ch.isDigit() }.take(6) },
-                label = { Text("6 digit ka OTP") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = { viewModel.verifyOtp(otp) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-            ) { Text("Login karein") }
-        }
+        ) { Text("Google se login karein") }
+        Text(
+            "Aapka naam Google account se liya jayega. Mobile number login me nahi milta — use Profile se baad me jod sakte hain.",
+            fontSize = 13.sp
+        )
     }
 }
 
@@ -352,10 +330,31 @@ private fun EarningsScreen(viewModel: RiderViewModel) {
 @Composable
 private fun ProfileScreen(viewModel: RiderViewModel) {
     val profile by viewModel.profile.collectAsState()
+    var phone by remember(profile?.phone) { mutableStateOf(profile?.phone ?: "") }
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Profile", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("Naam: ${profile?.name ?: ""}")
-        Text("Mobile: ${profile?.phone ?: ""}")
+        // Google Sign-In carries no phone number, so a new rider's phone
+        // is empty until they add it here. Nothing blocks on it.
+        if (profile?.phone.isNullOrBlank()) {
+            Text("Mobile: abhi nahi joda gaya — neeche se jod sakte hain.")
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(10) },
+                label = { Text("Mobile number") },
+                prefix = { Text("+91 ") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = { viewModel.updatePhone(phone) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Mobile jodein") }
+        } else {
+            Text("Mobile: ${profile?.phone}")
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Online", modifier = Modifier.weight(1f))
             Switch(

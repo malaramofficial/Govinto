@@ -9,23 +9,20 @@ import com.aistudio.govinto.rider.data.RiderOrder
 import com.aistudio.govinto.rider.data.RiderOrderLogic
 import com.aistudio.govinto.rider.data.RiderProfile
 import com.aistudio.govinto.rider.data.RiderService
-import com.google.firebase.FirebaseException
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-enum class AuthStep { PHONE, OTP_SENT, REGISTER_NAME, SIGNED_IN }
+enum class AuthStep { LOGIN, REGISTER_NAME, SIGNED_IN }
 
 class RiderViewModel(
     private val service: RiderService = RiderService()
 ) : ViewModel() {
 
     private val _authStep = MutableStateFlow(
-        if (service.currentUid != null) AuthStep.SIGNED_IN else AuthStep.PHONE
+        if (service.currentUid != null) AuthStep.SIGNED_IN else AuthStep.LOGIN
     )
     val authStep: StateFlow<AuthStep> = _authStep.asStateFlow()
 
@@ -43,10 +40,6 @@ class RiderViewModel(
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
-
-    private var verificationId: String? = null
-    private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
-    private var pendingPhone: String = ""
 
     val deliveredCount: Int get() = _myOrders.value.count { it.orderStatus == OrderStatus.DELIVERED }
     val deliveredEarningsPaise: Long get() = RiderOrderLogic.earningsPaise(deliveredCount)
@@ -86,66 +79,50 @@ class RiderViewModel(
         }
     }
 
-    // ---- Phone + OTP ----
+    // ---- Google Sign-In (like the vendor app) ----
 
-    fun sendOtp(activity: Activity, phone10: String) {
-        val phone = phone10.filter { it.isDigit() }
-        if (phone.length != 10) {
-            _message.value = "10 digit ka mobile number daalein"
-            return
-        }
-        pendingPhone = phone
-        _isLoading.value = true
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                viewModelScope.launch {
-                    runCatching { service.signInWithCredential(credential) }
-                        .onSuccess { onSignedIn() }
-                        .onFailure { _message.value = "Login nahi hua: ${it.message}" }
-                    _isLoading.value = false
-                }
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                _isLoading.value = false
-                _message.value = "OTP bhejne me dikkat: ${e.message}"
-            }
-
-            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
-                verificationId = id
-                resendToken = token
-                _isLoading.value = false
-                _authStep.value = AuthStep.OTP_SENT
-            }
-        }
-        service.sendOtp(activity, phone, resendToken, callbacks)
-    }
-
-    fun verifyOtp(code: String) {
-        val id = verificationId
-        val clean = code.filter { it.isDigit() }
-        if (id == null || clean.length != 6) {
-            _message.value = "6 digit ka OTP daalein"
-            return
-        }
+    /**
+     * Google Sign-In via Credential Manager. On success: if the rider
+     * already has a profile, go straight in; otherwise create the profile
+     * from the Google account's display name when it has one, or ask for
+     * a name (REGISTER_NAME). The Activity context is needed for the
+     * account-picker UI.
+     */
+    fun signInWithGoogle(activity: Activity) {
         _isLoading.value = true
         viewModelScope.launch {
-            runCatching {
-                service.signInWithCredential(PhoneAuthProvider.getCredential(id, clean))
-            }.onSuccess {
+            val result = GoogleAuthHelper(activity).signIn()
+            result.onFailure {
                 _isLoading.value = false
-                onSignedIn()
-            }.onFailure {
+                _message.value = "Google login nahi hua: ${it.message}"
+                return@launch
+            }
+            val googleName = result.getOrNull()?.displayName?.trim().orEmpty()
+            val found = runCatching { service.getMyProfile() }.getOrNull()
+            if (found != null) {
+                _profile.value = found
+                _authStep.value = AuthStep.SIGNED_IN
                 _isLoading.value = false
-                _message.value = "OTP galat hai ya expire ho gaya"
+                startFlows()
+                return@launch
+            }
+            if (googleName.length >= 2) {
+                runCatching { service.saveProfile(googleName) }
+                    .onSuccess {
+                        _profile.value = it
+                        _authStep.value = AuthStep.SIGNED_IN
+                        _message.value = "Namaste, ${it.name}! Ab aap orders le sakte hain."
+                        startFlows()
+                    }
+                    .onFailure { _message.value = "Profile save nahi hui: ${it.message}" }
+                _isLoading.value = false
+            } else {
+                // Google account has no usable display name — ask for one.
+                _authStep.value = AuthStep.REGISTER_NAME
+                _isLoading.value = false
+                startFlows()
             }
         }
-    }
-
-    private fun onSignedIn() {
-        // refreshProfile sets SIGNED_IN (profile exists) or REGISTER_NAME.
-        refreshProfile()
-        startFlows()
     }
 
     fun registerName(name: String) {
@@ -171,7 +148,7 @@ class RiderViewModel(
         _profile.value = null
         _availableOrders.value = emptyList()
         _myOrders.value = emptyList()
-        _authStep.value = AuthStep.PHONE
+        _authStep.value = AuthStep.LOGIN
     }
 
     // ---- Orders ----
@@ -212,6 +189,23 @@ class RiderViewModel(
             runCatching { service.setOnline(isOnline) }
                 .onSuccess { _profile.value = _profile.value?.copy(isOnline = isOnline) }
                 .onFailure { _message.value = "Online status badal nahi paya: ${it.message}" }
+        }
+    }
+
+    /** Adds the mobile number later — Google Sign-In carries no phone. */
+    fun updatePhone(phone10: String) {
+        val phone = phone10.filter { it.isDigit() }
+        if (phone.length != 10) {
+            _message.value = "10 digit ka mobile number daalein"
+            return
+        }
+        viewModelScope.launch {
+            runCatching { service.updatePhone(phone) }
+                .onSuccess {
+                    _profile.value = it
+                    _message.value = "Mobile number jud gaya."
+                }
+                .onFailure { _message.value = "Mobile jud nahi paya: ${it.message}" }
         }
     }
 }

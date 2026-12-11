@@ -1,11 +1,6 @@
 package com.aistudio.govinto.rider.data
 
-import android.app.Activity
-import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -13,13 +8,18 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-import java.util.concurrent.TimeUnit
 
 /**
- * Firestore + Phone Auth access for the rider app. Same Firebase project as
- * the customer and vendor apps (govinto-3b4ca), same collections: "orders"
- * (top-level) and "riders" (one document per rider, id == Firebase uid).
- * Firestore is the source of truth.
+ * Firestore + Google Sign-In access for the rider app. Same Firebase
+ * project as the customer and vendor apps (govinto-3b4ca), same
+ * collections: "orders" (top-level) and "riders" (one document per rider,
+ * id == Firebase uid). Firestore is the source of truth.
+ *
+ * Login is Google Sign-In (like the vendor app) since 2026-12-11 —
+ * Firebase Phone Auth needs a billing account (Blaze) since Sept 2024
+ * and this project is on Spark, so phone+OTP login was removed.
+ * A Google login has no phone number: the rider document's "phone" is
+ * empty until the rider adds it from Profile.
  *
  * Self-accept model (user decision): the rider sees PACKED orders with no
  * rider yet and taps Accept — first come, first served (a transaction
@@ -37,36 +37,12 @@ class RiderService {
     private val ridersCollection = firestore.collection("riders")
 
     val currentUid: String? get() = auth.currentUser?.uid
+    /** Null for Google Sign-In (no phone number on the Firebase user). */
     val currentPhone: String? get() = auth.currentUser?.phoneNumber
+    /** Display name from the Google account, if the account has one. */
+    val currentDisplayName: String? get() = auth.currentUser?.displayName
 
     private fun requireUid(): String = auth.currentUser?.uid ?: error("Login required")
-
-    // ---- Phone + OTP login ----
-
-    /**
-     * Sends the OTP. The callbacks report code-sent (verificationId),
-     * auto-verification (instant verification / auto-retrieval) and failure.
-     * The Activity is needed by Play Services for the reCAPTCHA fallback.
-     */
-    fun sendOtp(
-        activity: Activity,
-        phone10: String,
-        resendToken: PhoneAuthProvider.ForceResendingToken?,
-        callbacks: PhoneAuthProvider.OnVerificationStateChangedCallbacks
-    ) {
-        val options = PhoneAuthOptions.newBuilder()
-            .setPhoneNumber("+91$phone10")
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
-            .apply { if (resendToken != null) setForceResendingToken(resendToken) }
-            .build()
-        PhoneAuthProvider.verifyPhoneNumber(options)
-    }
-
-    suspend fun signInWithCredential(credential: PhoneAuthCredential) {
-        auth.signInWithCredential(credential).await()
-    }
 
     fun signOut() = auth.signOut()
 
@@ -98,6 +74,21 @@ class RiderService {
         ridersCollection.document(uid).update(
             mapOf("isOnline" to isOnline, "updatedAt" to System.currentTimeMillis())
         ).await()
+    }
+
+    /**
+     * Adds the rider's mobile number later — Google Sign-In carries no
+     * phone number, so a new rider's profile starts with an empty phone.
+     * Called from Profile; 10 digits, stored as-is (no +91 prefix).
+     */
+    suspend fun updatePhone(phone10: String): RiderProfile {
+        val uid = requireUid()
+        val phone = phone10.filter { it.isDigit() }
+        require(phone.length == 10) { "10 digit ka mobile number daalein" }
+        ridersCollection.document(uid).update(
+            mapOf("phone" to phone, "updatedAt" to System.currentTimeMillis())
+        ).await()
+        return getMyProfile() ?: error("Profile load nahi hui")
     }
 
     /**
