@@ -1,1 +1,182 @@
-{"client":[{"api_key":[{"current_key":"REPLACE_WITH_API_KEY"}],"client_info":{"android_client_info":{"package_name":"com.aistudio.govinto.admin"},"mobilesdk_app_id":"1:366008628364:android:0000000000000000000000"},"oauth_client":[{"client_id":"REPLACE_WITH_WEB_CLIENT_ID.apps.googleusercontent.com","client_type":3}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1","project_info":{"project_id":"govinto-3b4ca","project_number":"366008628364","storage_bucket":"govinto-3b4ca.firebasestorage.app"}}
+{
+  "project_info": {
+    "project_number": "366008628364",
+    "project_id": "govinto-3b4ca",
+    "storage_bucket": "govinto-3b4ca.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:8f3a42cc54cdc64a76f7a9",
+        "android_client_info": {
+          "package_name": "com.aistudio.govinto.admin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-v45umuvvojptbiipduo67umut03mnc6e.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.admin",
+            "certificate_hash": "18decc3815500c44d117f435be0e6a29e89ae51e"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:ab397702a32bce2676f7a9",
+        "android_client_info": {
+          "package_name": "com.aistudio.govinto.rider"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-8pid5k85r8akm5jlqi65p3n0fivu5e4o.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.rider",
+            "certificate_hash": "19c995bdbe2147341217131f4f7422317954b256"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:c8e1154c9799234d76f7a9",
+        "android_client_info": {
+          "package_name": "com.aistudio.govinto.ufwzqd"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-4bf4ifb5mf4borjq5418jkq6oudb6ji2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.ufwzqd",
+            "certificate_hash": "1072c3fd7f5e9de51fb9084d359a060aca8cfee2"
+          }
+        },
+        {
+          "client_id": "366008628364-frr547jq9rfuf21t1eo7rs5pru623dj0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.ufwzqd",
+            "certificate_hash": "b09007d2700748291b216450f090fb86e61fd2f9"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:708e9a4be916a39a76f7a9",
+        "android_client_info": {
+          "package_name": "com.aistudio.govinto.vendor"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-csarjnus40gds87vu8dfgmkpk52ju1rf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.vendor",
+            "certificate_hash": "d2fe12148afa7d8a51e9b7ae5382430507f9f671"
+          }
+        },
+        {
+          "client_id": "366008628364-rq1hbf64775egpl3t4mkcnoh8adp1ubl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.vendor",
+            "certificate_hash": "252993abffc5a1ce272b6452fa7a0e9102abfedd"
+          }
+        },
+        {
+          "client_id": "366008628364-rqjmfbovgrkvedk6apg6hdcfvenmv0r3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.govinto.vendor",
+            "certificate_hash": "1072c3fd7f5e9de51fb9084d359a060aca8cfee2"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
