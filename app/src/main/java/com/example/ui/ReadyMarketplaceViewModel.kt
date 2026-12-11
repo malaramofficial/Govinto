@@ -165,7 +165,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     }
 
     /** Localised, user-safe error text — never raw Firebase English (R3-13). */
-    private fun friendlyError(e: Exception, fallbackHi: String, fallbackEn: String): String {
+    private fun friendlyError(e: Throwable, fallbackHi: String, fallbackEn: String): String {
         val hi = userSession.value.selectedLanguage == "hi"
         val firestoreCode = (e as? FirebaseFirestoreException)?.code
         return when {
