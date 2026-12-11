@@ -184,10 +184,14 @@ class ShopService {
                 "riderName" to "",
                 "deliveryLat" to deliveryLat,
                 "deliveryLng" to deliveryLng,
-                "deliveryDistanceKm" to distanceKm,
                 "createdAt" to createdAt,
                 "updatedAt" to createdAt
             )
+            // Only record a genuinely computed positive distance. A
+            // fake 0.0 (customer exactly at the shop) would be read
+            // downstream as "unknown" anyway — omit the field instead
+            // so admin/rider distance resolution stays unambiguous.
+            if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp, shopNameEn)
         }.await()
