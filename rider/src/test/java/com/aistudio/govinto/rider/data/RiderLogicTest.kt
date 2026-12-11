@@ -2,6 +2,8 @@ package com.aistudio.govinto.rider.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
@@ -167,5 +169,74 @@ class RiderLogicTest {
                 )
             )
         )
+    }
+
+    // ---- UI redesign: distance display (never a fake 0.0 km) ----
+
+    @Test
+    fun haversineOneDegreeAtEquator() {
+        // 1 degree of longitude at the equator is ~111.19 km.
+        val km = RiderOrderLogic.haversineKm(0.0, 0.0, 0.0, 1.0)
+        assertTrue(km in 111.0..111.4)
+        assertEquals(0.0, RiderOrderLogic.haversineKm(25.4, 71.6, 25.4, 71.6), 0.0001)
+    }
+
+    @Test
+    fun effectiveDistancePrefersStoredPositive() {
+        val order = RiderOrder(deliveryDistanceKm = 2.5, deliveryLat = 25.41, deliveryLng = 71.61)
+        assertEquals(2.5, RiderOrderLogic.effectiveDistanceKm(order, 25.40, 71.60)!!, 0.0001)
+    }
+
+    @Test
+    fun effectiveDistanceFallsBackToGpsWhenStoredZero() {
+        // Legacy orders carry deliveryDistanceKm = 0.0 (Rohit's screenshot).
+        val order = RiderOrder(deliveryDistanceKm = 0.0, deliveryLat = 25.41, deliveryLng = 71.61)
+        val km = RiderOrderLogic.effectiveDistanceKm(order, 25.40, 71.60)
+        assertNotNull(km)
+        assertTrue(km!! > 0.5)
+    }
+
+    @Test
+    fun effectiveDistanceNullWhenUnknown() {
+        assertNull(RiderOrderLogic.effectiveDistanceKm(RiderOrder(deliveryDistanceKm = 0.0)))
+        assertNull(RiderOrderLogic.effectiveDistanceKm(RiderOrder()))
+        // 0,0 GPS is not a real place.
+        val order = RiderOrder(deliveryLat = 0.0, deliveryLng = 0.0)
+        assertNull(RiderOrderLogic.effectiveDistanceKm(order, 25.40, 71.60))
+    }
+
+    @Test
+    fun formatDistanceNeverZeroKm() {
+        assertNull(RiderOrderLogic.formatDistanceKm(null))
+        assertNull(RiderOrderLogic.formatDistanceKm(0.0))
+        assertNull(RiderOrderLogic.formatDistanceKm(Double.NaN))
+        assertEquals("400 m", RiderOrderLogic.formatDistanceKm(0.4))
+        assertEquals("2.3 km", RiderOrderLogic.formatDistanceKm(2.34))
+        assertEquals("8.0 km", RiderOrderLogic.formatDistanceKm(8.0))
+    }
+
+    // ---- UI redesign: Kamai per-day + COD cash ----
+
+    @Test
+    fun deliveredByDayAndCodCollected() {
+        val ist = TimeZone.getTimeZone("Asia/Kolkata")
+        val todayMs = 1765434600000L
+        val yesterdayMs = todayMs - 24L * 60 * 60 * 1000
+        val orders = listOf(
+            RiderOrder(status = "DELIVERED", updatedAt = todayMs, paymentMethod = "COD", totalPaise = 18000),
+            RiderOrder(status = "DELIVERED", updatedAt = todayMs, paymentMethod = "COD", totalPaise = 22000),
+            RiderOrder(status = "DELIVERED", updatedAt = yesterdayMs, paymentMethod = "UPI", totalPaise = 15000),
+            RiderOrder(status = "OUT_FOR_DELIVERY", updatedAt = todayMs, paymentMethod = "COD", totalPaise = 9900)
+        )
+        val days = RiderOrderLogic.deliveredByDay(orders, timeZone = ist)
+        assertEquals(2, days.size)
+        assertEquals(2, days[0].deliveredCount) // today first
+        assertEquals(5000L, days[0].earningsPaise) // 2 x Rs25 base, no distance
+        assertEquals(40000L, days[0].codCollectedPaise)
+        assertEquals(1, days[1].deliveredCount)
+        assertEquals(0L, days[1].codCollectedPaise) // UPI, not cash
+        assertEquals(40000L, RiderOrderLogic.codCollectedPaise(orders))
+        val startToday = RiderOrderLogic.startOfDayMs(todayMs, ist)
+        assertEquals(40000L, RiderOrderLogic.codCollectedPaise(orders, startToday))
     }
 }

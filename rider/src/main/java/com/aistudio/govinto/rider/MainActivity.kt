@@ -3,9 +3,11 @@ package com.aistudio.govinto.rider
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,7 +40,15 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        enableEdgeToEdge()
+        // Edge-to-edge with FIXED bar styles (the app is always light):
+        // white status-bar icons over the blue header, dark navigation-bar
+        // icons over the white bottom nav — in both phone themes. The
+        // Compose layout applies statusBarsPadding/navigationBarsPadding
+        // so nothing draws under the bars.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         setContent {
             GoVintoRiderTheme {
                 RiderApp(

@@ -457,6 +457,14 @@ class RiderViewModel(
         return runCatching { service.getShopPhone(order.shopId) }.getOrDefault("")
     }
 
+    /** Shop GPS for distance/directions; null when unknown. */
+    suspend fun shopLocation(order: RiderOrder): Pair<Double, Double>? {
+        if (order.shopLat != null && order.shopLng != null) {
+            return order.shopLat to order.shopLng
+        }
+        return runCatching { service.getShopLocation(order.shopId) }.getOrNull()
+    }
+
     fun setOnline(isOnline: Boolean) {
         viewModelScope.launch {
             runCatching { service.setOnline(isOnline) }

@@ -1,9 +1,15 @@
 package com.aistudio.govinto.rider.data
 
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.asin
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Order status flow — ONE canonical contract, shared with the customer and
@@ -18,6 +24,15 @@ import kotlin.math.roundToLong
 enum class OrderStatus {
     PLACED, ACCEPTED, PACKED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
 }
+
+/** One day's delivered work, for the Kamai screen's per-day list. */
+data class DayEarnings(
+    val dayStartMs: Long,
+    val deliveredCount: Int,
+    val earningsPaise: Long,
+    /** COD cash taken from customers that day (before settlement). */
+    val codCollectedPaise: Long
+)
 
 /** Transitions the rider app is allowed to drive (server rules enforce the same). */
 object RiderOrderLogic {
@@ -84,6 +99,41 @@ object RiderOrderLogic {
         it.orderStatus == OrderStatus.DELIVERED && it.updatedAt >= fromMs && it.updatedAt < toMs
     }
 
+    /** COD cash taken from customers on delivered orders in [fromMs, toMs). */
+    fun codCollectedPaise(
+        orders: List<RiderOrder>,
+        fromMs: Long = Long.MIN_VALUE,
+        toMs: Long = Long.MAX_VALUE
+    ): Long = orders
+        .filter {
+            it.orderStatus == OrderStatus.DELIVERED && it.isCod &&
+                it.updatedAt >= fromMs && it.updatedAt < toMs
+        }
+        .sumOf { it.totalPaise }
+
+    /**
+     * Per-day delivered summary, newest day first, only days with at
+     * least one delivery, at most [maxDays] rows (Kamai screen list).
+     */
+    fun deliveredByDay(
+        orders: List<RiderOrder>,
+        maxDays: Int = 14,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): List<DayEarnings> = orders
+        .filter { it.orderStatus == OrderStatus.DELIVERED }
+        .groupBy { startOfDayMs(it.updatedAt, timeZone) }
+        .entries
+        .sortedByDescending { it.key }
+        .take(maxDays)
+        .map { (dayStart, dayOrders) ->
+            DayEarnings(
+                dayStartMs = dayStart,
+                deliveredCount = dayOrders.size,
+                earningsPaise = dayOrders.sumOf { feeEstimatePaise(it) },
+                codCollectedPaise = dayOrders.filter { it.isCod }.sumOf { it.totalPaise }
+            )
+        }
+
     /** Local midnight (start of day) for the day containing [nowMs]. */
     fun startOfDayMs(nowMs: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
         val cal = Calendar.getInstance(timeZone)
@@ -93,6 +143,56 @@ object RiderOrderLogic {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
+    }
+
+    // ---- Distance (display only; never a fake "0.0 km") ----
+
+    /** Straight-line distance in km between two GPS points (Haversine). */
+    fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val earthKm = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+            sin(dLng / 2) * sin(dLng / 2)
+        return 2 * earthKm * asin(sqrt(a))
+    }
+
+    private fun validCoord(lat: Double?, lng: Double?): Boolean =
+        lat != null && lng != null && !lat.isNaN() && !lng.isNaN() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+
+    /**
+     * Best shop->customer distance for display, or null when unknown:
+     * the stored deliveryDistanceKm when it is a real positive number
+     * (legacy orders can carry 0.0 — that is NOT a distance), else the
+     * Haversine between the shop GPS ([shopLat]/[shopLng] from the shop
+     * doc, or copied on the order) and the delivery GPS on the order.
+     */
+    fun effectiveDistanceKm(
+        order: RiderOrder,
+        shopLat: Double? = null,
+        shopLng: Double? = null
+    ): Double? {
+        val stored = order.deliveryDistanceKm
+        if (stored != null && !stored.isNaN() && stored > 0.0) return stored
+        val fromLat = if (validCoord(shopLat, shopLng)) shopLat else order.shopLat
+        val fromLng = if (validCoord(shopLat, shopLng)) shopLng else order.shopLng
+        if (validCoord(fromLat, fromLng) && validCoord(order.deliveryLat, order.deliveryLng)) {
+            val km = haversineKm(fromLat!!, fromLng!!, order.deliveryLat!!, order.deliveryLng!!)
+            if (km > 0.0) return km
+        }
+        return null
+    }
+
+    /**
+     * "2.3 km" / "400 m" for a real distance; null when unknown, zero or
+     * NaN — the UI then hides the distance instead of showing "0.0 km".
+     */
+    fun formatDistanceKm(km: Double?): String? {
+        if (km == null || km.isNaN() || km <= 0.0) return null
+        return if (km < 0.1) "${(km * 1000).roundToInt()} m"
+        else String.format(Locale.US, "%.1f km", km)
     }
 }
 
@@ -182,8 +282,15 @@ data class RiderOrder(
     val totalPaise: Long = 0,
     /** e.g. "COD"; empty on legacy orders. */
     val paymentMethod: String = "",
-    /** Shop->customer distance when the customer app computed it; else null. */
+    /** Shop->customer distance when the customer app computed it; else null.
+     *  Legacy orders may carry 0.0 — treat that as unknown, never display. */
     val deliveryDistanceKm: Double? = null,
+    /** Delivery GPS written by the customer app (round-3); null on old orders. */
+    val deliveryLat: Double? = null,
+    val deliveryLng: Double? = null,
+    /** Shop GPS if copied onto the order; usually read from shops/{shopId}. */
+    val shopLat: Double? = null,
+    val shopLng: Double? = null,
     /** One of OrderStatus.name. */
     val status: String = OrderStatus.PLACED.name,
     /** 4-digit code generated by the vendor on Accept; the rider states it at pickup. */

@@ -243,6 +243,19 @@ class RiderService {
     }
 
     /**
+     * Shop GPS (shopLat/shopLng on shops/{shopId}) for the distance
+     * display and the directions button; null when the shop has no GPS.
+     */
+    suspend fun getShopLocation(shopId: String): Pair<Double, Double>? {
+        if (shopId.isBlank()) return null
+        val doc = firestore.collection("shops").document(shopId).get().await()
+        if (!doc.exists()) return null
+        val lat = doubleField(doc, "shopLat") ?: doubleField(doc, "latitude")
+        val lng = doubleField(doc, "shopLng") ?: doubleField(doc, "longitude")
+        return if (lat != null && lng != null) lat to lng else null
+    }
+
+    /**
      * Accept an order (self-accept, first come first served). A transaction
      * refuses the accept if another rider took the order a moment earlier or
      * the order is no longer PACKED. Status stays PACKED — the vendor's
@@ -378,6 +391,10 @@ class RiderService {
             totalPaise = totalPaise,
             paymentMethod = strField(doc, "paymentMethod"),
             deliveryDistanceKm = doubleField(doc, "deliveryDistanceKm"),
+            deliveryLat = doubleField(doc, "deliveryLat"),
+            deliveryLng = doubleField(doc, "deliveryLng"),
+            shopLat = doubleField(doc, "shopLat"),
+            shopLng = doubleField(doc, "shopLng"),
             status = status,
             pickupOtp = strField(doc, "pickupOtp"),
             riderId = strField(doc, "riderId"),
