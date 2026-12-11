@@ -71,14 +71,16 @@ No vendor assignment. The rider opens the app and takes orders himself:
    the vendor or customer keystore. Create `rider-upload-key.jks` and the
    matching GitHub secrets when Play publishing is planned.
 
-## FCM follow-up (not v1)
+## FCM (live since 2026-12-11)
 
 `RiderMessagingService` (channel `govinto_rider_new_order`) and the
-`fcmToken` save on `riders/{uid}` are ready. The SERVER sender is not:
-the GitHub Actions poller on main (`scripts/fcm_notify.py`) notifies
-only the SHOP today. Extending it (or a second poller) to push
-"naya PACKED order" alerts to online riders is a follow-up. Until then
-the app shows available orders live while it is open.
+`fcmToken` save on `riders/{uid}` are ready, and the SERVER sender is
+live too: the GitHub Actions poller on main (`scripts/fcm_notify.py`,
+commit `ce2b832`) sends "Naya delivery — ₹X" to every rider's
+`fcmToken` when an order becomes PACKED with no rider yet (polls every
+5 min, dedup key `<orderId>|rider`). v1 does NOT filter by the rider's
+Online/Offline switch — the app's available-orders list doesn't
+either. The app still shows available orders live while it is open.
 
 ## CI
 

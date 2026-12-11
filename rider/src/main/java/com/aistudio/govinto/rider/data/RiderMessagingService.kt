@@ -22,12 +22,11 @@ import kotlinx.coroutines.launch
  * app and this service shows a notification. The rider's FCM token is saved
  * on their rider document ("fcmToken") so a sender can target this device.
  *
- * What is NOT here: the SERVER side that actually sends the push. The
- * GitHub Actions poller on main (scripts/fcm_notify.py) currently notifies
- * only the SHOP. Extending it (or adding a second poller) to notify riders
- * with available PACKED orders is a follow-up — until then the app shows
- * available orders live while it is open (Firestore listener).
- * See rider/README.md "FCM follow-up".
+ * The SERVER sender is the GitHub Actions poller on main
+ * (scripts/fcm_notify.py, commit ce2b832): it pushes "Naya delivery" to
+ * every rider's fcmToken when an order becomes PACKED with no rider yet.
+ * The app also shows available orders live while it is open (Firestore
+ * listener).
  */
 class RiderMessagingService : FirebaseMessagingService() {
 
