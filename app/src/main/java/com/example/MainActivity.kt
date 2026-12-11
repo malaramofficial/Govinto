@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CustomerFcm.ensureChannel(this)
         if (intent?.getBooleanExtra(CustomerFcm.EXTRA_OPEN_ORDERS, false) == true) openOrdersSignal++
         enableEdgeToEdge()
         setContent {
