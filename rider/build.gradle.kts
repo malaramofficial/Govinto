@@ -4,6 +4,35 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+// Release signing uses the rider's OWN upload keystore for this
+// applicationId (rider-upload-key.jks at repo root, decoded from
+// GitHub secrets by rider.yml) — never the vendor/customer keystore.
+// In CI a missing keystore/passwords must FAIL the build: silently
+// falling back to debug signing would ship an APK whose Google
+// Sign-In is broken (unregistered debug SHA-1). Locally, a release
+// build without the keystore still falls back to debug signing so
+// developers can compile; that APK is for local testing only.
+val releaseKeystoreFile = file("${rootDir}/rider-upload-key.jks")
+// Only gate RELEASE tasks: CI runs tests + debug build before the
+// keystore is decoded, so failing at configuration time for every
+// task would break those steps.
+val releaseTaskRequested = gradle.startParameter.taskNames.any { it.contains("Release") }
+val inCi = System.getenv("CI") == "true" && releaseTaskRequested
+if (inCi && !releaseKeystoreFile.exists()) {
+    throw GradleException(
+        "CI release build: rider-upload-key.jks missing — refusing to " +
+            "fall back to debug signing. Check RIDER_RELEASE_KEYSTORE_BASE64 secret."
+    )
+}
+if (inCi && (System.getenv("STORE_PASSWORD").isNullOrBlank() ||
+        System.getenv("KEY_PASSWORD").isNullOrBlank())
+) {
+    throw GradleException(
+        "CI release build: STORE_PASSWORD/KEY_PASSWORD env missing — " +
+            "refusing to build an unsigned/debug-signed release."
+    )
+}
+
 android {
     namespace = "com.aistudio.govinto.rider"
     compileSdk = 35
@@ -11,14 +40,10 @@ android {
         applicationId = "com.aistudio.govinto.rider"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    // No release keystore yet: a real release needs its OWN upload keystore
-    // for this applicationId — do not reuse the vendor or customer keystore.
-    // Rider CI builds the debug APK only (see .github/workflows/rider.yml).
-    val releaseKeystoreFile = file("${rootDir}/rider-upload-key.jks")
     signingConfigs {
         create("release") {
             if (releaseKeystoreFile.exists()) {
@@ -34,9 +59,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            // Minify OFF in v1: no release build has been verified yet.
-            // Turn it on (with proguard-rules.pro) only after a release
-            // APK has been built and tested on a device.
+            // Minify OFF for now: turn it on (with proguard-rules.pro)
+            // only after a minified release APK is device-tested.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (releaseKeystoreFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")

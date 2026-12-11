@@ -3,16 +3,22 @@ package com.aistudio.govinto.rider.ui
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.aistudio.govinto.rider.data.OrderStatus
+import com.aistudio.govinto.rider.data.OtpAttemptLimiter
 import com.aistudio.govinto.rider.data.PriceFormat
 import com.aistudio.govinto.rider.data.RiderOrder
 import com.aistudio.govinto.rider.data.RiderOrderLogic
 import com.aistudio.govinto.rider.data.RiderProfile
 import com.aistudio.govinto.rider.data.RiderService
+import com.aistudio.govinto.rider.data.WrongDeliveryOtpException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class AuthStep { LOGIN, REGISTER_NAME, SIGNED_IN }
@@ -38,45 +44,231 @@ class RiderViewModel(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    /** True while an accept/release/deliver call is in flight. */
+    private val _actionInFlight = MutableStateFlow(false)
+    val actionInFlight: StateFlow<Boolean> = _actionInFlight.asStateFlow()
+
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    val deliveredCount: Int get() = _myOrders.value.count { it.orderStatus == OrderStatus.DELIVERED }
-    val deliveredEarningsPaise: Long get() = RiderOrderLogic.earningsPaise(deliveredCount)
+    // Listener errors, shown with a "phir try karein" button. The
+    // collectors also auto-retry with backoff — an error is never a
+    // terminal dead list (round-3 R-M2).
+    private val _poolError = MutableStateFlow<String?>(null)
+    val poolError: StateFlow<String?> = _poolError.asStateFlow()
+
+    private val _myOrdersError = MutableStateFlow<String?>(null)
+    val myOrdersError: StateFlow<String?> = _myOrdersError.asStateFlow()
+
+    private val _profileError = MutableStateFlow<String?>(null)
+    val profileError: StateFlow<String?> = _profileError.asStateFlow()
+
+    /** Bumped whenever OTP attempt counts change, so the UI re-reads them. */
+    private val _otpAttemptsVersion = MutableStateFlow(0)
+    val otpAttemptsVersion: StateFlow<Int> = _otpAttemptsVersion.asStateFlow()
+
+    private val otpLimiter = OtpAttemptLimiter()
+
+    // Collector lifecycle (round-3 R-M3): one Job per flow, cancelled on
+    // sign-out / session change, and every write is uid-scoped so a
+    // previous rider's collector can never overwrite the next rider's
+    // state after logout + login-as-other.
+    private var sessionUid: String? = null
+    private var profileJob: Job? = null
+    private var poolJob: Job? = null
+    private var myOrdersJob: Job? = null
+
+    val isApproved: Boolean get() = _profile.value?.approved == true
+
+    fun otpAttemptsLeft(orderId: String): Int = otpLimiter.attemptsLeft(orderId)
+    fun otpLocked(orderId: String): Boolean = otpLimiter.isLocked(orderId)
+
+    // Earnings estimates (base + distance bonus; see RiderOrderLogic).
+    val todayDeliveredCount: Int
+        get() = RiderOrderLogic.deliveredCountIn(
+            _myOrders.value, RiderOrderLogic.startOfDayMs(System.currentTimeMillis())
+        )
+    val todayEarningsPaise: Long
+        get() = RiderOrderLogic.earningsEstimatePaise(
+            _myOrders.value, RiderOrderLogic.startOfDayMs(System.currentTimeMillis())
+        )
+    val totalDeliveredCount: Int get() = RiderOrderLogic.deliveredCountIn(_myOrders.value)
+    val totalEarningsPaise: Long
+        get() = RiderOrderLogic.earningsEstimatePaise(_myOrders.value)
 
     init {
-        if (service.currentUid != null) {
-            refreshProfile()
-            startFlows()
-        }
+        service.currentUid?.let { uid -> startSession(uid) }
     }
 
     fun clearMessage() {
         _message.value = null
     }
 
-    private fun refreshProfile() {
-        viewModelScope.launch {
-            runCatching { service.getMyProfile() }.onSuccess { found ->
-                _profile.value = found
-                _authStep.value = if (found == null) AuthStep.REGISTER_NAME else AuthStep.SIGNED_IN
-            }.onFailure {
-                _message.value = "Profile load nahi hui: ${it.message}"
+    // ---- Session / collectors ----
+
+    /**
+     * Starts (or restarts) all collectors for [uid]. Safe to call again:
+     * previous jobs are cancelled first, so collectors never accumulate.
+     * The pool collector runs only for an approved rider — before the
+     * round-3 rules are redeployed the pool would be readable anyway,
+     * but the pending-approval state is shown either way; after redeploy
+     * an unapproved rider would only get PERMISSION_DENIED.
+     */
+    private fun startSession(uid: String) {
+        sessionUid = uid
+        profileJob?.cancel()
+        myOrdersJob?.cancel()
+        poolJob?.cancel()
+        poolJob = null
+
+        profileJob = collectWithRetry(
+            flow = { service.myProfileFlow(uid) },
+            onError = { _profileError.value = it },
+            onValue = { found ->
+                _profileError.value = null
+                if (found != null) {
+                    _profile.value = found
+                    if (_authStep.value == AuthStep.REGISTER_NAME) {
+                        _authStep.value = AuthStep.SIGNED_IN
+                    }
+                    syncPoolCollector(uid, found.approved)
+                } else if (_authStep.value == AuthStep.SIGNED_IN) {
+                    // Signed in but no profile document yet (e.g. app was
+                    // closed before the name was saved) — ask for the name.
+                    _authStep.value = AuthStep.REGISTER_NAME
+                }
+            }
+        )
+        myOrdersJob = collectWithRetry(
+            flow = { service.myOrdersFlow(uid) },
+            onError = { _myOrdersError.value = it },
+            onValue = { orders ->
+                _myOrdersError.value = null
+                _myOrders.value = orders
+            }
+        )
+        // If we already know this rider is approved, start the pool now;
+        // otherwise the profile collector starts it when approval lands.
+        if (_profile.value?.uid == uid && _profile.value?.approved == true) {
+            syncPoolCollector(uid, approved = true)
+        }
+    }
+
+    private fun syncPoolCollector(uid: String, approved: Boolean) {
+        if (sessionUid != uid) return
+        if (approved) {
+            if (poolJob?.isActive == true) return
+            poolJob = collectWithRetry(
+                flow = { service.availableOrdersFlow() },
+                onError = { _poolError.value = it },
+                onValue = { orders ->
+                    _poolError.value = null
+                    _availableOrders.value = orders
+                }
+            )
+        } else {
+            poolJob?.cancel()
+            poolJob = null
+            _availableOrders.value = emptyList()
+            _poolError.value = null
+        }
+    }
+
+    /**
+     * Collects [flow] forever (until cancelled), retrying with backoff
+     * after any error. Writes are dropped if the session uid changed.
+     */
+    private fun <T> collectWithRetry(
+        flow: () -> Flow<T>,
+        onError: (String) -> Unit,
+        onValue: (T) -> Unit
+    ): Job {
+        val uid = sessionUid
+        return viewModelScope.launch {
+            var backoffMs = 2_000L
+            while (isActive) {
+                try {
+                    flow().collect { value ->
+                        if (sessionUid == uid) {
+                            backoffMs = 2_000L
+                            onValue(value)
+                        }
+                    }
+                    // Flow completed without error (should not happen for
+                    // snapshot listeners) — treat like a retryable end.
+                    if (sessionUid == uid) onError("Connection band ho gaya — phir try karein.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (sessionUid == uid) onError(listenerErrorText(e))
+                }
+                delay(backoffMs)
+                backoffMs = minOf(backoffMs * 2, 30_000L)
             }
         }
     }
 
-    private fun startFlows() {
-        viewModelScope.launch {
-            service.availableOrdersFlow()
-                .catch { _message.value = "Orders load nahi hue: ${it.message}" }
-                .collect { _availableOrders.value = it }
+    private fun listenerErrorText(e: Exception): String {
+        val code = (e as? FirebaseFirestoreException)?.code
+        return if (code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            "Permission nahi mili. Agar approval abhi pending hai to pehle approval ka " +
+                "intezaar karein, phir 'Phir try karein' dabayein."
+        } else {
+            "Load nahi hua — internet check karke 'Phir try karein' dabayein."
         }
-        viewModelScope.launch {
-            service.myOrdersFlow()
-                .catch { _message.value = "Mere orders load nahi hue: ${it.message}" }
-                .collect { _myOrders.value = it }
-        }
+    }
+
+    /** Manual retry buttons: restart the collector right away. */
+    fun retryPool() {
+        val uid = sessionUid ?: return
+        _poolError.value = null
+        poolJob?.cancel()
+        poolJob = null
+        syncPoolCollector(uid, approved = isApproved)
+    }
+
+    fun retryMyOrders() {
+        val uid = sessionUid ?: return
+        _myOrdersError.value = null
+        // Restart only the my-orders collector.
+        myOrdersJob?.cancel()
+        myOrdersJob = collectWithRetry(
+            flow = { service.myOrdersFlow(uid) },
+            onError = { _myOrdersError.value = it },
+            onValue = { orders ->
+                _myOrdersError.value = null
+                _myOrders.value = orders
+            }
+        )
+    }
+
+    fun retryProfile() {
+        val uid = sessionUid ?: return
+        _profileError.value = null
+        profileJob?.cancel()
+        profileJob = collectWithRetry(
+            flow = { service.myProfileFlow(uid) },
+            onError = { _profileError.value = it },
+            onValue = { found ->
+                _profileError.value = null
+                if (found != null) {
+                    _profile.value = found
+                    syncPoolCollector(uid, found.approved)
+                }
+            }
+        )
+    }
+
+    private fun stopSession() {
+        sessionUid = null
+        profileJob?.cancel(); profileJob = null
+        poolJob?.cancel(); poolJob = null
+        myOrdersJob?.cancel(); myOrdersJob = null
+    }
+
+    private fun saveFcmTokenSoon() {
+        // Best-effort: a token failure must never block login.
+        viewModelScope.launch { runCatching { service.fetchAndSaveFcmToken() } }
     }
 
     // ---- Google Sign-In (like the vendor app) ----
@@ -85,10 +277,11 @@ class RiderViewModel(
      * Google Sign-In via Credential Manager. On success: if the rider
      * already has a profile, go straight in; otherwise create the profile
      * from the Google account's display name when it has one, or ask for
-     * a name (REGISTER_NAME). The Activity context is needed for the
-     * account-picker UI.
+     * a name (REGISTER_NAME). A profile LOAD failure is not "no profile"
+     * (round-3 R-M6) — it shows an error and creates nothing.
      */
     fun signInWithGoogle(activity: Activity) {
+        if (_isLoading.value) return
         _isLoading.value = true
         viewModelScope.launch {
             val result = GoogleAuthHelper(activity).signIn()
@@ -97,13 +290,27 @@ class RiderViewModel(
                 _message.value = "Google login nahi hua: ${it.message}"
                 return@launch
             }
+            val uid = service.currentUid
+            if (uid == null) {
+                _isLoading.value = false
+                _message.value = "Google login nahi hua — phir try karein."
+                return@launch
+            }
             val googleName = result.getOrNull()?.displayName?.trim().orEmpty()
-            val found = runCatching { service.getMyProfile() }.getOrNull()
-            if (found != null) {
-                _profile.value = found
+            val found = runCatching { service.getMyProfile() }
+            found.onFailure {
+                _isLoading.value = false
+                _message.value =
+                    "Profile load nahi hui — internet check karke phir login try karein."
+                return@launch
+            }
+            val existing = found.getOrNull()
+            if (existing != null) {
+                _profile.value = existing
                 _authStep.value = AuthStep.SIGNED_IN
                 _isLoading.value = false
-                startFlows()
+                startSession(uid)
+                saveFcmTokenSoon()
                 return@launch
             }
             if (googleName.length >= 2) {
@@ -111,8 +318,10 @@ class RiderViewModel(
                     .onSuccess {
                         _profile.value = it
                         _authStep.value = AuthStep.SIGNED_IN
-                        _message.value = "Namaste, ${it.name}! Ab aap orders le sakte hain."
-                        startFlows()
+                        _message.value =
+                            "Namaste, ${it.name}! Profile ban gayi — ab approval ka intezaar karein."
+                        startSession(uid)
+                        saveFcmTokenSoon()
                     }
                     .onFailure { _message.value = "Profile save nahi hui: ${it.message}" }
                 _isLoading.value = false
@@ -120,7 +329,6 @@ class RiderViewModel(
                 // Google account has no usable display name — ask for one.
                 _authStep.value = AuthStep.REGISTER_NAME
                 _isLoading.value = false
-                startFlows()
             }
         }
     }
@@ -130,13 +338,21 @@ class RiderViewModel(
             _message.value = "Apna naam daalein"
             return
         }
+        val uid = service.currentUid
+        if (uid == null) {
+            _authStep.value = AuthStep.LOGIN
+            return
+        }
         _isLoading.value = true
         viewModelScope.launch {
             runCatching { service.saveProfile(name) }
                 .onSuccess {
                     _profile.value = it
                     _authStep.value = AuthStep.SIGNED_IN
-                    _message.value = "Namaste, ${it.name}! Ab aap orders le sakte hain."
+                    _message.value =
+                        "Namaste, ${it.name}! Profile ban gayi — ab approval ka intezaar karein."
+                    startSession(uid)
+                    saveFcmTokenSoon()
                 }
                 .onFailure { _message.value = "Profile save nahi hui: ${it.message}" }
             _isLoading.value = false
@@ -144,44 +360,101 @@ class RiderViewModel(
     }
 
     fun signOut() {
-        service.signOut()
-        _profile.value = null
-        _availableOrders.value = emptyList()
-        _myOrders.value = emptyList()
-        _authStep.value = AuthStep.LOGIN
+        // Clear token + go offline BEFORE sign-out (still authenticated),
+        // stop every collector, then sign out. Best-effort cleanup.
+        stopSession()
+        viewModelScope.launch {
+            runCatching { service.clearSessionData() }
+            service.signOut()
+            _profile.value = null
+            _availableOrders.value = emptyList()
+            _myOrders.value = emptyList()
+            _poolError.value = null
+            _myOrdersError.value = null
+            _profileError.value = null
+            otpLimiter.resetAll()
+            _otpAttemptsVersion.value++
+            _authStep.value = AuthStep.LOGIN
+        }
     }
 
     // ---- Orders ----
 
     fun acceptOrder(order: RiderOrder) {
-        val name = _profile.value?.name.orEmpty()
-        if (name.isBlank()) {
+        val profile = _profile.value
+        if (profile == null || profile.name.isBlank()) {
             _message.value = "Pehle profile me naam daalein"
             return
         }
+        if (!profile.approved) {
+            _message.value = "Approval pending hai — approval ke baad hi order le sakte hain."
+            return
+        }
+        if (!RiderOrderLogic.canAcceptMore(_myOrders.value)) {
+            _message.value = "Ek saath zyada se zyada ${RiderOrderLogic.MAX_ACTIVE_ORDERS} " +
+                "order le sakte hain. Pehle chal raha order deliver karein ya chhodein."
+            return
+        }
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
         viewModelScope.launch {
-            runCatching { service.acceptOrder(order.cloudId, name) }
+            runCatching { service.acceptOrder(order.cloudId, profile.name) }
                 .onSuccess { _message.value = "Order accept ho gaya — dukaan par pickup OTP batayen." }
                 .onFailure { _message.value = "Accept nahi hua: ${it.message}" }
+            _actionInFlight.value = false
         }
     }
 
     fun releaseOrder(order: RiderOrder) {
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.releaseOrder(order.cloudId) }
                 .onSuccess { _message.value = "Order wapas pool me chhod diya." }
                 .onFailure { _message.value = "Chhod nahi paye: ${it.message}" }
+            _actionInFlight.value = false
         }
     }
 
     fun markDelivered(order: RiderOrder, otp: String) {
+        if (otpLimiter.isLocked(order.cloudId)) {
+            _message.value = "Bahut baar galat OTP dala — ye order ab app se deliver nahi hoga. " +
+                "Customer aur dukaan ko call karke madad lein."
+            return
+        }
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.markDelivered(order.cloudId, otp) }
                 .onSuccess {
-                    _message.value = "Delivered! ${PriceFormat.formatPaise(RiderOrderLogic.BASE_FEE_PAISE)} kamaye."
+                    otpLimiter.reset(order.cloudId)
+                    _otpAttemptsVersion.value++
+                    _message.value = "Delivered! Andaaz kamayi " +
+                        "${PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(order))} judi."
                 }
-                .onFailure { _message.value = "Deliver nahi hua: ${it.message}" }
+                .onFailure { e ->
+                    if (e is WrongDeliveryOtpException) {
+                        val left = otpLimiter.recordWrong(order.cloudId)
+                        _otpAttemptsVersion.value++
+                        _message.value = if (left > 0) {
+                            "Delivery OTP galat hai — $left try aur bache hain. " +
+                                "Customer se sahi OTP lekar phir try karein."
+                        } else {
+                            "Bahut baar galat OTP dala — ye order ab app se deliver nahi hoga. " +
+                                "Customer aur dukaan ko call karke madad lein."
+                        }
+                    } else {
+                        _message.value = "Deliver nahi hua: ${e.message}"
+                    }
+                }
+            _actionInFlight.value = false
         }
+    }
+
+    /** Shop phone for the call-shop button; "" when unknown. */
+    suspend fun shopPhone(order: RiderOrder): String {
+        if (order.shopPhone.isNotBlank()) return order.shopPhone
+        return runCatching { service.getShopPhone(order.shopId) }.getOrDefault("")
     }
 
     fun setOnline(isOnline: Boolean) {
@@ -192,7 +465,7 @@ class RiderViewModel(
         }
     }
 
-    /** Adds the mobile number later — Google Sign-In carries no phone. */
+    /** Adds/changes the mobile number — Google Sign-In carries no phone. */
     fun updatePhone(phone10: String) {
         val phone = phone10.filter { it.isDigit() }
         if (phone.length != 10) {

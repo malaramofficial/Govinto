@@ -3,11 +3,17 @@ package com.aistudio.govinto.rider.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+
+/** Thrown when the customer-stated delivery OTP does not match. The
+ *  ViewModel counts these per order and locks after a few tries. The OTP
+ *  itself is never put in the message, model, UI or any log. */
+class WrongDeliveryOtpException :
+    IllegalArgumentException("Delivery OTP galat hai — customer se sahi OTP lekar phir try karein")
 
 /**
  * Firestore + Google Sign-In access for the rider app. Same Firebase
@@ -20,6 +26,14 @@ import kotlinx.coroutines.tasks.await
  * and this project is on Spark, so phone+OTP login was removed.
  * A Google login has no phone number: the rider document's "phone" is
  * empty until the rider adds it from Profile.
+ *
+ * Approval gate (round-3): the profile is created with approved=false
+ * and the app can never change it — Rohit sets approved=true in the
+ * Firebase console. The round-3 firestore.rules only let an approved
+ * rider read/accept the PACKED pool. Before those rules are redeployed
+ * the pool is technically readable, but the app still shows the
+ * pending-approval state, so behaviour is the same either way and a
+ * PERMISSION_DENIED never crashes or dead-ends the list.
  *
  * Self-accept model (user decision): the rider sees PACKED orders with no
  * rider yet and taps Accept — first come, first served (a transaction
@@ -37,8 +51,6 @@ class RiderService {
     private val ridersCollection = firestore.collection("riders")
 
     val currentUid: String? get() = auth.currentUser?.uid
-    /** Null for Google Sign-In (no phone number on the Firebase user). */
-    val currentPhone: String? get() = auth.currentUser?.phoneNumber
     /** Display name from the Google account, if the account has one. */
     val currentDisplayName: String? get() = auth.currentUser?.displayName
 
@@ -54,19 +66,50 @@ class RiderService {
         return if (doc.exists()) documentToProfile(doc) else null
     }
 
+    /**
+     * Live own-profile. Emits null when the document does not exist yet.
+     * This is how an approval flip in the console reaches the app without
+     * a restart. Errors close the flow; the ViewModel retries with
+     * backoff and shows a retry action — never a terminal dead screen.
+     */
+    fun myProfileFlow(uid: String): Flow<RiderProfile?> = callbackFlow {
+        val registration = ridersCollection.document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                trySend(
+                    if (snapshot != null && snapshot.exists()) documentToProfile(snapshot)
+                    else null
+                )
+            }
+        awaitClose { registration.remove() }
+    }
+
+    /**
+     * Create-or-rename the profile in one transaction. Create writes
+     * approved=false (see RiderProfileLogic); re-save writes only
+     * uid/name/updatedAt and can never overwrite approved, phone,
+     * createdAt, isOnline or fcmToken.
+     */
     suspend fun saveProfile(name: String): RiderProfile {
         val uid = requireUid()
         val now = System.currentTimeMillis()
-        val data = hashMapOf<String, Any>(
-            "uid" to uid,
-            "name" to name.trim(),
-            "phone" to (currentPhone ?: ""),
-            "isOnline" to true,
-            "createdAt" to now,
-            "updatedAt" to now
-        )
-        ridersCollection.document(uid).set(data, SetOptions.merge()).await()
-        return RiderProfile(uid = uid, name = name.trim(), phone = currentPhone ?: "", isOnline = true, createdAt = now, updatedAt = now)
+        return firestore.runTransaction { transaction ->
+            val ref = ridersCollection.document(uid)
+            val doc = transaction.get(ref)
+            if (doc.exists()) {
+                transaction.update(ref, RiderProfileLogic.updateFields(uid, name, now))
+                documentToProfile(doc).copy(name = name.trim(), updatedAt = now)
+            } else {
+                transaction.set(ref, RiderProfileLogic.createFields(uid, name, now))
+                RiderProfile(
+                    uid = uid, name = name.trim(), phone = "", approved = false,
+                    isOnline = true, createdAt = now, updatedAt = now
+                )
+            }
+        }.await()
     }
 
     suspend fun setOnline(isOnline: Boolean) {
@@ -77,9 +120,9 @@ class RiderService {
     }
 
     /**
-     * Adds the rider's mobile number later — Google Sign-In carries no
+     * Adds/changes the rider's mobile number — Google Sign-In carries no
      * phone number, so a new rider's profile starts with an empty phone.
-     * Called from Profile; 10 digits, stored as-is (no +91 prefix).
+     * 10 digits, stored as-is (no +91 prefix).
      */
     suspend fun updatePhone(phone10: String): RiderProfile {
         val uid = requireUid()
@@ -92,13 +135,14 @@ class RiderService {
     }
 
     /**
-     * Saves this device's FCM token on the rider's own document so a future
-     * sender can target this device. Only when the rider document already
+     * Saves this device's FCM token on the rider's own document so the
+     * poller can target this device. Only when the rider document already
      * exists — a token saved before registration must not create a
      * half-empty rider document.
      */
     suspend fun saveFcmToken(token: String) {
         val uid = auth.currentUser?.uid ?: return
+        if (token.isBlank()) return
         val ref = ridersCollection.document(uid)
         if (!ref.get().await().exists()) return
         ref.update(
@@ -106,26 +150,59 @@ class RiderService {
         ).await()
     }
 
+    /**
+     * Fetches the CURRENT FCM token and saves it. Must be called after
+     * login/profile load: FCM usually generates the token at install,
+     * before any profile exists, and onNewToken may not fire again for
+     * months (round-3 R-C4 — tokens were silently never saved).
+     */
+    suspend fun fetchAndSaveFcmToken() {
+        val token = FirebaseMessaging.getInstance().token.await()
+        saveFcmToken(token)
+    }
+
+    /**
+     * Logout cleanup, called BEFORE sign-out while still authenticated:
+     * stop pushes to this (possibly shared) device and mark offline.
+     * Best-effort — the caller proceeds with sign-out either way.
+     */
+    suspend fun clearSessionData() {
+        val uid = auth.currentUser?.uid ?: return
+        val ref = ridersCollection.document(uid)
+        if (!ref.get().await().exists()) return
+        ref.update(
+            mapOf(
+                "fcmToken" to "",
+                "isOnline" to false,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        ).await()
+    }
+
     private fun documentToProfile(doc: DocumentSnapshot): RiderProfile {
         return RiderProfile(
             uid = doc.id,
-            name = doc.getString("name").orEmpty(),
-            phone = doc.getString("phone").orEmpty(),
-            isOnline = doc.getBoolean("isOnline") ?: true,
-            fcmToken = doc.getString("fcmToken").orEmpty(),
-            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
-            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis()
+            name = strField(doc, "name"),
+            phone = strField(doc, "phone"),
+            // Missing approved (legacy profile) = not approved yet.
+            approved = doc.get("approved") as? Boolean ?: false,
+            isOnline = doc.get("isOnline") as? Boolean ?: true,
+            fcmToken = strField(doc, "fcmToken"),
+            createdAt = longField(doc, "createdAt") ?: System.currentTimeMillis(),
+            updatedAt = longField(doc, "updatedAt") ?: System.currentTimeMillis()
         )
     }
 
     // ---- Orders ----
 
     /**
-     * Live PACKED orders, newest first. Sorted client-side: an equality
-     * filter plus orderBy on another field would need a composite Firestore
-     * index, and a missing index fails the listener at runtime. Orders that
-     * already have a rider are filtered out client-side (the rules also
-     * hide them from this rider).
+     * Live PACKED orders, newest first. The query constrains only
+     * status==PACKED: under the round-3 rules that is provable for an
+     * APPROVED rider (pool read = PACKED && approved), and assigned
+     * orders are filtered out client-side. Sorted client-side — an
+     * equality filter plus orderBy on another field would need a
+     * composite Firestore index. Errors close the flow; the ViewModel
+     * retries with backoff + a manual retry button.
      */
     fun availableOrdersFlow(): Flow<List<RiderOrder>> = callbackFlow {
         val registration = ordersCollection.whereEqualTo("status", OrderStatus.PACKED.name)
@@ -143,13 +220,7 @@ class RiderService {
     }
 
     /** Live orders accepted by (or delivered by) this rider, newest first. */
-    fun myOrdersFlow(): Flow<List<RiderOrder>> = callbackFlow {
-        val uid = auth.currentUser?.uid
-        if (uid == null) {
-            trySend(emptyList())
-            close()
-            return@callbackFlow
-        }
+    fun myOrdersFlow(uid: String): Flow<List<RiderOrder>> = callbackFlow {
         val registration = ordersCollection.whereEqualTo("riderId", uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
@@ -163,9 +234,12 @@ class RiderService {
         awaitClose { registration.remove() }
     }
 
-    suspend fun getOrder(orderId: String): RiderOrder? {
-        val doc = ordersCollection.document(orderId).get().await()
-        return if (doc.exists()) documentToOrder(doc) else null
+    /** Shop phone for the stuck-order call button (shops are readable). */
+    suspend fun getShopPhone(shopId: String): String {
+        if (shopId.isBlank()) return ""
+        val doc = firestore.collection("shops").document(shopId).get().await()
+        if (!doc.exists()) return ""
+        return strField(doc, "phone").ifBlank { strField(doc, "ownerPhone") }
     }
 
     /**
@@ -173,6 +247,9 @@ class RiderService {
      * refuses the accept if another rider took the order a moment earlier or
      * the order is no longer PACKED. Status stays PACKED — the vendor's
      * handover moves it to OUT_FOR_DELIVERY after verifying the pickup OTP.
+     * The concurrent-order cap is checked in the ViewModel (a transaction
+     * cannot count query results); the rules independently require an
+     * approved rider for this write.
      */
     suspend fun acceptOrder(orderId: String, riderName: String): RiderOrder {
         val uid = requireUid()
@@ -225,25 +302,47 @@ class RiderService {
     }
 
     /**
-     * Mark delivered. The customer must state the delivery OTP — the rider
-     * types what the customer says, and it is verified here against the
-     * order's deliveryOtp. The OTP is NEVER shown by this app.
+     * Mark delivered, in ONE transaction: re-read the order, confirm it is
+     * still mine and OUT_FOR_DELIVERY, verify the customer-stated delivery
+     * OTP, then write status+updatedAt (the only fields the rules allow
+     * here — updatedAt doubles as the delivery time for earnings).
+     * The OTP is compared inside the transaction and never leaves it.
      */
     suspend fun markDelivered(orderId: String, otpEntered: String): RiderOrder {
         val uid = requireUid()
-        val ref = ordersCollection.document(orderId)
-        val doc = ref.get().await()
-        val current = documentToOrder(doc)
-        require(current.riderId == uid) { "Ye order aapka nahi hai" }
-        require(current.orderStatus == OrderStatus.OUT_FOR_DELIVERY) { "Order abhi OUT_FOR_DELIVERY nahi hai" }
-        val deliveryOtp = doc.getString("deliveryOtp").orEmpty()
-        require(deliveryOtp.isNotBlank() && otpEntered.trim() == deliveryOtp) {
-            "Delivery OTP galat hai — customer se sahi OTP lekar phir try karein"
-        }
         val now = System.currentTimeMillis()
-        ref.update(mapOf("status" to OrderStatus.DELIVERED.name, "updatedAt" to now)).await()
-        return current.copy(status = OrderStatus.DELIVERED.name, updatedAt = now)
+        return firestore.runTransaction { transaction ->
+            val ref = ordersCollection.document(orderId)
+            val doc = transaction.get(ref)
+            require(doc.exists()) { "Order not found" }
+            val current = documentToOrder(doc)
+            require(current.riderId == uid) { "Ye order aapka nahi hai" }
+            require(current.orderStatus == OrderStatus.OUT_FOR_DELIVERY) {
+                "Order abhi OUT_FOR_DELIVERY nahi hai"
+            }
+            val deliveryOtp = strField(doc, "deliveryOtp")
+            if (deliveryOtp.isBlank() || otpEntered.trim() != deliveryOtp) {
+                throw WrongDeliveryOtpException()
+            }
+            transaction.update(
+                ref,
+                mapOf("status" to OrderStatus.DELIVERED.name, "updatedAt" to now)
+            )
+            current.copy(status = OrderStatus.DELIVERED.name, updatedAt = now)
+        }.await()
     }
+
+    // Tolerant field readers: getString/getLong THROW on a type mismatch
+    // (e.g. a Double totalPaise), which inside a snapshot listener would
+    // kill the flow. These return null/"" instead.
+    private fun strField(doc: DocumentSnapshot, field: String): String =
+        doc.get(field) as? String ?: ""
+
+    private fun longField(doc: DocumentSnapshot, field: String): Long? =
+        (doc.get(field) as? Number)?.toLong()
+
+    private fun doubleField(doc: DocumentSnapshot, field: String): Double? =
+        (doc.get(field) as? Number)?.toDouble()
 
     @Suppress("UNCHECKED_CAST")
     fun documentToOrder(doc: DocumentSnapshot): RiderOrder {
@@ -253,42 +352,39 @@ class RiderService {
                     nameEn = (map["nameEn"] as? String).orEmpty()
                         .ifBlank { map["name"] as? String ?: "" },
                     nameHi = map["nameHi"] as? String ?: "",
-                    pricePaise = when (val p = map["pricePaise"]) {
-                        is Long -> p
-                        is Number -> p.toLong()
-                        else -> 0L
-                    },
-                    quantity = when (val q = map["quantity"] ?: map["qty"]) {
-                        is Long -> q.toInt()
-                        is Number -> q.toInt()
-                        else -> 1
-                    },
+                    pricePaise = (map["pricePaise"] as? Number)?.toLong() ?: 0L,
+                    quantity = ((map["quantity"] ?: map["qty"]) as? Number)?.toInt() ?: 1,
                     unit = map["unit"] as? String ?: ""
                 )
             }
         }.orEmpty()
-        val totalPaise = doc.getLong("totalPaise")
-            ?: items.sumOf { it.totalPaise }
-        val rawStatus = doc.getString("status") ?: OrderStatus.PLACED.name
+        val totalPaise = longField(doc, "totalPaise") ?: items.sumOf { it.totalPaise }
+        val rawStatus = strField(doc, "status").ifBlank { OrderStatus.PLACED.name }
         val status = if (rawStatus == "NEW") OrderStatus.PLACED.name else rawStatus
         return RiderOrder(
             cloudId = doc.id,
-            shopId = doc.getString("shopId").orEmpty(),
-            shopNameEn = (doc.getString("shopNameEn") ?: doc.getString("shopName")).orEmpty(),
-            shopNameHi = doc.getString("shopNameHi").orEmpty(),
-            customerUid = doc.getString("customerUid").orEmpty(),
-            customerName = doc.getString("customerName").orEmpty(),
-            customerPhone = doc.getString("customerPhone").orEmpty(),
-            deliveryAddress = (doc.getString("deliveryAddress") ?: doc.getString("customerAddress")).orEmpty(),
+            shopId = strField(doc, "shopId"),
+            shopNameEn = strField(doc, "shopNameEn").ifBlank { strField(doc, "shopName") },
+            shopNameHi = strField(doc, "shopNameHi"),
+            shopPhone = strField(doc, "shopPhone").ifBlank { strField(doc, "ownerPhone") },
+            customerUid = strField(doc, "customerUid"),
+            customerName = strField(doc, "customerName"),
+            customerPhone = strField(doc, "customerPhone"),
+            deliveryAddress = strField(doc, "deliveryAddress")
+                .ifBlank { strField(doc, "customerAddress") },
             items = items,
+            subtotalPaise = longField(doc, "subtotalPaise") ?: 0L,
+            deliveryFeePaise = longField(doc, "deliveryFeePaise") ?: 0L,
             totalPaise = totalPaise,
+            paymentMethod = strField(doc, "paymentMethod"),
+            deliveryDistanceKm = doubleField(doc, "deliveryDistanceKm"),
             status = status,
-            pickupOtp = doc.getString("pickupOtp").orEmpty(),
-            riderId = doc.getString("riderId").orEmpty(),
-            riderName = doc.getString("riderName").orEmpty(),
-            riderAcceptedAt = doc.getLong("riderAcceptedAt") ?: 0L,
-            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
-            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis()
+            pickupOtp = strField(doc, "pickupOtp"),
+            riderId = strField(doc, "riderId"),
+            riderName = strField(doc, "riderName"),
+            riderAcceptedAt = longField(doc, "riderAcceptedAt") ?: 0L,
+            createdAt = longField(doc, "createdAt") ?: System.currentTimeMillis(),
+            updatedAt = longField(doc, "updatedAt") ?: System.currentTimeMillis()
         )
     }
 }

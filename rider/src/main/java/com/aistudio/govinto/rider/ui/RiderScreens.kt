@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +61,11 @@ import com.aistudio.govinto.rider.ui.theme.SuccessGreen
 import com.aistudio.govinto.rider.ui.theme.SwooshOrange
 
 @Composable
-fun RiderApp(viewModel: RiderViewModel = viewModel()) {
+fun RiderApp(
+    viewModel: RiderViewModel = viewModel(),
+    deepLinkOrderId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val step by viewModel.authStep.collectAsState()
     val message by viewModel.message.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -67,7 +74,7 @@ fun RiderApp(viewModel: RiderViewModel = viewModel()) {
         when (step) {
             AuthStep.LOGIN -> LoginScreen(viewModel)
             AuthStep.REGISTER_NAME -> RegisterScreen(viewModel)
-            AuthStep.SIGNED_IN -> HomeScreen(viewModel)
+            AuthStep.SIGNED_IN -> HomeScreen(viewModel, deepLinkOrderId, onDeepLinkConsumed)
         }
         if (isLoading) {
             Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -117,7 +124,9 @@ private fun LoginScreen(viewModel: RiderViewModel) {
             colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
         ) { Text("Google se login karein") }
         Text(
-            "Aapka naam Google account se liya jayega. Mobile number login me nahi milta — use Profile se baad me jod sakte hain.",
+            "Aapka naam Google account se liya jayega. Mobile number login me nahi milta — " +
+                "use Profile se baad me jod sakte hain. Pehle login ke baad GoVinto team ka " +
+                "approval chahiye — approval ke baad hi orders dikhenge.",
             fontSize = 13.sp
         )
     }
@@ -147,12 +156,36 @@ private fun RegisterScreen(viewModel: RiderViewModel) {
 private enum class HomeTab { AVAILABLE, MINE, EARNINGS, PROFILE }
 
 @Composable
-private fun HomeScreen(viewModel: RiderViewModel) {
+private fun HomeScreen(
+    viewModel: RiderViewModel,
+    deepLinkOrderId: String?,
+    onDeepLinkConsumed: () -> Unit
+) {
     var tab by remember { mutableStateOf(HomeTab.AVAILABLE) }
-    var detailOrder by remember { mutableStateOf<RiderOrder?>(null) }
+    var detailOrderId by remember { mutableStateOf<String?>(null) }
     val profile by viewModel.profile.collectAsState()
     val available by viewModel.availableOrders.collectAsState()
     val mine by viewModel.myOrders.collectAsState()
+    val poolError by viewModel.poolError.collectAsState()
+    val myOrdersError by viewModel.myOrdersError.collectAsState()
+    val profileError by viewModel.profileError.collectAsState()
+
+    // Notification tap: open that order's detail once it appears in a list.
+    LaunchedEffect(deepLinkOrderId, available, mine) {
+        val id = deepLinkOrderId ?: return@LaunchedEffect
+        when {
+            mine.any { it.cloudId == id } -> {
+                tab = HomeTab.MINE
+                detailOrderId = id
+                onDeepLinkConsumed()
+            }
+            available.any { it.cloudId == id } -> {
+                tab = HomeTab.AVAILABLE
+                detailOrderId = id
+                onDeepLinkConsumed()
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -173,16 +206,36 @@ private fun HomeScreen(viewModel: RiderViewModel) {
         }
         Box(Modifier.weight(1f)) {
             when (tab) {
-                HomeTab.AVAILABLE -> OrderList(
-                    orders = available,
-                    emptyText = "Abhi koi naya order nahi hai.\nPACKED hote hi yahan dikhega.",
-                    onOpen = { detailOrder = it }
-                )
-                HomeTab.MINE -> OrderList(
-                    orders = mine,
-                    emptyText = "Abhi aapne koi order nahi liya hai.",
-                    onOpen = { detailOrder = it }
-                )
+                HomeTab.AVAILABLE -> when {
+                    profile == null -> LoadingOrError(
+                        error = profileError,
+                        loadingText = "Profile load ho rahi hai…",
+                        onRetry = { viewModel.retryProfile() }
+                    )
+                    profile?.approved != true -> PendingApprovalScreen(viewModel)
+                    else -> Column(Modifier.fillMaxSize()) {
+                        if (profile?.isOnline != true) {
+                            InfoBanner(
+                                "Aap Offline hain — naye order ke notification nahi aayenge. " +
+                                    "List yahan dekh sakte hain; order lene ke liye Online karna behtar hai."
+                            )
+                        }
+                        poolError?.let { ErrorBanner(it) { viewModel.retryPool() } }
+                        OrderList(
+                            orders = available,
+                            emptyText = "Abhi koi naya order nahi hai.\nPACKED hote hi yahan dikhega.",
+                            onOpen = { detailOrderId = it.cloudId }
+                        )
+                    }
+                }
+                HomeTab.MINE -> Column(Modifier.fillMaxSize()) {
+                    myOrdersError?.let { ErrorBanner(it) { viewModel.retryMyOrders() } }
+                    OrderList(
+                        orders = mine,
+                        emptyText = "Abhi aapne koi order nahi liya hai.",
+                        onOpen = { detailOrderId = it.cloudId }
+                    )
+                }
                 HomeTab.EARNINGS -> EarningsScreen(viewModel)
                 HomeTab.PROFILE -> ProfileScreen(viewModel)
             }
@@ -198,8 +251,14 @@ private fun HomeScreen(viewModel: RiderViewModel) {
         }
     }
 
-    detailOrder?.let { order ->
-        OrderDetailDialog(order = order, viewModel = viewModel, onClose = { detailOrder = null })
+    // Live-bound detail: always the freshest copy from either list, so
+    // status/OTP/buttons update while the dialog is open.
+    detailOrderId?.let { id ->
+        val live = mine.firstOrNull { it.cloudId == id }
+            ?: available.firstOrNull { it.cloudId == id }
+        if (live != null) {
+            OrderDetailDialog(order = live, viewModel = viewModel, onClose = { detailOrderId = null })
+        }
     }
 }
 
@@ -207,6 +266,74 @@ private fun HomeScreen(viewModel: RiderViewModel) {
 private fun TabButton(label: String, selected: Boolean, onClick: () -> Unit) {
     TextButton(onClick = onClick) {
         Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun InfoBanner(text: String) {
+    Text(
+        text,
+        modifier = Modifier.fillMaxWidth().background(BrandBlueLight).padding(12.dp),
+        fontSize = 13.sp
+    )
+}
+
+@Composable
+private fun ErrorBanner(text: String, onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFFFFEBEE)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, modifier = Modifier.weight(1f), fontSize = 13.sp, color = NewOrderRed)
+        TextButton(onClick = onRetry) { Text("Phir try karein") }
+    }
+}
+
+@Composable
+private fun LoadingOrError(error: String?, loadingText: String, onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+    ) {
+        if (error == null) {
+            CircularProgressIndicator()
+            Text(loadingText, textAlign = TextAlign.Center)
+        } else {
+            Text(error, textAlign = TextAlign.Center, color = NewOrderRed)
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Phir try karein") }
+        }
+    }
+}
+
+/**
+ * Shown until Rohit sets approved=true on riders/{uid} in the Firebase
+ * console. The pool stays hidden; Profile/logout remain reachable.
+ */
+@Composable
+private fun PendingApprovalScreen(viewModel: RiderViewModel) {
+    val profile by viewModel.profile.collectAsState()
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+    ) {
+        Text("Approval pending hai", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Namaste ${profile?.name ?: ""}! Aapki profile ban gayi hai. " +
+                "GoVinto team ke approval ke baad hi naye orders dikhenge aur aap order le payenge.",
+            textAlign = TextAlign.Center
+        )
+        Text(
+            "Approval milte hi ye screen apne aap hat jayegi — app band karke kholne ki " +
+                "zaroorat nahi. Tab tak Profile me apna mobile number jod dein, taaki team " +
+                "aapko pehchan sake.",
+            textAlign = TextAlign.Center, fontSize = 13.sp
+        )
+        OutlinedButton(onClick = { viewModel.retryProfile() }) { Text("Approval check karein") }
     }
 }
 
@@ -231,7 +358,22 @@ private fun OrderList(orders: List<RiderOrder>, emptyText: String, onOpen: (Ride
                         Text(statusHindi(order.orderStatus), color = statusColor(order.orderStatus))
                     }
                     Text("${order.customerName} • ${order.itemCount} item")
-                    Text(PriceFormat.formatPaise(order.totalPaise), fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            PriceFormat.formatPaise(order.totalPaise),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        order.deliveryDistanceKm?.let { km ->
+                            Text("${"%.1f".format(km)} km", fontSize = 13.sp)
+                        }
+                    }
+                    if (order.isCod) {
+                        Text(
+                            "COD — customer se ${PriceFormat.formatPaise(order.totalPaise)} cash lena hai",
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SuccessGreen
+                        )
+                    }
                     if (order.deliveryAddress.isNotBlank()) {
                         Text(order.deliveryAddress, fontSize = 13.sp)
                     }
@@ -245,20 +387,67 @@ private fun OrderList(orders: List<RiderOrder>, emptyText: String, onOpen: (Ride
 private fun OrderDetailDialog(order: RiderOrder, viewModel: RiderViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
     val profile by viewModel.profile.collectAsState()
-    var deliveryOtp by remember { mutableStateOf("") }
+    val actionInFlight by viewModel.actionInFlight.collectAsState()
+    val otpVersion by viewModel.otpAttemptsVersion.collectAsState()
+    var deliveryOtp by remember(order.cloudId) { mutableStateOf("") }
+    var shopPhone by remember(order.cloudId) { mutableStateOf(order.shopPhone) }
+    LaunchedEffect(order.cloudId) {
+        if (shopPhone.isBlank()) shopPhone = viewModel.shopPhone(order)
+    }
     val isMine = order.riderId.isNotBlank() && order.riderId == profile?.uid
+    val otpLocked = remember(order.cloudId, otpVersion) { viewModel.otpLocked(order.cloudId) }
+    val otpLeft = remember(order.cloudId, otpVersion) { viewModel.otpAttemptsLeft(order.cloudId) }
+
+    fun call(number: String) {
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
+    }
+
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(order.shopName) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text("${order.customerName} • ${order.customerPhone}")
                 if (order.deliveryAddress.isNotBlank()) Text("Pata: ${order.deliveryAddress}")
                 Text("Status: ${statusHindi(order.orderStatus)}")
                 for (item in order.items) {
                     Text("• ${item.nameHi.ifBlank { item.nameEn }} x ${item.quantity} — ${PriceFormat.formatPaise(item.totalPaise)}")
                 }
+                if (order.subtotalPaise > 0 || order.deliveryFeePaise > 0) {
+                    Text("Samaan: ${PriceFormat.formatPaise(order.subtotalPaise)}")
+                    Text("Delivery charge: ${PriceFormat.formatPaise(order.deliveryFeePaise)}")
+                }
                 Text("Kul: ${PriceFormat.formatPaise(order.totalPaise)}", fontWeight = FontWeight.Bold)
+                when {
+                    order.isCod -> Text(
+                        "COD hai — customer se ${PriceFormat.formatPaise(order.totalPaise)} cash lena hai.",
+                        fontWeight = FontWeight.Bold, color = SuccessGreen
+                    )
+                    order.paymentMethod.isNotBlank() ->
+                        Text("Payment: ${order.paymentMethod} — kul ${PriceFormat.formatPaise(order.totalPaise)}")
+                    else -> Text(
+                        "Payment ki jaankari order me nahi hai — kul " +
+                            "${PriceFormat.formatPaise(order.totalPaise)} customer se confirm karein."
+                    )
+                }
+                order.deliveryDistanceKm?.let { km ->
+                    Text("Doori (andaaz): ${"%.1f".format(km)} km")
+                }
+                val bonus = RiderOrderLogic.distanceBonusPaise(order.deliveryDistanceKm)
+                Text(
+                    if (bonus > 0) {
+                        "Aapki kamayi (andaaz): ₹25 base + ${PriceFormat.formatPaise(bonus)} " +
+                            "distance bonus = ${PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(order))}"
+                    } else {
+                        "Aapki kamayi (andaaz): ₹25 base" +
+                            if (order.deliveryDistanceKm == null) " (doori ka data nahi hai, bonus nahi juda)"
+                            else ""
+                    },
+                    fontSize = 13.sp
+                )
                 if (order.riderName.isNotBlank()) Text("Rider: ${order.riderName}")
                 // Pickup OTP: shown ONLY to the rider who accepted this order,
                 // so they can state it to the shopkeeper at pickup.
@@ -269,40 +458,71 @@ private fun OrderDetailDialog(order: RiderOrder, viewModel: RiderViewModel, onCl
                     )
                 }
                 if (isMine && order.orderStatus == OrderStatus.OUT_FOR_DELIVERY) {
-                    Text("Customer se delivery OTP lekar yahan daalein:")
-                    OutlinedTextField(
-                        value = deliveryOtp,
-                        onValueChange = { deliveryOtp = it.filter { ch -> ch.isDigit() }.take(4) },
-                        label = { Text("4 digit delivery OTP") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    if (otpLocked) {
+                        Text(
+                            "Bahut baar galat OTP dala gaya — ye order ab app se deliver nahi hoga. " +
+                                "Customer ko call karein, na mile to dukaan ko call karke madad lein.",
+                            color = NewOrderRed, fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Text("Customer se delivery OTP lekar yahan daalein:")
+                        OutlinedTextField(
+                            value = deliveryOtp,
+                            onValueChange = { deliveryOtp = it.filter { ch -> ch.isDigit() }.take(4) },
+                            label = { Text("4 digit delivery OTP") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (otpLeft < RiderOrderLogic.MAX_OTP_ATTEMPTS) {
+                            Text("Galat OTP ke $otpLeft try aur bache hain.", fontSize = 13.sp, color = NewOrderRed)
+                        }
+                    }
+                    Text(
+                        "Madad: customer na mile ya OTP na de to pehle customer ko call karein, " +
+                            "phir dukaan ko. Samaan bina OTP ke na dein.",
+                        fontSize = 13.sp
                     )
                 }
-                if (order.customerPhone.isNotBlank()) {
-                    OutlinedButton(onClick = {
-                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${order.customerPhone}"))
-                        context.startActivity(intent)
-                    }) { Text("Customer ko call karein") }
+                if (order.orderStatus == OrderStatus.DELIVERED && isMine) {
+                    Text("Ye order deliver ho gaya hai. Dhanyavaad!", color = SuccessGreen, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (order.customerPhone.isNotBlank()) {
+                        OutlinedButton(onClick = { call(order.customerPhone) }) {
+                            Text("Customer ko call")
+                        }
+                    }
+                    if (shopPhone.isNotBlank()) {
+                        OutlinedButton(onClick = { call(shopPhone) }) {
+                            Text("Dukaan ko call")
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
             when {
                 !isMine && order.orderStatus == OrderStatus.PACKED -> {
+                    // Stay open after accept: the live order flips to mine
+                    // and the pickup OTP appears right here.
                     Button(
-                        onClick = { viewModel.acceptOrder(order); onClose() },
+                        onClick = { viewModel.acceptOrder(order) },
+                        enabled = !actionInFlight,
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
                     ) { Text("Accept karein") }
                 }
                 isMine && order.orderStatus == OrderStatus.PACKED -> {
-                    OutlinedButton(onClick = { viewModel.releaseOrder(order); onClose() }) {
-                        Text("Order chhodein")
-                    }
+                    OutlinedButton(
+                        onClick = { viewModel.releaseOrder(order); onClose() },
+                        enabled = !actionInFlight
+                    ) { Text("Order chhodein") }
                 }
                 isMine && order.orderStatus == OrderStatus.OUT_FOR_DELIVERY -> {
+                    // Stay open on a wrong OTP so the rider can retype.
                     Button(
-                        onClick = { viewModel.markDelivered(order, deliveryOtp); onClose() },
+                        onClick = { viewModel.markDelivered(order, deliveryOtp) },
+                        enabled = !actionInFlight && !otpLocked && deliveryOtp.length == 4,
                         colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
                     ) { Text("Delivered karein") }
                 }
@@ -316,45 +536,71 @@ private fun OrderDetailDialog(order: RiderOrder, viewModel: RiderViewModel, onCl
 
 @Composable
 private fun EarningsScreen(viewModel: RiderViewModel) {
+    // Recompute whenever my orders change.
     val myOrders by viewModel.myOrders.collectAsState()
-    val count = myOrders.count { it.orderStatus == OrderStatus.DELIVERED }
-    val total = RiderOrderLogic.earningsPaise(count)
+    val myOrdersError by viewModel.myOrdersError.collectAsState()
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Kamayi", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Delivered orders: $count", fontSize = 18.sp)
-        Text("Kul kamayi: ${PriceFormat.formatPaise(total)}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text("Har delivered order par ₹25 base milta hai. Distance bonus (₹8/extra km) abhi nahi judta — order me distance ka data nahi hota.")
+        myOrdersError?.let { ErrorBanner(it) { viewModel.retryMyOrders() } }
+        Text("Aaj delivered: ${viewModel.todayDeliveredCount} order", fontSize = 16.sp)
+        Text(
+            "Aaj ki kamayi (andaaz): ${PriceFormat.formatPaise(viewModel.todayEarningsPaise)}",
+            fontSize = 18.sp, fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("Kul delivered: ${viewModel.totalDeliveredCount} order", fontSize = 16.sp)
+        Text(
+            "Kul kamayi (andaaz): ${PriceFormat.formatPaise(viewModel.totalEarningsPaise)}",
+            fontSize = 20.sp, fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Har delivered order par ₹25 base milta hai. Order me doori (deliveryDistanceKm) " +
+                "ho to pehle 1 km ke baad har km par ₹8 bonus andaaz se judta hai. Ye andaaz hai — " +
+                "asal bhugtan GoVinto team ke hisaab se hoga. (${myOrders.size} order load hue hain.)",
+            fontSize = 13.sp
+        )
     }
 }
 
 @Composable
 private fun ProfileScreen(viewModel: RiderViewModel) {
     val profile by viewModel.profile.collectAsState()
+    val profileError by viewModel.profileError.collectAsState()
     var phone by remember(profile?.phone) { mutableStateOf(profile?.phone ?: "") }
-    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Profile", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        profileError?.let { ErrorBanner(it) { viewModel.retryProfile() } }
         Text("Naam: ${profile?.name ?: ""}")
+        Text(
+            if (profile?.approved == true) "Approval: mil gaya hai — aap orders le sakte hain."
+            else "Approval: pending hai — GoVinto team ke approval ke baad orders dikhenge.",
+            fontWeight = FontWeight.Bold,
+            color = if (profile?.approved == true) SuccessGreen else SwooshOrange
+        )
         // Google Sign-In carries no phone number, so a new rider's phone
         // is empty until they add it here. Nothing blocks on it.
         if (profile?.phone.isNullOrBlank()) {
             Text("Mobile: abhi nahi joda gaya — neeche se jod sakte hain.")
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(10) },
-                label = { Text("Mobile number") },
-                prefix = { Text("+91 ") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = { viewModel.updatePhone(phone) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
-            ) { Text("Mobile jodein") }
         } else {
             Text("Mobile: ${profile?.phone}")
         }
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(10) },
+            label = { Text("Mobile number") },
+            prefix = { Text("+91 ") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = { viewModel.updatePhone(phone) },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+        ) { Text(if (profile?.phone.isNullOrBlank()) "Mobile jodein" else "Mobile badlein") }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Online", modifier = Modifier.weight(1f))
             Switch(
@@ -362,7 +608,10 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
                 onCheckedChange = { viewModel.setOnline(it) }
             )
         }
-        Text("Note: Online/Offline abhi sirf aapki profile me save hota hai — order dikhne par iska asar v1 me nahi padta.")
+        Text(
+            "Offline hone par naye order ke notification nahi aayenge. " +
+                "App kholne par order list phir bhi dekh sakte hain."
+        )
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = { viewModel.signOut() },

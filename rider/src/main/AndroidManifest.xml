@@ -17,6 +17,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.GoVintoRider">
             <intent-filter>
@@ -25,10 +26,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- FCM: shows a notification when a new order is available while
-             the app is closed. The server sender is a follow-up (see
-             rider/README.md) — until then the app shows available orders
-             live while it is open. -->
+        <!-- FCM: the GitHub Actions poller on main pushes new-order
+             alerts to approved, online riders. The default channel below
+             must match RiderMessagingService.CHANNEL_ID so background
+             pushes land on the pre-created channel. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="govinto_rider_new_order" />
         <service
             android:name=".data.RiderMessagingService"
             android:exported="false">
