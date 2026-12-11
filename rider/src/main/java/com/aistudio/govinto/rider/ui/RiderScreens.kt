@@ -1673,14 +1673,17 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     DetailCard {
                         SectionTitle(Icons.Filled.AccountBalanceWallet, "Aapki kamayi (andaaz)")
                         Spacer(Modifier.height(6.dp))
-                        val bonus = RiderOrderLogic.distanceBonusPaise(order.deliveryDistanceKm)
+                        val kamayiDistanceKm = RiderOrderLogic.effectiveDistanceKm(
+                            order, shopLocation?.first, shopLocation?.second
+                        )
+                        val bonus = RiderOrderLogic.distanceBonusPaise(kamayiDistanceKm)
                         Text(
                             if (bonus > 0) {
                                 "₹25 base + ${PriceFormat.formatPaise(bonus)} distance bonus = " +
-                                    PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(order))
+                                    PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(kamayiDistanceKm))
                             } else {
                                 "₹25 base" +
-                                    if (order.deliveryDistanceKm == null)
+                                    if (kamayiDistanceKm == null)
                                         " (doori ka data nahi hai, bonus nahi juda)"
                                     else ""
                             },
@@ -2111,7 +2114,7 @@ private fun EarningsScreen(viewModel: RiderViewModel) {
         item {
             Text(
                 "Har delivered order par ₹25 base milta hai. Order me doori (deliveryDistanceKm) " +
-                    "ho to pehle 1 km ke baad har km par ₹8 bonus andaaz se judta hai. Ye andaaz " +
+                    "ho to pehle 3 km ke baad har km par ₹8 bonus andaaz se judta hai. Ye andaaz " +
                     "hai — asal bhugtan GoVinto team ke hisaab se hoga. " +
                     "(${myOrders.size} order load hue hain.)",
                 fontSize = 12.5.sp,

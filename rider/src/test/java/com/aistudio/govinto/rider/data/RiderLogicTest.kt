@@ -107,19 +107,25 @@ class RiderLogicTest {
         assertEquals(5, limiter.attemptsLeft("o1"))
     }
 
-    // ---- Round-3: earnings with distance bonus ----
+    // ---- Earnings with distance bonus ----
+    // Constants MUST match admin ProfitModel: Rs25 base covers first
+    // 3 km, +Rs8/km beyond, so kamayi and company fayda reconcile.
 
     @Test
     fun feeEstimateBasePlusDistanceBonus() {
         assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(null))
         assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(0.5))
         assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(1.0))
-        // 3 km: Rs25 + 2 extra km x Rs8 = Rs41
-        assertEquals(4100L, RiderOrderLogic.feeEstimatePaise(3.0))
-        // 8 km: Rs25 + 7 x Rs8 = Rs81
-        assertEquals(8100L, RiderOrderLogic.feeEstimatePaise(8.0))
+        // ~1.49 km (Rohit's 2026-12-11 order) is inside the base 3 km.
+        assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(1.49))
+        assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(3.0))
+        // 3.49 km: Rs25 + 0.49 x Rs8 = Rs28.93
+        assertEquals(2893L, RiderOrderLogic.feeEstimatePaise(3.49))
+        // 8 km: Rs25 + 5 extra km x Rs8 = Rs65
+        assertEquals(6500L, RiderOrderLogic.feeEstimatePaise(8.0))
         assertEquals(0L, RiderOrderLogic.distanceBonusPaise(null))
-        assertEquals(1600L, RiderOrderLogic.distanceBonusPaise(3.0))
+        assertEquals(0L, RiderOrderLogic.distanceBonusPaise(3.0))
+        assertEquals(393L, RiderOrderLogic.distanceBonusPaise(3.49))
     }
 
     @Test
@@ -139,9 +145,10 @@ class RiderLogicTest {
             RiderOrder(status = "CANCELLED", updatedAt = todayMs)
         )
         assertEquals(1, RiderOrderLogic.deliveredCountIn(orders, startToday))
-        assertEquals(4100L, RiderOrderLogic.earningsEstimatePaise(orders, startToday))
+        // 3.0 km is inside the base cover -> flat Rs25.
+        assertEquals(2500L, RiderOrderLogic.earningsEstimatePaise(orders, startToday))
         assertEquals(2, RiderOrderLogic.deliveredCountIn(orders))
-        assertEquals(4100L + 2500L, RiderOrderLogic.earningsEstimatePaise(orders))
+        assertEquals(2500L + 2500L, RiderOrderLogic.earningsEstimatePaise(orders))
     }
 
     // ---- Round-3: concurrent-order cap ----

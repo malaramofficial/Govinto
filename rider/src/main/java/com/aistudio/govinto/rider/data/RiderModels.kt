@@ -40,14 +40,16 @@ object RiderOrderLogic {
     fun canRiderTransition(from: OrderStatus, to: OrderStatus): Boolean =
         from == OrderStatus.OUT_FOR_DELIVERY && to == OrderStatus.DELIVERED
 
-    /** Rider pay decided for launch: Rs 25 base per delivered order, plus
-     *  Rs 8 per extra km beyond the first km when the order carries
-     *  deliveryDistanceKm. This is an ESTIMATE shown to the rider — the
-     *  rules only allow status+updatedAt on the deliver write, so no fee
-     *  snapshot can be stored on the order yet. */
+    /** Rider pay decided 2026-12-10 ("profit, no loss"), SAME constants
+     *  as the admin app's ProfitModel so rider kamayi and company fayda
+     *  always reconcile: Rs 25 base covering the first 3 km, plus Rs 8
+     *  per extra km beyond 3 km when the order's distance is known.
+     *  This is an ESTIMATE shown to the rider — the rules only allow
+     *  status+updatedAt on the deliver write, so no fee snapshot can be
+     *  stored on the order yet. */
     const val BASE_FEE_PAISE: Long = 2500L
     const val PER_EXTRA_KM_PAISE: Long = 800L
-    const val BASE_COVERS_KM: Double = 1.0
+    const val BASE_COVERS_KM: Double = 3.0
 
     /** Max orders a rider may hold at once (PACKED-mine + OUT_FOR_DELIVERY). */
     const val MAX_ACTIVE_ORDERS: Int = 3
@@ -67,7 +69,8 @@ object RiderOrderLogic {
     fun feeEstimatePaise(distanceKm: Double?): Long =
         BASE_FEE_PAISE + distanceBonusPaise(distanceKm)
 
-    fun feeEstimatePaise(order: RiderOrder): Long = feeEstimatePaise(order.deliveryDistanceKm)
+    fun feeEstimatePaise(order: RiderOrder): Long =
+        feeEstimatePaise(effectiveDistanceKm(order))
 
     /** Orders currently held by the rider (accepted, not yet delivered). */
     fun activeOrders(orders: List<RiderOrder>): List<RiderOrder> = orders.filter {
