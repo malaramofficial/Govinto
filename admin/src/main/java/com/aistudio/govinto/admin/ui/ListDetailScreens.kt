@@ -722,6 +722,17 @@ fun OrderDetailScreen(
                 InfoRow("सबटोटल", PriceFormat.formatPaise(order.subtotalPaise))
                 InfoRow("डिलीवरी फीस", PriceFormat.formatPaise(order.deliveryFeePaise))
                 InfoRow("कुल", PriceFormat.formatPaise(order.totalPaise))
+                // Full breakup so the fayda visibly reconciles with the
+                // rider app's kamayi for the same order:
+                // fayda = commission + delivery fee − rider pay.
+                InfoRow(
+                    "कमीशन (${ProfitModel.COMMISSION_PERCENT}%)",
+                    PriceFormat.formatPaise(ProfitModel.commissionPaise(order.subtotalPaise))
+                )
+                InfoRow(
+                    "राइडर को देना",
+                    PriceFormat.formatPaise(ProfitModel.riderPayPaise(order, shop))
+                )
                 InfoRow(
                     "कंपनी फायदा (डिलीवर होने पर)",
                     PriceFormat.formatPaise(ProfitModel.profitPaise(order, shop))
@@ -738,7 +749,7 @@ fun OrderDetailScreen(
                     "राइडर",
                     if (order.hasRider) order.riderName.ifBlank { "राइडर" } else "अभी कोई नहीं"
                 )
-                order.deliveryDistanceKm?.let {
+                ProfitModel.distanceKm(order, shop)?.let {
                     InfoRow("दूरी", String.format("%.1f km", it))
                 }
             }

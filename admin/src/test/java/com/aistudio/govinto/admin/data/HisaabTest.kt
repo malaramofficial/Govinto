@@ -73,6 +73,39 @@ class HisaabTest {
     }
 
     @Test
+    fun zeroDistanceIsUnknownNotZeroKm() {
+        // Legacy orders can carry deliveryDistanceKm = 0.0; that is NOT
+        // a real distance (rider app treats it the same way).
+        val shop = AdminShop(cloudId = "shop1", shopLat = 25.4089, shopLng = 71.6025)
+        val legacy = order(distanceKm = 0.0).copy(deliveryLat = 25.4189, deliveryLng = 71.6025)
+        val d = ProfitModel.distanceKm(legacy, shop)
+        assertTrue(d != null && d in 1.0..1.25) // Haversine fallback, not 0.0
+        // 0.0 with no coords anywhere -> unknown -> flat base.
+        assertEquals(null, ProfitModel.distanceKm(order(distanceKm = 0.0), null))
+        assertEquals(2500L, ProfitModel.riderPayPaise(order(distanceKm = 0.0), null))
+    }
+
+    @Test
+    fun profitReconcilesWithRiderKamayi() {
+        // Rohit's 2026-12-11 order: ₹100 item + ₹20 fee.
+        // At 3.49 km rider pay = 25 + 0.49*8 = ₹28.93;
+        // fayda = commission ₹10 + fee ₹20 − rider ₹28.93 = ₹1.07.
+        val far = order(subtotal = 10000, fee = 2000, distanceKm = 3.49)
+        assertEquals(1000L, ProfitModel.commissionPaise(far.subtotalPaise))
+        assertEquals(2893L, ProfitModel.riderPayPaise(far, null))
+        assertEquals(107L, ProfitModel.profitPaise(far, null))
+        // Unknown distance -> flat ₹25 rider pay, fayda ₹5.
+        val unknown = order(subtotal = 10000, fee = 2000, distanceKm = null)
+        assertEquals(2500L, ProfitModel.riderPayPaise(unknown, null))
+        assertEquals(500L, ProfitModel.profitPaise(unknown, null))
+        // The actual screenshot order was ~1.49 km (inside the base
+        // 3 km): rider ₹25 flat, fayda ₹5 — both apps must show this.
+        val near = order(subtotal = 10000, fee = 2000, distanceKm = 1.49)
+        assertEquals(2500L, ProfitModel.riderPayPaise(near, null))
+        assertEquals(500L, ProfitModel.profitPaise(near, null))
+    }
+
+    @Test
     fun summaryCountsOnlyDeliveredInPeriod() {
         val now = Hisaab.startOfDayMs(1_800_000_000_000L) + 12 * 3600_000L // today noon
         val today = order(id = "a", updatedAt = now - 3600_000)

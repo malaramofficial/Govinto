@@ -58,20 +58,27 @@ object ProfitModel {
 
     /**
      * Delivery distance for rider pay: the customer app's computed
-     * deliveryDistanceKm first, else Haversine shop -> delivery point,
-     * else null (flat base pay).
+     * deliveryDistanceKm first (only when a real positive number —
+     * legacy orders can carry 0.0, which is NOT a distance; same rule
+     * as the rider app), else Haversine shop -> delivery point, else
+     * null (flat base pay).
      */
     fun distanceKm(order: AdminOrder, shop: AdminShop?): Double? {
-        order.deliveryDistanceKm?.takeIf { !it.isNaN() && it >= 0 }?.let { return it }
+        order.deliveryDistanceKm?.takeIf { !it.isNaN() && it > 0 }?.let { return it }
         val sLat = shop?.shopLat
         val sLng = shop?.shopLng
         val dLat = order.deliveryLat
         val dLng = order.deliveryLng
-        if (sLat != null && sLng != null && dLat != null && dLng != null) {
-            return haversineKm(sLat, sLng, dLat, dLng)
+        if (validCoord(sLat, sLng) && validCoord(dLat, dLng)) {
+            val km = haversineKm(sLat!!, sLng!!, dLat!!, dLng!!)
+            if (km > 0) return km
         }
         return null
     }
+
+    private fun validCoord(lat: Double?, lng: Double?): Boolean =
+        lat != null && lng != null && !lat.isNaN() && !lng.isNaN() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
 
     fun riderPayPaise(order: AdminOrder, shop: AdminShop?): Long =
         riderPayPaise(distanceKm(order, shop))
