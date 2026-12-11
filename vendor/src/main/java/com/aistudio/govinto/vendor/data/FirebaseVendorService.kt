@@ -138,6 +138,21 @@ class FirebaseVendorService {
         )
     }
 
+    /**
+     * Opens/closes the shop immediately (the daily toggle). Partial
+     * update of isOpen + updatedAt ONLY — never routed through the
+     * full profile form/saveShop, whose validation (e.g. a legacy
+     * shop's still-empty phone) must not block toggling. Throws on
+     * failure (offline, rules denial, missing doc) so the caller can
+     * show the error instead of failing silently.
+     */
+    suspend fun setShopOpen(isOpen: Boolean) {
+        val uid = requireUid()
+        shopsCollection.document(uid)
+            .update(ShopLogic.shopOpenUpdate(isOpen, System.currentTimeMillis()))
+            .await()
+    }
+
     suspend fun getMyShop(): Shop? {
         val uid = auth.currentUser?.uid ?: return null
         val doc = shopsCollection.document(uid).get().await()

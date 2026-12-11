@@ -165,4 +165,19 @@ class OrderLogicTest {
         assertTrue(text.contains("Delivery fee: ₹20"))
         assertTrue(text.contains("Total: ₹120"))
     }
+
+    @Test
+    fun shopOpenUpdate_onlyTouchesIsOpenAndUpdatedAt() {
+        // The toggle must be a partial update: writing the whole form
+        // (or dropping ownerUid) would fail the deployed rules and let
+        // profile validation (e.g. empty legacy phone) block toggling.
+        assertEquals(
+            mapOf<String, Any>("isOpen" to false, "updatedAt" to 123L),
+            ShopLogic.shopOpenUpdate(isOpen = false, nowMillis = 123L)
+        )
+        assertEquals(
+            mapOf<String, Any>("isOpen" to true, "updatedAt" to 456L),
+            ShopLogic.shopOpenUpdate(isOpen = true, nowMillis = 456L)
+        )
+    }
 }

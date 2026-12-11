@@ -57,6 +57,9 @@ class VendorRepository(
         return saved
     }
 
+    /** Immediate open/closed toggle; throws on failure (see service). */
+    suspend fun setShopOpen(isOpen: Boolean) = firebase.setShopOpen(isOpen)
+
     /** True only when the token actually landed on the shop document. */
     suspend fun saveFcmToken(token: String): Boolean = firebase.saveFcmToken(token)
 

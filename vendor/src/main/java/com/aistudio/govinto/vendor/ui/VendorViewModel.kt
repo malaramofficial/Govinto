@@ -80,6 +80,10 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
+    /** True while an open/closed toggle write is in flight. */
+    private val _shopToggleBusy = MutableStateFlow(false)
+    val shopToggleBusy: StateFlow<Boolean> = _shopToggleBusy.asStateFlow()
+
     private var previousNewIds: Set<String> = emptySet()
     private var syncStarted = false
     private var currentUid: String? = null
@@ -388,6 +392,32 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                     onResult(false)
                 }
             _busy.value = false
+        }
+    }
+
+    /**
+     * Daily open/closed toggle from the profile screen. Persists
+     * immediately as a partial Firestore update; the switch stays
+     * bound to the persisted shop state, so on failure it simply does
+     * not flip and the error is shown — never a silent no-op.
+     */
+    fun setShopOpen(open: Boolean) {
+        val current = _shop.value ?: return
+        if (_shopToggleBusy.value || current.isOpen == open) return
+        viewModelScope.launch {
+            _shopToggleBusy.value = true
+            runCatching { repository.setShopOpen(open) }
+                .onSuccess {
+                    _shop.value = _shop.value?.copy(isOpen = open)
+                    _message.value = VendorStrings.s(
+                        if (open) "shopOpened" else "shopClosed", _lang.value
+                    )
+                }
+                .onFailure {
+                    Log.w(TAG, "Shop open/close toggle failed", it)
+                    _message.value = VendorStrings.s("shopToggleFailed", _lang.value)
+                }
+            _shopToggleBusy.value = false
         }
     }
 

@@ -141,4 +141,15 @@ object ShopLogic {
         if (digits.length == 11 && digits.startsWith("0")) digits = digits.drop(1)
         return if (digits.length == 10 && digits[0] in '6'..'9') digits else null
     }
+
+    /**
+     * Partial Firestore update for the open/closed toggle. ONLY isOpen +
+     * updatedAt: a full-form saveShop() here would re-validate the whole
+     * profile (a legacy shop with an empty phone could never toggle) and
+     * could overwrite fields with stale form state. A partial update()
+     * preserves ownerUid/fcmToken/etc., which the deployed rules require
+     * (request.resource.data.ownerUid must stay == uid).
+     */
+    fun shopOpenUpdate(isOpen: Boolean, nowMillis: Long): Map<String, Any> =
+        mapOf("isOpen" to isOpen, "updatedAt" to nowMillis)
 }

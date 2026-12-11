@@ -386,6 +386,7 @@ fun formatTime(millis: Long): String =
 private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     val shop by viewModel.shop.collectAsState()
     val busy by viewModel.busy.collectAsState()
+    val shopToggleBusy by viewModel.shopToggleBusy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
     val context = LocalContext.current
     // Profile-first: once a shop exists, its details are shown read-only.
@@ -433,7 +434,12 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
             Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
         }
         if (shop != null && !editing) {
-            ShopProfileView(shop = shop!!, s = s, onEdit = { editing = true })
+            ShopProfileView(
+                shop = shop!!, s = s,
+                toggleBusy = shopToggleBusy,
+                onToggleOpen = { viewModel.setShopOpen(it) },
+                onEdit = { editing = true }
+            )
         } else {
             OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
@@ -450,7 +456,10 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13) },
                 label = { Text(s("phone")) },
                 isError = phone.isNotBlank() && !phoneValid,
-                supportingText = { if (phone.isNotBlank() && !phoneValid) Text(s("invalidPhone")) },
+                // Always explain an invalid/empty phone: Save stays
+                // disabled until it is a valid 10-digit number, and a
+                // silently dead Save button reads as "toggle broken".
+                supportingText = { if (!phoneValid) Text(s("invalidPhone")) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -554,9 +563,17 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     }
 }
 
-/** Read-only profile card for a registered shop. */
+/** Read-only profile card for a registered shop. The open/closed
+ *  toggle is the one live control here: it persists immediately
+ *  (partial Firestore update), unlike the edit form below it. */
 @Composable
-private fun ShopProfileView(shop: Shop, s: (String) -> String, onEdit: () -> Unit) {
+private fun ShopProfileView(
+    shop: Shop,
+    s: (String) -> String,
+    toggleBusy: Boolean,
+    onToggleOpen: (Boolean) -> Unit,
+    onEdit: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -572,11 +589,19 @@ private fun ShopProfileView(shop: Shop, s: (String) -> String, onEdit: () -> Uni
             ProfileRow(label = s("area"), value = shop.area)
             ProfileRow(label = s("address"), value = shop.address)
             ProfileRow(label = s("category"), value = ShopLogic.canonicalCategory(shop.category))
-            Text(
-                text = if (shop.isOpen) s("openShop") else s("closedNote"),
-                color = if (shop.isOpen) SuccessGreen else NewOrderRed,
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (shop.isOpen) s("openShop") else s("closedNote"),
+                    color = if (shop.isOpen) SuccessGreen else NewOrderRed,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = shop.isOpen,
+                    onCheckedChange = onToggleOpen,
+                    enabled = !toggleBusy
+                )
+            }
             Text(s("deliveryRadiusNote"), style = MaterialTheme.typography.bodySmall)
             Text(
                 if (shop.shopLat != null && shop.shopLng != null) "${s("locationSet")} (${"%.4f".format(shop.shopLat)}, ${"%.4f".format(shop.shopLng)})"
