@@ -346,5 +346,179 @@ class SkipReasonTests(unittest.TestCase):
         self.assertEqual([d[0] for d in docs], ["o1"])
 
 
+class LoopConfigTests(unittest.TestCase):
+    def test_defaults(self):
+        self.assertEqual(fcm.parse_loop_config({}), (330, 60))
+
+    def test_overrides(self):
+        cfg = fcm.parse_loop_config(
+            {"FCM_LOOP_MINUTES": "120", "FCM_POLL_SECONDS": "30"})
+        self.assertEqual(cfg, (120, 30))
+
+    def test_zero_loop_means_single_poll(self):
+        self.assertEqual(
+            fcm.parse_loop_config({"FCM_LOOP_MINUTES": "0"}), (0, 60))
+
+    def test_invalid_and_negative_fall_back_to_defaults(self):
+        cfg = fcm.parse_loop_config(
+            {"FCM_LOOP_MINUTES": "abc", "FCM_POLL_SECONDS": "-5"})
+        self.assertEqual(cfg, (330, 60))
+        cfg = fcm.parse_loop_config({"FCM_LOOP_MINUTES": "-1"})
+        self.assertEqual(cfg, (330, 60))
+
+    def test_poll_seconds_clamped(self):
+        cfg = fcm.parse_loop_config({"FCM_POLL_SECONDS": "0"})
+        self.assertEqual(cfg, (330, 60))  # < 1 -> default, never spin hot
+        cfg = fcm.parse_loop_config({"FCM_POLL_SECONDS": "5"})
+        self.assertEqual(cfg, (330, 5))
+
+
+class FetchWindowTests(unittest.TestCase):
+    def test_first_poll_full_24h(self):
+        self.assertEqual(fcm.fetch_cutoff_ms(NOW, None), NOW - fcm.WINDOW_MS)
+
+    def test_incremental_since_last_poll_minus_overlap(self):
+        last = NOW - 60 * 1000
+        self.assertEqual(
+            fcm.fetch_cutoff_ms(NOW, last), last - fcm.OVERLAP_MS)
+        self.assertEqual(fcm.OVERLAP_MS, 5 * 60 * 1000)
+
+    def test_next_sleep_keeps_period_and_deadline(self):
+        # Poll took 10 s of a 60 s period, deadline far away.
+        self.assertEqual(fcm.next_sleep_seconds(100, 110, 60, 100000), 50)
+        # Deadline sooner than next period: sleep only to deadline.
+        self.assertEqual(fcm.next_sleep_seconds(100, 110, 60, 130), 20)
+        # Past deadline: loop over.
+        self.assertLessEqual(fcm.next_sleep_seconds(100, 200, 60, 160), 0)
+
+
+class WatchedTests(unittest.TestCase):
+    def test_active_order_watched_terminal_not_added(self):
+        watched = fcm.update_watched({}, {
+            "a": order(status="PLACED"),
+            "b": order(status="DELIVERED"),
+            "c": order(status="PACKED", riderId=""),
+        }, NOW)
+        self.assertEqual(watched, {"a": None, "c": None})
+
+    def test_terminal_kept_briefly_then_dropped(self):
+        watched = {"a": None}
+        watched = fcm.update_watched(
+            watched, {"a": order(status="CANCELLED")}, NOW)
+        self.assertEqual(watched, {"a": NOW})
+        watched = fcm.update_watched(
+            watched, {"a": order(status="CANCELLED")},
+            NOW + fcm.TERMINAL_WATCH_MS + 1)
+        self.assertEqual(watched, {})
+
+    def test_aged_out_dropped_unseen_kept(self):
+        watched = {"old": None, "unseen": None}
+        result = fcm.update_watched(watched, {
+            "old": order(status="PLACED", createdAt=NOW - 25 * HOUR,
+                         updatedAt=NOW - 25 * HOUR),
+        }, NOW)
+        self.assertEqual(result, {"unseen": None})
+
+    def test_cap_keeps_newest(self):
+        orders = {
+            f"o{i}": order(status="PLACED", createdAt=NOW - i * 1000,
+                           updatedAt=NOW - i * 1000)
+            for i in range(fcm.MAX_WATCHED_ORDERS + 10)
+        }
+        watched = fcm.update_watched({}, orders, NOW)
+        self.assertEqual(len(watched), fcm.MAX_WATCHED_ORDERS)
+        self.assertIn("o0", watched)       # newest kept
+        self.assertNotIn(f"o{fcm.MAX_WATCHED_ORDERS + 9}", watched)
+
+
+class PollOnceLoopTests(unittest.TestCase):
+    """Full -> incremental polls against FakeDb: dedup across polls,
+    customer cancel (no updatedAt) caught via watched re-read."""
+
+    def setUp(self):
+        _sent_messages.clear()
+        _send_behaviour["error"] = None
+        self.db = FakeDb({
+            "orders": {"ord1": order(status="PLACED",
+                                    createdAt=NOW - HOUR,
+                                    updatedAt=NOW - HOUR)},
+            "shops": {"shop1": {"fcmToken": "shop-tok"}},
+            "users": {"cust1": {"fcmToken": "cust-tok"}},
+            "riders": {},
+        })
+        self.notified = {}
+        self.state = fcm.new_poll_state()
+        self._old_file = fcm.NOTIFIED_FILE
+        fcm.NOTIFIED_FILE = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), ".test-notified.json")
+
+    def tearDown(self):
+        for path in (fcm.NOTIFIED_FILE, fcm.NOTIFIED_FILE + ".tmp"):
+            if os.path.exists(path):
+                os.remove(path)
+        fcm.NOTIFIED_FILE = self._old_file
+
+    def _poll(self, now_ms, verbose=True):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            result = fcm.poll_once(
+                self.db, self.notified, self.state,
+                now_ms=now_ms, verbose=verbose)
+        return result, out.getvalue()
+
+    def test_incremental_poll_dedup_and_customer_cancel(self):
+        # Poll 1 (full 24 h): vendor-new push sent, order watched.
+        (sent, skipped, failed), log = self._poll(NOW)
+        self.assertEqual((sent, failed), (1, 0))
+        self.assertIn("full 24h", log)
+        self.assertEqual(self.state["watched"], {"ord1": None})
+        self.assertEqual([m.token for m in _sent_messages], ["shop-tok"])
+        # Dedup persisted atomically after the poll, no tmp left.
+        self.assertTrue(os.path.exists(fcm.NOTIFIED_FILE))
+        self.assertFalse(os.path.exists(fcm.NOTIFIED_FILE + ".tmp"))
+        self.assertEqual(fcm.load_notified(), self.notified)
+
+        # Customer cancels: status only, updatedAt UNCHANGED, so the
+        # incremental queries cannot see it — watched re-read must.
+        self.db.data["orders"]["ord1"]["status"] = "CANCELLED"
+        (sent, skipped, failed), log = self._poll(NOW + 60 * 1000,
+                                                  verbose=False)
+        self.assertIn("incremental", log)
+        self.assertEqual(failed, 0)
+        # Vendor-cancel + customer-cancel pushes, no vendor-new repeat.
+        self.assertEqual(sent, 2)
+        self.assertEqual([m.token for m in _sent_messages],
+                         ["shop-tok", "shop-tok", "cust-tok"])
+
+        # Poll 3: nothing new, dedup holds, no re-blast.
+        (sent, skipped, failed), log = self._poll(NOW + 120 * 1000,
+                                                  verbose=False)
+        self.assertEqual((sent, failed), (0, 0))
+        self.assertEqual(len(_sent_messages), 3)
+
+    def test_failed_query_does_not_advance_window(self):
+        self.db.query_error = Exception("boom")
+        (sent, skipped, failed), log = self._poll(NOW)
+        self.assertIn("PARTIAL", log)
+        # Window not advanced: next poll is a full scan again.
+        self.assertIsNone(self.state["last_poll_start_ms"])
+        self.db.query_error = None
+        (sent, skipped, failed), log = self._poll(NOW + 60 * 1000)
+        self.assertIn("full 24h", log)
+        self.assertEqual(sent, 1)
+
+    def test_riders_cache_ttl(self):
+        db = FakeDb({"riders": {
+            "r1": {"approved": True, "isOnline": True, "fcmToken": "t1"}}})
+        state = fcm.new_poll_state()
+        first = fcm.get_riders_cached(db, state, NOW)
+        self.assertEqual(first, [("r1", db.data["riders"]["r1"])])
+        # New rider appears but cache is fresh: not seen yet.
+        db.data["riders"]["r2"] = {"approved": True, "fcmToken": "t2"}
+        self.assertEqual(len(fcm.get_riders_cached(db, state, NOW + 1000)), 1)
+        # After TTL: refreshed.
+        later = NOW + fcm.RIDERS_CACHE_TTL_MS + 1
+        self.assertEqual(len(fcm.get_riders_cached(db, state, later)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,9 +77,27 @@ Behaviour (all windows 24 h; dedup key in brackets):
       between polls only the latest status notifies.
 
 How it runs:
-  - .github/workflows/fcm-notify.yml runs this script every 5 min
-    (cron "*/5 * * * *") plus on manual dispatch. Treat the cron as
-    best-effort only (see above); the 24 h windows are the safety net.
+  - .github/workflows/fcm-notify.yml starts this script on an
+    off-peak cron plus manual dispatch, with a concurrency group so
+    only one copy runs at a time and a 360 min job timeout. Because
+    the cron itself is unreliable (see above), ONE run now LOOPS
+    internally: poll, sleep ~60 s, repeat for ~330 minutes (5.5 h,
+    safely under the job timeout), then exit cleanly so the next
+    cron tick starts a fresh loop. While a loop is alive a push
+    lands within ~1 minute of the event; the 24 h windows below
+    remain the safety net for gaps between loops. Env overrides:
+    FCM_LOOP_MINUTES (default 330; 0 = single poll, the old
+    behaviour) and FCM_POLL_SECONDS (default 60).
+  - Read economy inside the loop: the FIRST poll of a run uses the
+    full 24 h catch-up windows; later polls query incrementally
+    (created/updated since the previous poll, minus a 5 min
+    overlap) and directly re-read only the small in-memory set of
+    still-active "watched" orders. The watched re-read matters: a
+    CUSTOMER cancel writes no updatedAt, so an incremental query
+    alone would miss it until the next run. Eligibility windows
+    stay 24 h on every poll; dedup prevents repeats. The riders
+    list is cached for 5 min. Dedup state is saved atomically after
+    EVERY poll, so a killed job loses at most one poll of state.
   - The Firebase service-account key goes in as a GitHub repo SECRET
     named FIREBASE_KEY_JSON (the whole JSON text). NEVER in code.
     Use the RESTRICTED service account govinto-fcm-sender@... (roles:
@@ -114,13 +132,16 @@ Robustness:
     failed query must not wipe dedup and cause a re-blast.
   - Queries use a single range filter only (createdAt / updatedAt),
     with all other filtering in Python — so no Firestore composite
-    index is needed. Two queries per run: orders created in the last
-    24 h and orders updated in the last 24 h, merged by doc id.
+    index is needed. Two queries per poll: orders created and orders
+    updated in the fetch window (24 h on a run's first poll,
+    incremental after that), merged by doc id, plus direct re-reads
+    of watched active orders.
 
 Caveats (same jugaad class as HF, not a production SLA):
-  - A notification can arrive late — minutes normally, hours if
-    GitHub drops scheduled runs. The 24 h window means it still
-    arrives; it does not make GitHub's cron punctual.
+  - While a loop run is alive, a notification arrives within ~1
+    minute. Between loops (cron gap after a run ends, or GitHub
+    dropping ticks) it can still arrive late — the 24 h window
+    means it still arrives; it does not make GitHub's cron punctual.
   - Orders older than 24 h are skipped — if NO run happens for over
     24 h, those pushes never send (the apps still show the orders).
   - Scheduled workflows run only on the DEFAULT branch (main) and are
@@ -159,6 +180,68 @@ STALE_TOKEN_CODES = (
     "messaging/invalid-registration-token",
     "UNREGISTERED",
 )
+
+# Internal loop (see header): one run polls for ~5.5 h so delivery
+# does not wait on GitHub's unreliable cron. 330 min stays safely
+# under the workflow's 360 min job timeout.
+DEFAULT_LOOP_MINUTES = 330
+DEFAULT_POLL_SECONDS = 60
+# Incremental fetch window reaches this far behind the previous poll,
+# so a slow poll / clock skew / brief Firestore outage loses nothing.
+OVERLAP_MS = 5 * 60 * 1000
+# Riders list cache inside the loop (approval/online/token changes
+# are picked up within this long; pool pushes are not delayed more).
+RIDERS_CACHE_TTL_MS = 5 * 60 * 1000
+# A watched order that turns terminal stays watched this long so a
+# missing-token push can still retry; then it is dropped.
+TERMINAL_WATCH_MS = 30 * 60 * 1000
+# Hard cap on watched re-reads per poll (read-quota guard). Far above
+# any realistic active-order count for this shop network.
+MAX_WATCHED_ORDERS = 100
+ACTIVE_STATUSES = ("PLACED", "ACCEPTED", "PACKED", "OUT_FOR_DELIVERY")
+TERMINAL_STATUSES = ("DELIVERED", "CANCELLED")
+
+
+def parse_loop_config(env):
+    """(loop_minutes, poll_seconds) from FCM_LOOP_MINUTES /
+    FCM_POLL_SECONDS. Defaults 330 / 60. loop_minutes == 0 means a
+    single poll (old behaviour). Invalid or negative values fall
+    back to the defaults — a typo in the workflow env must not turn
+    the loop off or spin it hot. poll_seconds is clamped to >= 1."""
+    try:
+        loop_minutes = float(env.get("FCM_LOOP_MINUTES", DEFAULT_LOOP_MINUTES))
+    except (TypeError, ValueError):
+        loop_minutes = float(DEFAULT_LOOP_MINUTES)
+    if loop_minutes < 0:
+        loop_minutes = float(DEFAULT_LOOP_MINUTES)
+    try:
+        poll_seconds = float(env.get("FCM_POLL_SECONDS", DEFAULT_POLL_SECONDS))
+    except (TypeError, ValueError):
+        poll_seconds = float(DEFAULT_POLL_SECONDS)
+    if poll_seconds < 1:
+        poll_seconds = float(DEFAULT_POLL_SECONDS)
+    return loop_minutes, poll_seconds
+
+
+def fetch_cutoff_ms(now_ms, last_poll_start_ms):
+    """Lower bound for the createdAt/updatedAt fetch queries. First
+    poll of a run (last_poll_start_ms is None): full 24 h catch-up.
+    Later polls: since the previous poll started, minus the overlap.
+    Eligibility windows stay 24 h regardless — this only bounds what
+    is FETCHED, dedup decides what is sent."""
+    if last_poll_start_ms is None:
+        return now_ms - WINDOW_MS
+    return last_poll_start_ms - OVERLAP_MS
+
+
+def next_sleep_seconds(poll_started_mono, now_mono, poll_seconds,
+                       loop_deadline_mono):
+    """Seconds to sleep before the next poll: keep a steady
+    poll_seconds period from poll start, never sleep past the loop
+    deadline. <= 0 means the loop is over. Pure (monotonic times
+    are injected) so it is unit-testable."""
+    wake_at = min(poll_started_mono + poll_seconds, loop_deadline_mono)
+    return wake_at - now_mono
 
 
 def format_rupees(total_paise):
@@ -201,6 +284,11 @@ def load_notified():
 
 
 def save_notified(data):
+    """Persist dedup state atomically (tmp file + os.replace) and
+    prune expired entries in place, so the in-memory dict always
+    matches the file. Called after EVERY poll in the loop: a killed
+    job loses at most one poll of state, and the workflow cache step
+    still saves the file at job end."""
     now_ms = int(time.time() * 1000)
     fresh = {}
     for key, value in data.items():
@@ -210,9 +298,15 @@ def save_notified(data):
             continue
         if now_ms - stamp <= NOTIFIED_TTL_MS:
             fresh[key] = stamp
+    data.clear()
+    data.update(fresh)
+    tmp_file = NOTIFIED_FILE + ".tmp"
     try:
-        with open(NOTIFIED_FILE, "w") as f:
+        with open(tmp_file, "w") as f:
             json.dump(fresh, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_file, NOTIFIED_FILE)
     except OSError as err:
         # Losing the dedup file means possible repeats next run, but
         # crashing here would also lose the run summary. Log loudly.
@@ -341,6 +435,53 @@ def sweep_rider_keys_for_unseen(notified, seen_order_ids):
     for key in doomed:
         del notified[key]
     return len(doomed)
+
+
+def update_watched(watched, orders, now_ms):
+    """Next watched set: {order_id: terminal_since_ms or None}.
+
+    Watched orders are directly re-read every poll. That is what
+    catches a CUSTOMER cancel inside the loop (it writes no
+    updatedAt, so incremental queries miss it) and keeps PACKED pool
+    orders visible for newly eligible riders. Rules:
+      - active (or unknown-status) order created/updated within 24 h
+        -> watched, terminal_since None;
+      - terminal order that was already watched -> kept for
+        TERMINAL_WATCH_MS (missing-token retry), then dropped;
+      - terminal order never watched -> not added (its pushes were
+        handled when first seen; the next run's 24 h scan retries);
+      - aged out of the 24 h window -> dropped;
+      - watched ids not seen this poll are kept as-is (a failed
+        query/re-read must not silently unwatch an order);
+      - capped at MAX_WATCHED_ORDERS, newest createdAt first.
+    Pure function — orders is {doc_id: order_dict} seen this poll."""
+    cutoff = now_ms - WINDOW_MS
+    result = dict(watched)
+    for doc_id, order in orders.items():
+        recent = is_recent(order.get("createdAt"), cutoff) or is_recent(
+            order.get("updatedAt"), cutoff
+        )
+        if not recent:
+            result.pop(doc_id, None)
+        elif status_of(order) in TERMINAL_STATUSES:
+            if doc_id in watched:
+                since = watched[doc_id]
+                if since is None:
+                    since = now_ms
+                if now_ms - since <= TERMINAL_WATCH_MS:
+                    result[doc_id] = since
+                else:
+                    result.pop(doc_id, None)
+            # never watched + terminal: do not add
+        else:
+            result[doc_id] = None
+    if len(result) > MAX_WATCHED_ORDERS:
+        def created_of(doc_id):
+            return to_epoch_ms((orders.get(doc_id) or {}).get("createdAt"))
+
+        keep = sorted(result, key=created_of, reverse=True)[:MAX_WATCHED_ORDERS]
+        result = {doc_id: result[doc_id] for doc_id in keep}
+    return result
 
 
 def item_count(order):
@@ -530,12 +671,15 @@ def send_to_shop(db, order_id, order, title, body, data):
     return "sent" if ok else "failed"
 
 
-def send_to_riders(db, order_id, order, title, body, data, notified, now_ms):
+def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
+                   riders=None):
     """Send one FCM push to every eligible rider who has not already
     been notified for this order (per-rider dedup keys, marked here
     on success). Returns (sent, skipped, failed) counts. Every skip
     is logged with its reason, including not-approved / offline /
-    no-token totals."""
+    no-token totals. riders may be a pre-fetched [(uid, dict)] list
+    (the loop caches it for RIDERS_CACHE_TTL_MS); None streams the
+    riders collection fresh, as before."""
     if legacy_rider_key(order_id) in notified:
         print(
             f"[{order_id}] skip rider push: legacy dedup key "
@@ -543,23 +687,18 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms):
             flush=True,
         )
         return (0, 1, 0)
-    try:
-        rider_snaps = list(db.collection("riders").stream())
-    except Exception as err:
-        print(f"[{order_id}] rider push failed: could not list riders: {err}", flush=True)
-        return (0, 0, 1)
+    if riders is None:
+        try:
+            riders = [(snap.id, snap.to_dict() or {})
+                      for snap in db.collection("riders").stream()]
+        except Exception as err:
+            print(f"[{order_id}] rider push failed: could not list riders: {err}", flush=True)
+            return (0, 0, 1)
 
     sent = skipped = failed = 0
     not_approved = offline = no_token = already = 0
     seen_tokens = set()
-    for snap in rider_snaps:
-        rider_uid = snap.id
-        try:
-            rider = snap.to_dict() or {}
-        except Exception as err:
-            failed += 1
-            print(f"[{order_id}] rider {rider_uid}: unreadable rider doc: {err}", flush=True)
-            continue
+    for rider_uid, rider in riders:
         if not isinstance(rider, dict) or rider.get("approved") is not True:
             not_approved += 1
             continue
@@ -663,20 +802,74 @@ def collect_orders(db, field, cutoff_ms):
     return docs, True
 
 
-def main():
-    db = init_firebase()
-    notified = load_notified()
-    now_ms = int(time.time() * 1000)
-    cutoff = now_ms - WINDOW_MS
+def new_poll_state():
+    """In-memory state carried across polls of one run (never
+    persisted — a fresh run rebuilds it from the 24 h catch-up)."""
+    return {
+        "last_poll_start_ms": None,  # None => next poll is a full scan
+        "watched": {},               # order_id -> terminal_since_ms|None
+        "riders_cache": None,        # [(uid, dict)] or None
+        "riders_fetched_ms": 0,
+        "riders_error_ms": 0,
+        "iteration": 0,
+    }
+
+
+def get_riders_cached(db, state, now_ms):
+    """[(uid, dict)] riders list, cached RIDERS_CACHE_TTL_MS inside
+    the loop so a PACKED pool order does not re-read every rider doc
+    every minute. On a fetch error, serve the stale cache if there
+    is one; with no cache, raise (caller counts the pool push as
+    failed) but remember the error time so repeated pool orders in
+    the same minute do not hammer a failing query."""
+    cache = state["riders_cache"]
+    if cache is not None and now_ms - state["riders_fetched_ms"] < RIDERS_CACHE_TTL_MS:
+        return cache
+    if cache is None and now_ms - state["riders_error_ms"] < RIDERS_CACHE_TTL_MS \
+            and state["riders_error_ms"]:
+        raise RuntimeError("riders list unavailable (recent fetch failed)")
+    try:
+        riders = [(snap.id, snap.to_dict() or {})
+                  for snap in db.collection("riders").stream()]
+    except Exception as err:
+        state["riders_error_ms"] = now_ms
+        if cache is not None:
+            print(
+                f"WARNING: riders refresh failed ({err}); using cached list",
+                flush=True,
+            )
+            return cache
+        raise
+    state["riders_cache"] = riders
+    state["riders_fetched_ms"] = now_ms
+    return riders
+
+
+def poll_once(db, notified, state, now_ms=None, verbose=True):
+    """One poll: fetch (full 24 h on a run's first poll, incremental
+    + watched re-reads after that), run every notification section,
+    persist dedup, return (sent, skipped, failed). Eligibility
+    windows are always 24 h; verbose=False (loop polls after the
+    first) suppresses routine already-notified skip logs so a 5.5 h
+    run's log stays readable — sends, failures and new skip reasons
+    are always logged."""
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    state["iteration"] += 1
+    iteration = state["iteration"]
+    full_scan = state["last_poll_start_ms"] is None
+    fetch_cutoff = fetch_cutoff_ms(now_ms, state["last_poll_start_ms"])
+    cutoff = now_ms - WINDOW_MS  # eligibility window: always 24 h
     sent = skipped = failed = 0
 
-    # Two single-range queries (24 h each) feed every section below.
-    created_docs, created_ok = collect_orders(db, "createdAt", cutoff)
-    updated_docs, updated_ok = collect_orders(db, "updatedAt", cutoff)
+    # Two single-range queries feed every section below.
+    created_docs, created_ok = collect_orders(db, "createdAt", fetch_cutoff)
+    updated_docs, updated_ok = collect_orders(db, "updatedAt", fetch_cutoff)
     if not (created_ok and updated_ok):
-        # Loud, but exit 0 at the end (no sys.exit): whatever did send
-        # must have its dedup saved by the workflow cache step, and a
-        # red run would not retry sooner than the next cron tick.
+        # Loud, but never fatal: whatever did send must have its dedup
+        # saved, and the loop retries next poll. last_poll_start_ms is
+        # NOT advanced (below), so the next fetch window widens to
+        # cover the outage instead of skipping it.
         print(
             "ERROR: at least one orders query failed above — results are "
             "PARTIAL, this does not mean there are no orders",
@@ -688,9 +881,37 @@ def main():
         orders[doc_id] = order
     for doc_id, order in updated_docs:
         orders[doc_id] = order
+
+    # Watched re-reads: active orders from earlier polls that the
+    # incremental queries did not return. This is what catches a
+    # customer cancel (no updatedAt written) and keeps PACKED pool
+    # orders in view for newly eligible riders.
+    watched_reread = 0
+    for doc_id in list(state["watched"]):
+        if doc_id in orders:
+            continue
+        try:
+            snap = db.collection("orders").document(doc_id).get()
+        except Exception as err:
+            print(f"[{doc_id}] watched re-read failed: {err}", flush=True)
+            continue
+        watched_reread += 1
+        if not snap.exists:
+            print(f"[{doc_id}] watched order no longer exists, unwatching", flush=True)
+            state["watched"].pop(doc_id, None)
+            removed = clear_rider_keys(notified, doc_id)
+            if removed:
+                print(
+                    f"[{doc_id}] cleared {removed} rider dedup key(s) (order gone)",
+                    flush=True,
+                )
+            continue
+        order = snap.to_dict() or {}
+        orders[doc_id] = order if isinstance(order, dict) else {}
     print(
-        f"scan: created_24h={len(created_docs)} updated_24h={len(updated_docs)} "
-        f"unique_orders={len(orders)}",
+        f"poll {iteration} ({'full 24h' if full_scan else 'incremental'}): "
+        f"created={len(created_docs)} updated={len(updated_docs)} "
+        f"watched_reread={watched_reread} unique_orders={len(orders)}",
         flush=True,
     )
 
@@ -703,16 +924,18 @@ def main():
                 if not is_recent(order.get("createdAt"), cutoff):
                     continue
                 if status_of(order) not in VENDOR_NEW_STATUSES:
-                    print(
-                        f"[{doc_id}] skip vendor-new push: status "
-                        f"{status_of(order) or '(missing)'} not in {VENDOR_NEW_STATUSES}",
-                        flush=True,
-                    )
+                    if verbose:
+                        print(
+                            f"[{doc_id}] skip vendor-new push: status "
+                            f"{status_of(order) or '(missing)'} not in {VENDOR_NEW_STATUSES}",
+                            flush=True,
+                        )
                     skipped += 1
                     continue
                 key = f"{doc_id}|new"
                 if key in notified:
-                    print(f"[{doc_id}] skip vendor-new push: already notified", flush=True)
+                    if verbose:
+                        print(f"[{doc_id}] skip vendor-new push: already notified", flush=True)
                     skipped += 1
                     continue
                 total = format_rupees(order.get("totalPaise"))
@@ -750,7 +973,8 @@ def main():
                     continue
                 key = f"{doc_id}|cancel"
                 if key in notified:
-                    print(f"[{doc_id}] skip vendor-cancel push: already notified", flush=True)
+                    if verbose:
+                        print(f"[{doc_id}] skip vendor-cancel push: already notified", flush=True)
                     skipped += 1
                     continue
                 total = format_rupees(order.get("totalPaise"))
@@ -778,7 +1002,9 @@ def main():
     # 3. Rider pool: PACKED + no rider + created within 24 h, whatever
     #    updatedAt says. Per-rider dedup inside send_to_riders. Keys
     #    are cleared when the order leaves the pool so a release-back
-    #    notifies again.
+    #    notifies again. The unseen-order sweep runs ONLY on a full
+    #    scan — on incremental polls most orders are legitimately
+    #    unseen, and sweeping would wipe dedup and cause a re-blast.
     try:
         for doc_id, order in orders.items():
             try:
@@ -794,6 +1020,7 @@ def main():
                         data={"type": "rider_available_order"},
                         notified=notified,
                         now_ms=now_ms,
+                        riders=get_riders_cached(db, state, now_ms),
                     )
                     sent += r_sent
                     skipped += r_skipped
@@ -809,14 +1036,14 @@ def main():
             except Exception as err:
                 failed += 1
                 print(f"[{doc_id}] rider push error: {err}", flush=True)
-        if created_ok and updated_ok:
+        if full_scan and created_ok and updated_ok:
             removed = sweep_rider_keys_for_unseen(notified, set(orders))
             if removed:
                 print(
                     f"cleared {removed} rider dedup key(s) for orders outside the 24h window",
                     flush=True,
                 )
-        else:
+        elif full_scan:
             print(
                 "skip rider dedup sweep: a query failed, unseen orders may still be in the pool",
                 flush=True,
@@ -834,10 +1061,11 @@ def main():
                 status = status_of(order)
                 key = f"{doc_id}|cust|{status}"
                 if key in notified:
-                    print(
-                        f"[{doc_id}] skip customer push ({status}): already notified",
-                        flush=True,
-                    )
+                    if verbose:
+                        print(
+                            f"[{doc_id}] skip customer push ({status}): already notified",
+                            flush=True,
+                        )
                     skipped += 1
                     continue
                 text = customer_status_text(status, order)
@@ -870,9 +1098,67 @@ def main():
     except Exception as err:
         print(f"ERROR: customer section failed: {err}", flush=True)
 
+    # Advance the incremental window only after a clean fetch; on a
+    # partial failure the next poll re-covers from the same point.
+    if created_ok and updated_ok:
+        state["last_poll_start_ms"] = now_ms
+    state["watched"] = update_watched(state["watched"], orders, now_ms)
+    # Persist after EVERY poll (atomic): a killed job loses at most
+    # this poll's dedup marks.
     save_notified(notified)
-    print(f"done: sent={sent} skipped={skipped} failed={failed}", flush=True)
-    # Exit 0 even after a partial query failure (see above): the
+    return sent, skipped, failed
+
+
+def main():
+    loop_minutes, poll_seconds = parse_loop_config(os.environ)
+    db = init_firebase()  # once; reused by every poll in the loop
+    notified = load_notified()
+    state = new_poll_state()
+    started_mono = time.monotonic()
+    deadline_mono = started_mono + loop_minutes * 60
+    total_sent = total_skipped = total_failed = 0
+    print(
+        f"fcm poller starting: loop_minutes={loop_minutes:g} "
+        f"poll_seconds={poll_seconds:g} "
+        f"({'single poll' if loop_minutes == 0 else 'internal loop'})",
+        flush=True,
+    )
+    while True:
+        poll_started_mono = time.monotonic()
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        try:
+            sent, skipped, failed = poll_once(
+                db, notified, state, verbose=(state["iteration"] == 0)
+            )
+        except Exception as err:
+            # One bad poll must never kill the loop.
+            sent = skipped = failed = 0
+            failed = 1
+            print(f"ERROR: poll iteration failed: {err}", flush=True)
+            save_notified(notified)
+        total_sent += sent
+        total_skipped += skipped
+        total_failed += failed
+        print(
+            f"[{stamp}] iteration {state['iteration']} done: "
+            f"sent={sent} skipped={skipped} failed={failed} "
+            f"watched={len(state['watched'])}",
+            flush=True,
+        )
+        if loop_minutes == 0:
+            break
+        sleep_for = next_sleep_seconds(
+            poll_started_mono, time.monotonic(), poll_seconds, deadline_mono
+        )
+        if sleep_for <= 0:
+            break
+        time.sleep(sleep_for)
+    print(
+        f"done: iterations={state['iteration']} sent={total_sent} "
+        f"skipped={total_skipped} failed={total_failed}",
+        flush=True,
+    )
+    # Exit 0 even after partial failures (see poll_once): the
     # workflow cache step must save dedup for whatever did send.
 
 
