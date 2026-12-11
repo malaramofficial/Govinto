@@ -33,7 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
@@ -417,7 +417,7 @@ private fun RiderBottomNav(
                 BadgedBox(badge = {
                     if (activeCount > 0) Badge { Text("$activeCount") }
                 }) {
-                    Icon(Icons.Filled.Assignment, contentDescription = "Mere Orders")
+                    Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = "Mere Orders")
                 }
             },
             label = { Text("Mere Orders", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
@@ -1110,7 +1110,7 @@ private fun MyOrdersTab(
         myOrdersError?.let { ErrorBanner(it) { viewModel.retryMyOrders() } }
         if (mine.isEmpty()) {
             EmptyState(
-                icon = Icons.Filled.Assignment,
+                icon = Icons.AutoMirrored.Filled.Assignment,
                 title = "Abhi aapne koi order nahi liya hai",
                 subtitle = "Naye Orders se order accept karein — wo yahan step-by-step dikhega."
             )

@@ -210,7 +210,8 @@ class RiderLogicTest {
         assertNull(RiderOrderLogic.formatDistanceKm(null))
         assertNull(RiderOrderLogic.formatDistanceKm(0.0))
         assertNull(RiderOrderLogic.formatDistanceKm(Double.NaN))
-        assertEquals("400 m", RiderOrderLogic.formatDistanceKm(0.4))
+        assertEquals("40 m", RiderOrderLogic.formatDistanceKm(0.04))
+        assertEquals("0.4 km", RiderOrderLogic.formatDistanceKm(0.4))
         assertEquals("2.3 km", RiderOrderLogic.formatDistanceKm(2.34))
         assertEquals("8.0 km", RiderOrderLogic.formatDistanceKm(8.0))
     }
