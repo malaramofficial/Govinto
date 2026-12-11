@@ -1,8 +1,9 @@
-# GoVinto Rider CI — debug APK only.
+# GoVinto Rider CI — debug + release APK.
 #
 # Builds the rider app (module :rider) on push to the rider branch and on
-# manual dispatch. No release signing: a real release needs its OWN upload
-# keystore for applicationId com.aistudio.govinto.rider — do not reuse the
+# manual dispatch. Release signing uses the RIDER upload keystore
+# (secrets RIDER_RELEASE_KEYSTORE_BASE64/_PASSWORD/_KEY_PASSWORD) — its
+# OWN keystore for applicationId com.aistudio.govinto.rider, never the
 # vendor or customer keystore. See rider/README.md.
 name: Rider CI
 
@@ -48,3 +49,29 @@ jobs:
         with:
           name: rider-debug-apk
           path: rider/build/outputs/apk/debug/*.apk
+
+      - name: Decode release keystore
+        env:
+          RIDER_RELEASE_KEYSTORE_BASE64: ${{ secrets.RIDER_RELEASE_KEYSTORE_BASE64 }}
+          RIDER_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RIDER_RELEASE_KEYSTORE_PASSWORD }}
+          RIDER_RELEASE_KEY_PASSWORD: ${{ secrets.RIDER_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RIDER_RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::RIDER_RELEASE_KEYSTORE_BASE64 secret is not set - cannot sign the release APK."
+            exit 1
+          fi
+          echo "$RIDER_RELEASE_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/rider-upload-key.jks"
+          {
+            echo "STORE_PASSWORD=$RIDER_RELEASE_KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=upload"
+            echo "KEY_PASSWORD=$RIDER_RELEASE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build rider release APK
+        run: ./gradlew :rider:assembleRelease --no-daemon
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rider-release-apk
+          path: rider/build/outputs/apk/release/*.apk
