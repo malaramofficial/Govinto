@@ -16,7 +16,11 @@ val releaseKeystoreFile = file("${rootDir}/rider-upload-key.jks")
 // Only gate RELEASE tasks: CI runs tests + debug build before the
 // keystore is decoded, so failing at configuration time for every
 // task would break those steps.
-val releaseTaskRequested = gradle.startParameter.taskNames.any { it.contains("Release") }
+// Scoped to THIS module: another app's release build on the same tree
+// (e.g. :admin:assembleRelease) must not trip this module's guard.
+val releaseTaskRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release") && (it.startsWith(":rider:") || !it.startsWith(":"))
+}
 val inCi = System.getenv("CI") == "true" && releaseTaskRequested
 if (inCi && !releaseKeystoreFile.exists()) {
     throw GradleException(
