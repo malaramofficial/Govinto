@@ -325,6 +325,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun signOut() = viewModelScope.launch {
         clearAccountUiState()
+        // Clear this device's FCM token while still authenticated, so order
+        // pushes for this account stop arriving here. Best-effort (timeout
+        // inside); never blocks sign-out.
+        CustomerFcm.clearToken()
         try { FirebaseAuth.getInstance().signOut() } catch (_: Exception) {}
         // Per-account Room data (orders/OTPs/chat) must not survive sign-out.
         runCatching { repository.clearAccountData() }
