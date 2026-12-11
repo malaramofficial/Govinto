@@ -1,16 +1,29 @@
 rules_version = '2';
 
-// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-3).
+// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-4).
 // This file MUST be byte-identical on every branch (customer
 // feature/shop-ordering, vendor feature/govinto-vendor-app, rider
-// feature/govinto-rider-app). Deploy the copy from ANY branch with:
+// feature/govinto-rider-app, admin feature/govinto-admin-app).
+// Deploy the copy from ANY branch with:
 //   firebase deploy --only firestore:rules
 // (Firebase project: govinto-3b4ca), or paste it in the Firebase console
 // (Firestore Database -> Rules) and Publish. Until a new copy is deployed,
 // the rules already in the Firebase console apply.
 //
-// ROUND-3 CHANGES vs the copy deployed 2026-12-11 11:07 IST (functional —
+// ROUND-4 CHANGES vs the copy deployed 2026-12-11 15:42 IST (admin app —
 // a console redeploy with Rohit IS required for these to take effect):
+//  - isAdmin(): signed in AND admins/{uid} exists. The admins doc is
+//    created ONLY in the Firebase console (client create/update/delete
+//    always denied), so admin can never be self-granted.
+//  - Admin reads everything: orders, riders, users, chats + messages
+//    (shops/listings were already public-read).
+//  - Admin writes, narrowly scoped: shop force open/close (isOpen only),
+//    rider approve/reject (approved only), order cancel PLACED/ACCEPTED
+//    only (PACKED still NEVER) + restock marker + product restock
+//    (stockQty only). Identity fields stay immutable.
+//  - Everything else is exactly the round-3 rules deployed 15:42 IST.
+//
+// ROUND-3 CHANGES vs the copy deployed 2026-12-11 11:07 IST:
 //  - PACKED orders can never be cancelled (Rohit, 2026-12-11): owner
 //    transition whitelist enforces PLACED/ACCEPTED -> CANCELLED only.
 //  - Rider pool read/accept gated on riders/{uid}.approved == true
@@ -23,7 +36,7 @@ rules_version = '2';
 //  - riders docs readable only by the rider themself; users/{uid}
 //    (customer FCM token) self-only; chat rooms cannot be hijacked.
 //
-// ONE order contract, all three apps, UPPERCASE statuses:
+// ONE order contract, all four apps, UPPERCASE statuses:
 //   PLACED -> ACCEPTED -> PACKED -> OUT_FOR_DELIVERY -> DELIVERED
 //   PLACED / ACCEPTED -> CANCELLED        (PACKED cancel: NEVER)
 // Shop identity: the shop document id IS the owner's uid
@@ -55,6 +68,13 @@ service cloud.firestore {
       return isSignedIn()
         && exists(/databases/$(database)/documents/riders/$(request.auth.uid))
         && get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("approved", false) == true;
+    }
+
+    // Company admin: admins/{uid} exists. Created only in the Firebase
+    // console by Rohit — see match /admins below.
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     // True when this order already belongs to the signed-in rider.
@@ -103,10 +123,21 @@ service cloud.firestore {
         && resource.data.ownerUid == request.auth.uid;
     }
 
-    // Customer private doc (FCM token). Self-only; the GitHub Actions
-    // poller reads it with the Admin SDK.
+    // Admins. One document per admin, id == Firebase uid. A signed-in
+    // user may read ONLY their own doc (the admin app's gate check).
+    // Create/update/delete are console-only — admin can never be
+    // self-granted from any app.
+    match /admins/{adminId} {
+      allow read: if isSignedIn() && adminId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // Customer private doc (FCM token). Self-only, plus admin read
+    // (customer count on the dashboard); the GitHub Actions poller
+    // reads it with the Admin SDK.
     match /users/{userId} {
-      allow read, create, update: if isSignedIn() && userId == request.auth.uid;
+      allow read: if isSignedIn() && (userId == request.auth.uid || isAdmin());
+      allow create, update: if isSignedIn() && userId == request.auth.uid;
       allow delete: if false;
     }
 
@@ -130,6 +161,11 @@ service cloud.firestore {
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
                 && request.resource.data.deliveryRadiusKm <= 10));
+      // Admin force open/close: ONLY isOpen (+updatedAt) may change,
+      // so ownerUid and everything else stay immutable.
+      allow update: if isAdmin()
+        && changedOnly(["isOpen", "updatedAt"])
+        && request.resource.data.isOpen is bool;
       allow delete: if false;
 
       // Products: anyone may read; only the shop owner may write.
@@ -155,6 +191,12 @@ service cloud.firestore {
           && request.resource.data.stockQty < resource.data.stockQty
           && request.resource.data.stockQty >= 0
           && resource.data.stockQty - request.resource.data.stockQty <= 20;
+        // Admin restock after an admin cancel: stockQty only, never
+        // negative. (Owner restock already passes the owner rule above.)
+        allow update: if isAdmin()
+          && changedOnly(["stockQty", "updatedAt"])
+          && request.resource.data.stockQty is int
+          && request.resource.data.stockQty >= 0;
       }
     }
 
@@ -163,7 +205,7 @@ service cloud.firestore {
     // with approved=false and can NEVER change approved — only Rohit
     // sets approved=true in the console.
     match /riders/{riderId} {
-      allow read: if isSignedIn() && riderId == request.auth.uid;
+      allow read: if isSignedIn() && (riderId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
@@ -172,6 +214,11 @@ service cloud.firestore {
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.get("approved", false) == resource.data.get("approved", false);
+      // Admin approve/reject: ONLY approved (+updatedAt) may change,
+      // so uid and the rest of the profile stay immutable.
+      allow update: if isAdmin()
+        && changedOnly(["approved", "updatedAt"])
+        && request.resource.data.approved is bool;
       allow delete: if false;
     }
 
@@ -182,12 +229,13 @@ service cloud.firestore {
     // owner whitelist; customer cancel PLACED/ACCEPTED only; rider
     // accept/release/deliver. Handover needs an accepted rider.
     match /orders/{orderId} {
-      allow read: if isSignedIn()
-        && (resource.data.customerUid == request.auth.uid
-          || resource.data.shopId == request.auth.uid
-          || isShopOwner(resource.data.shopId)
-          || isOrderRider(resource.data)
-          || (resource.data.status == "PACKED" && isApprovedRider()));
+      allow read: if isAdmin()
+        || (isSignedIn()
+          && (resource.data.customerUid == request.auth.uid
+            || resource.data.shopId == request.auth.uid
+            || isShopOwner(resource.data.shopId)
+            || isOrderRider(resource.data)
+            || (resource.data.status == "PACKED" && isApprovedRider())));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.status == "PLACED"
@@ -229,6 +277,17 @@ service cloud.firestore {
           && resource.data.status == "PACKED"
           && (request.resource.data.riderId == "" || request.resource.data.riderId == null)
           && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
+        // Admin cancel: PLACED/ACCEPTED only — PACKED can NEVER be
+        // cancelled, not even by the admin (Rohit, 2026-12-11).
+        || (isAdmin()
+          && request.resource.data.status == "CANCELLED"
+          && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
+          && changedOnly(["status", "updatedAt"]))
+        // Admin restock marker after an admin cancel (CR-2).
+        || (isAdmin()
+          && resource.data.status == "CANCELLED"
+          && request.resource.data.status == "CANCELLED"
+          && changedOnly(["stockRestoredAt", "updatedAt"]))
       );
       allow delete: if false;
     }
@@ -237,9 +296,10 @@ service cloud.firestore {
     // or seller. Update: existing participant only, identity fields
     // immutable (no room hijack).
     match /chats/{chatId} {
-      allow read: if isSignedIn()
-        && (resource.data.buyerUid == request.auth.uid
-          || resource.data.sellerUid == request.auth.uid);
+      allow read: if isAdmin()
+        || (isSignedIn()
+          && (resource.data.buyerUid == request.auth.uid
+            || resource.data.sellerUid == request.auth.uid));
       allow create: if isSignedIn()
         && (request.resource.data.buyerUid == request.auth.uid
           || request.resource.data.sellerUid == request.auth.uid);
@@ -252,7 +312,8 @@ service cloud.firestore {
       allow delete: if false;
 
       match /messages/{messageId} {
-        allow read: if isSignedIn() && isChatParticipant(chatId);
+        allow read: if isAdmin()
+          || (isSignedIn() && isChatParticipant(chatId));
         allow create: if isSignedIn()
           && request.resource.data.senderUid == request.auth.uid
           && isChatParticipant(chatId);
