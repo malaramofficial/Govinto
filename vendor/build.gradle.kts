@@ -34,8 +34,10 @@ android {
     // FAILS (below) instead of silently debug-signing; local debug
     // builds are unaffected.
     val releaseKeystoreFile = file("${rootDir}/my-upload-key.jks")
+    // Scoped to THIS module: another app's release build on the same
+    // tree must not trip this module's guard.
     val releaseTaskRequested = gradle.startParameter.taskNames.any {
-        it.contains("Release")
+        it.contains("Release") && (it.startsWith(":vendor:") || !it.startsWith(":"))
     }
     if (releaseTaskRequested && !releaseKeystoreFile.exists()) {
         throw GradleException(
