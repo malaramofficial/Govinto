@@ -119,13 +119,13 @@ class RiderLogicTest {
         // ~1.49 km (Rohit's 2026-12-11 order) is inside the base 3 km.
         assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(1.49))
         assertEquals(2500L, RiderOrderLogic.feeEstimatePaise(3.0))
-        // 3.49 km: Rs25 + 0.49 x Rs8 = Rs28.93
-        assertEquals(2893L, RiderOrderLogic.feeEstimatePaise(3.49))
+        // 3.49 km: Rs25 + 0.49 x Rs8 = Rs28.92
+        assertEquals(2892L, RiderOrderLogic.feeEstimatePaise(3.49))
         // 8 km: Rs25 + 5 extra km x Rs8 = Rs65
         assertEquals(6500L, RiderOrderLogic.feeEstimatePaise(8.0))
         assertEquals(0L, RiderOrderLogic.distanceBonusPaise(null))
         assertEquals(0L, RiderOrderLogic.distanceBonusPaise(3.0))
-        assertEquals(393L, RiderOrderLogic.distanceBonusPaise(3.49))
+        assertEquals(392L, RiderOrderLogic.distanceBonusPaise(3.49))
     }
 
     @Test
