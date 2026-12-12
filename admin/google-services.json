@@ -176,6 +176,162 @@
           ]
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:1ef8f98a39c5ac3176f7a9",
+        "android_client_info": {
+          "package_name": "com.govinto.admin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-4gblvmgcnj2ma7odn0jq740p9kh2b0rl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.govinto.admin",
+            "certificate_hash": "18decc3815500c44d117f435be0e6a29e89ae51e"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:66fafcb8d683e8bc76f7a9",
+        "android_client_info": {
+          "package_name": "com.govinto.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-j1bsnq5gcltc6mi6bphnpuju08sb2hiq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.govinto.app",
+            "certificate_hash": "1072c3fd7f5e9de51fb9084d359a060aca8cfee2"
+          }
+        },
+        {
+          "client_id": "366008628364-mov6ud6so1sgpic2pv1tr9g1bjfbjkn1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.govinto.app",
+            "certificate_hash": "b09007d2700748291b216450f090fb86e61fd2f9"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:4a584dad1c0a294776f7a9",
+        "android_client_info": {
+          "package_name": "com.govinto.rider"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-1ef18dv2uu0l79ivtnuprrruad7bnduo.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.govinto.rider",
+            "certificate_hash": "19c995bdbe2147341217131f4f7422317954b256"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366008628364:android:c65c69313f50e8f776f7a9",
+        "android_client_info": {
+          "package_name": "com.govinto.vendor"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "366008628364-4li2q26bs31sjjidq3u0b5jabnlijmr4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.govinto.vendor",
+            "certificate_hash": "252993abffc5a1ce272b6452fa7a0e9102abfedd"
+          }
+        },
+        {
+          "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjvceFrvOM3iG_cgieD8Jk0SAgjVJWMp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "366008628364-ql6pokelcgrb4pf8822c7qng5d7t76c2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"
