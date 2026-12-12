@@ -35,7 +35,7 @@ jobs:
           echo "${{ secrets.KEYSTORE_FILE }}" | base64 -d > my-upload-key.jks
 
       - name: Build Release APK
-        run: ./gradlew clean assembleRelease --no-daemon
+        run: ./gradlew clean assembleRelease bundleRelease --no-daemon
         env:
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -46,3 +46,9 @@ jobs:
         with:
           name: release-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-aab
+          path: app/build/outputs/bundle/release/*.aab
