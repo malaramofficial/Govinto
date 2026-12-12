@@ -9,10 +9,10 @@ android {
     namespace = "com.example"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.aistudio.govinto.ufwzqd"
+        applicationId = "com.govinto.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
