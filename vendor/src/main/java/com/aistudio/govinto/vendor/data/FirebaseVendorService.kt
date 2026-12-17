@@ -117,8 +117,11 @@ class FirebaseVendorService {
             }
         }
         putOptional("nameHi", shop.nameHi)
-        putOptional("area", shop.area)
-        putOptional("address", shop.address)
+        // Area GPS se aata hai, address haath se likha nahi jata
+        // (Rohit, 2026-12-17) — dono hamesha likho taaki purana
+        // haath-likha pata saaf ho jaye, blank bhi.
+        data["area"] = shop.area.trim()
+        data["address"] = shop.address.trim()
         // createdAt is written once, at registration — never rewritten.
         if (!existing.exists()) data["createdAt"] = now
         // Service-area gate: only write the GPS point when we have one —
@@ -422,7 +425,12 @@ class FirebaseVendorService {
     private suspend fun transitionOrder(
         orderId: String,
         to: OrderStatus,
-        validate: (VendorOrder) -> Unit = {}
+        validate: (VendorOrder) -> Unit = {},
+        // Extra fields merged into the same update (e.g. pickedUpAt on
+        // handover). Receives the fresh doc so it can stay idempotent.
+        // status/updatedAt always win over anything returned here.
+        extraFields: (current: VendorOrder, doc: DocumentSnapshot, now: Long) -> Map<String, Any> =
+            { _, _, _ -> emptyMap() }
     ): VendorOrder {
         requireUid()
         val ref = ordersCollection.document(orderId)
@@ -435,7 +443,11 @@ class FirebaseVendorService {
                 "Order ${current.status} se ${to.name} nahi ho sakta — list refresh karein"
             }
             validate(current)
-            tx.update(ref, mapOf<String, Any>("status" to to.name, "updatedAt" to now))
+            val update = LinkedHashMap<String, Any>()
+            update.putAll(extraFields(current, doc, now))
+            update["status"] = to.name
+            update["updatedAt"] = now
+            tx.update(ref, update)
             current.copy(status = to.name, updatedAt = now)
         }.await()
     }
@@ -455,14 +467,28 @@ class FirebaseVendorService {
      * on the order is theirs — the vendor never overwrites it.
      */
     suspend fun handoverToRider(orderId: String, otpEntered: String): VendorOrder =
-        transitionOrder(orderId, OrderStatus.OUT_FOR_DELIVERY) { current ->
-            require(current.riderId.isNotBlank()) {
-                "Abhi koi rider assign nahi hua — rider ke accept karne ke baad handover karein"
+        transitionOrder(
+            orderId,
+            OrderStatus.OUT_FOR_DELIVERY,
+            validate = { current ->
+                require(current.riderId.isNotBlank()) {
+                    "Abhi koi rider assign nahi hua — rider ke accept karne ke baad handover karein"
+                }
+                // Wrong OTP throws BEFORE any write — status and
+                // pickedUpAt both stay untouched.
+                require(current.pickupOtp.isNotBlank() && otpEntered.trim() == current.pickupOtp) {
+                    "Pickup OTP galat hai — rider se sahi OTP lekar phir try karein"
+                }
+            },
+            // pickedUpAt (epoch-ms) in the same update: starts the
+            // customer's 30-minute countdown. Idempotent — an existing
+            // positive value is never overwritten (see OrderLogic).
+            // NOTE: firestore.rules must allow pickedUpAt on this
+            // transition or the whole handover update is denied.
+            extraFields = { _, doc, now ->
+                OrderLogic.handoverExtraFields(doc.safeEpochMillis("pickedUpAt"), now)
             }
-            require(current.pickupOtp.isNotBlank() && otpEntered.trim() == current.pickupOtp) {
-                "Pickup OTP galat hai — rider se sahi OTP lekar phir try karein"
-            }
-        }
+        )
 
     // There is deliberately no vendor mark-delivered: the rider delivers
     // and marks DELIVERED after verifying the customer's delivery OTP.
