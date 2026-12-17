@@ -15,6 +15,10 @@ import kotlinx.coroutines.tasks.await
 class WrongDeliveryOtpException :
     IllegalArgumentException("Delivery OTP galat hai — customer se sahi OTP lekar phir try karein")
 
+/** Thrown when the shopkeeper-stated pickup OTP does not match. */
+class WrongPickupOtpException :
+    IllegalArgumentException("Pickup OTP galat hai — dukaan-daar se sahi OTP lekar phir try karein")
+
 /**
  * Firestore + Google Sign-In access for the rider app. Same Firebase
  * project as the customer and vendor apps (govinto-3b4ca), same
@@ -38,11 +42,12 @@ class WrongDeliveryOtpException :
  * Self-accept model (user decision): the rider sees PACKED orders with no
  * rider yet and taps Accept — first come, first served (a transaction
  * refuses the accept if another rider took the order a moment earlier).
- * Pickup is PACKED -> OUT_FOR_DELIVERY, driven by the VENDOR's handover in
- * the vendor app (the vendor verifies the pickup OTP the rider states).
+ * Pickup is PACKED -> OUT_FOR_DELIVERY, driven here: the shopkeeper
+ * states the pickup OTP (shown only in the vendor app), the rider enters
+ * it, and the same write stamps pickedUpAt (customer 30-min countdown).
  * Delivery is OUT_FOR_DELIVERY -> DELIVERED, driven here by verifying the
- * delivery OTP the customer states. The delivery OTP is NEVER displayed by
- * this app — it is only ever verified.
+ * delivery OTP the customer states. Neither OTP is ever displayed by
+ * this app — both are only verified.
  */
 class RiderService {
     private val auth = FirebaseAuth.getInstance()
@@ -266,8 +271,8 @@ class RiderService {
     /**
      * Accept an order (self-accept, first come first served). A transaction
      * refuses the accept if another rider took the order a moment earlier or
-     * the order is no longer PACKED. Status stays PACKED — the vendor's
-     * handover moves it to OUT_FOR_DELIVERY after verifying the pickup OTP.
+     * the order is no longer PACKED. Status stays PACKED — pickupOrder
+     * moves it to OUT_FOR_DELIVERY after verifying the pickup OTP.
      * Ek samay par sirf ek order (Rohit 2026-12-17): accept ke saath
      * riders/{uid}.activeOrderId marker lagta hai; marker bhara ho to
      * dusra accept yahin rukta hai aur rules bhi rokta hai. Marker
@@ -331,6 +336,40 @@ class RiderService {
                 mapOf("activeOrderId" to "", "updatedAt" to now)
             )
             current.copy(riderId = "", riderName = "", riderAcceptedAt = 0L, updatedAt = now)
+        }.await()
+    }
+
+    /**
+     * Pickup, in ONE transaction: re-read the order, confirm it is still
+     * mine and PACKED, verify the shopkeeper-stated pickup OTP, then write
+     * status=OUT_FOR_DELIVERY + pickedUpAt + updatedAt. pickedUpAt starts
+     * the customer's 30-minute countdown; an existing positive pickedUpAt
+     * is never overwritten. Galat OTP par kuch nahi likhta.
+     */
+    suspend fun pickupOrder(orderId: String, otpEntered: String): RiderOrder {
+        val uid = requireUid()
+        val now = System.currentTimeMillis()
+        return firestore.runTransaction { transaction ->
+            val ref = ordersCollection.document(orderId)
+            val doc = transaction.get(ref)
+            require(doc.exists()) { "Order not found" }
+            val current = documentToOrder(doc)
+            require(current.riderId == uid) { "Ye order aapka nahi hai" }
+            require(current.orderStatus == OrderStatus.PACKED) {
+                "Order abhi PACKED nahi hai"
+            }
+            val pickupOtp = strField(doc, "pickupOtp")
+            if (pickupOtp.isBlank() || otpEntered.trim() != pickupOtp) {
+                throw WrongPickupOtpException()
+            }
+            val existingPickedUpAt = longField(doc, "pickedUpAt") ?: 0L
+            val update = mutableMapOf<String, Any>(
+                "status" to OrderStatus.OUT_FOR_DELIVERY.name,
+                "updatedAt" to now
+            )
+            if (existingPickedUpAt <= 0L) update["pickedUpAt"] = now
+            transaction.update(ref, update)
+            current.copy(status = OrderStatus.OUT_FOR_DELIVERY.name, updatedAt = now)
         }.await()
     }
 
@@ -422,7 +461,6 @@ class RiderService {
             shopLat = doubleField(doc, "shopLat"),
             shopLng = doubleField(doc, "shopLng"),
             status = status,
-            pickupOtp = strField(doc, "pickupOtp"),
             riderId = strField(doc, "riderId"),
             riderName = strField(doc, "riderName"),
             riderAcceptedAt = longField(doc, "riderAcceptedAt") ?: 0L,

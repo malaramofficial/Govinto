@@ -21,9 +21,9 @@ class RiderLogicTest {
 
     @Test
     fun riderCannotDriveOtherTransitions() {
-        // Pickup is PACKED -> OUT_FOR_DELIVERY, driven by the VENDOR's
-        // handover — never by this app.
-        assertFalse(
+        // Pickup PACKED -> OUT_FOR_DELIVERY rider chalata hai (dukaan-daar
+        // ka bataya pickup OTP dalke) — ye allowed hai.
+        assertTrue(
             RiderOrderLogic.canRiderTransition(
                 OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY
             )

@@ -69,6 +69,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -1241,8 +1242,7 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
             ) {
                 Text(
                     if (packed) {
-                        "Agla step: dukaan jaakar pickup OTP batayen" +
-                            if (order.pickupOtp.isNotBlank()) " — OTP ${order.pickupOtp}" else ""
+"Agla step: dukaan jaakar dukaan-daar se pickup OTP lekar daalein"
                     } else {
                         "Agla step: customer ko deliver karein" +
                             if (order.isCod) " aur ${PriceFormat.formatPaise(order.totalPaise)} cash lein"
@@ -1466,8 +1466,8 @@ private fun formatDayLabel(dayStartMs: Long): String {
  * Full-screen, live-bound order detail. Same actions and guards as the
  * old dialog: accept (pool), release with confirm (mine+PACKED),
  * delivery-OTP entry with the 5-try lock (mine+OUT_FOR_DELIVERY).
- * Pickup OTP is shown only to the accepted rider; the delivery OTP is
- * never displayed — only entered and verified.
+ * Neither OTP is ever displayed: pickup OTP dukaan-daar batata hai,
+ * rider yahan dalta hai; delivery OTP customer batata hai.
  */
 @Composable
 private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onClose: () -> Unit) {
@@ -1476,6 +1476,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
     val actionInFlight by viewModel.actionInFlight.collectAsState()
     val otpVersion by viewModel.otpAttemptsVersion.collectAsState()
     var deliveryOtp by remember(order.cloudId) { mutableStateOf("") }
+    var pickupOtpInput by remember(order.cloudId) { mutableStateOf("") }
     var shopPhone by remember(order.cloudId) { mutableStateOf(order.shopPhone) }
     var confirmRelease by remember(order.cloudId) { mutableStateOf(false) }
     val shopLocation = rememberShopLocation(viewModel, order)
@@ -1555,27 +1556,81 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 color = MutedText
                             )
                         }
-                        if (isMine && order.orderStatus == OrderStatus.PACKED &&
-                            order.pickupOtp.isNotBlank()
-                        ) {
+                        if (isMine && order.orderStatus == OrderStatus.PACKED) {
                             Spacer(Modifier.height(12.dp))
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = NewOrderRedLight,
+                                shape = RoundedCornerShape(16.dp),
+                                color = BrandBlue,
+                                shadowElevation = 6.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    Modifier.padding(14.dp),
+                                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        "Pickup OTP — dukaan par ye batayen",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = NewOrderRed
+                                        "🛵  Dukaan-daar se pickup OTP lekar daalein",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
-                                    Spacer(Modifier.height(8.dp))
-                                    OtpBoxes(order.pickupOtp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "OTP sahi hote hi samaan aapke paas mana jayega aur customer ka 30 minute ka samay shuru ho jayega.",
+                                        fontSize = 12.5.sp,
+                                        color = BrandBluePale,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    OutlinedTextField(
+                                        value = pickupOtpInput,
+                                        onValueChange = {
+                                            pickupOtpInput = it.filter { ch -> ch.isDigit() }.take(4)
+                                        },
+                                        label = { Text("4 digit pickup OTP") },
+                                        placeholder = { Text("• • • •") },
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number
+                                        ),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = Color.White,
+                                            unfocusedContainerColor = Color.White,
+                                            focusedTextColor = InkText,
+                                            unfocusedTextColor = InkText
+                                        ),
+                                        textStyle = androidx.compose.ui.text.TextStyle(
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            letterSpacing = 8.sp
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { viewModel.pickupOrder(order, pickupOtpInput) },
+                                        enabled = !actionInFlight && pickupOtpInput.length == 4,
+                                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = SuccessGreen
+                                        )
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Samaan mil gaya — pickup karein",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1802,7 +1857,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         when {
                             !isMine && order.orderStatus == OrderStatus.PACKED -> {
                                 // Stay open after accept: the live order flips
-                                // to mine and the pickup OTP appears here.
+                                // to mine and the pickup OTP box appears here.
                                 if (!canAccept) {
                                     Text(
                                         "Pehle ye order pura karo — chal raha order " +
@@ -1991,28 +2046,6 @@ private fun BillRow(label: String, value: String, bold: Boolean = false) {
         )
     }
     Spacer(Modifier.height(4.dp))
-}
-
-@Composable
-private fun OtpBoxes(otp: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        otp.padEnd(4, '–').take(4).forEach { digit ->
-            Box(
-                Modifier
-                    .size(width = 52.dp, height = 60.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    digit.toString(),
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = InkText
-                )
-            }
-        }
-    }
 }
 
 // ------------------------------------------------------------------ kamayi
