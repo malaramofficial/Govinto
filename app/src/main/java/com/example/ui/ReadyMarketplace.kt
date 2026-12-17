@@ -600,7 +600,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         if (!shop.isDemoShop) LocationCaptureButton(vm, hi)
         if (distanceKm != null && !shop.isDemoShop) {
             Text(if (hi) "दुकान से ${"%.1f".format(distanceKm)} km दूर • Delivery ${effectiveRadius.toInt()} km तक" else "${"%.1f".format(distanceKm)} km from this shop • Delivery within ${effectiveRadius.toInt()} km", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        } else if (shop.shopLat == null || shop.shopLng == null) {
+        } else if (!shop.isDemoShop && (shop.shopLat == null || shop.shopLng == null)) {
             Text(if (hi) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(14.dp))
