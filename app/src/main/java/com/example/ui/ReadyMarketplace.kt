@@ -3,7 +3,10 @@ package com.example.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
+import android.location.Geocoder
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -60,8 +64,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -125,7 +127,9 @@ import com.example.ui.theme.TrustBlue700
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int = 0) {
@@ -284,8 +288,49 @@ private fun shopCategoryLabel(c: String, hi: Boolean) = when (canonicalCategory(
 }
 
 private fun shopCategoryEmoji(c: String) = when (canonicalCategory(c)) {
+    "All" -> "🏠"
     "Grocery" -> "🛒"; "Vegetables" -> "🥦"; "General Store" -> "🏪"
     "Pharmacy" -> "💊"; "Bakery" -> "🍞"; "Electronics" -> "🔌"; else -> "🏬"
+}
+
+/** Category ke hisaab se halka rang — tile aur shop illustration dono me. */
+private fun shopCategoryColor(c: String): Color = when (canonicalCategory(c)) {
+    "Grocery" -> Color(0xFFFFF3E0)
+    "Vegetables" -> Color(0xFFE8F5E9)
+    "General Store" -> Color(0xFFE3F2FD)
+    "Pharmacy" -> Color(0xFFE0F2F1)
+    "Bakery" -> Color(0xFFFFF8E1)
+    "Electronics" -> Color(0xFFEDE7F6)
+    "Other" -> Color(0xFFF1F5F9)
+    else -> TrustBlue100
+}
+
+/** Chaukor category tile (design photo jaisa): icon upar, naam neeche. */
+@Composable
+private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) TrustBlue700 else TrueWhite,
+        border = BorderStroke(1.dp, if (selected) TrustBlue700 else Slate100),
+        shadowElevation = if (selected) 4.dp else 1.dp,
+        modifier = Modifier.size(width = 76.dp, height = 84.dp).clickable { onClick() }
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(shopCategoryEmoji(cat), fontSize = 30.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                shopCategoryLabel(cat, hi),
+                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                color = if (selected) Color.White else Slate900,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
 }
 
 /**
@@ -583,12 +628,126 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             showLocationHint = false
         }
     }
+    // Upar wali patli patti ke liye area ka naam: set location se reverse
+    // geocode; na mile to sachha text, jhootha sheher kabhi nahi.
+    val context = LocalContext.current
+    var areaName by remember { mutableStateOf("") }
+    LaunchedEffect(deliveryLocation) {
+        val loc = deliveryLocation
+        areaName = if (loc == null) "" else withContext(Dispatchers.IO) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                Geocoder(context, if (hi) Locale("hi", "IN") else Locale.ENGLISH)
+                    .getFromLocation(loc.lat, loc.lng, 1)?.firstOrNull()
+                    ?.let { it.subLocality ?: it.locality ?: it.subAdminArea }
+                    .orEmpty()
+            }.getOrDefault("")
+        }
+    }
     GoVintoBackground(GoVintoBg.Home) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
+        // Patli patti (mockup jaisi): bayein location/area, dayein
+        // Hindi/EN toggle aur cart badge ke saath. Jagah kam khati hai.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "📍 " + when {
+                    areaName.isNotBlank() -> areaName
+                    deliveryLocation != null -> if (hi) "मेरी location" else "My location"
+                    else -> if (hi) "Location set नहीं है" else "Location not set"
+                },
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (hi) "हिं / EN" else "हिं / EN",
+                Modifier.clip(RoundedCornerShape(12.dp)).background(TrustBlue100)
+                    .clickable { vm.chooseLanguage(if (hi) "en" else "hi") }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrustBlue700
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(TrustBlue100)
+                    .clickable {
+                        if (cart.isEmpty) {
+                            vm.cartMessage.value = if (hi) "कार्ट खाली है — पहले सामान जोड़ें।" else "Cart is empty — add items first."
+                        } else vm.openCheckout()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.ShoppingCart,
+                    contentDescription = if (hi) "कार्ट" else "Cart",
+                    tint = TrustBlue700, modifier = Modifier.size(20.dp)
+                )
+                if (!cart.isEmpty) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).size(17.dp).clip(CircleShape).background(Color(0xFFD32F2F)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${cart.totalQty}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(26.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }
         // Item search: "charger" / "चार्जर" finds the item in every open
         // shop, with suggestions while typing (Hindi, Roman, wrong spelling).
-        OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "सामान खोजें — चार्जर, चावल" else "Search items — charger, rice", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, contentDescription = if (hi) "खोज साफ़ करें" else "Clear search") } }, singleLine = true, shape = RoundedCornerShape(18.dp))
+        // Mic: bolkar khojna — system speech recognizer, koi alag permission
+        // nahi chahiye; bola hua shabd seedha search me bhar jata hai.
+        var voiceMessage by remember { mutableStateOf("") }
+        val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (result.resultCode == Activity.RESULT_OK && spoken.isNotEmpty()) {
+                vm.shopSearch.value = spoken
+                vm.rememberSearch(spoken)
+                voiceMessage = ""
+            } else if (result.resultCode == Activity.RESULT_OK) {
+                voiceMessage = if (hi) "आवाज़ समझ नहीं आई — फिर बोलकर देखें या लिखकर खोजें।"
+                    else "Could not hear that — try speaking again or type to search."
+            }
+            // User ne khud band kiya (RESULT_CANCELED) to koi sandesh nahi.
+        }
+        OutlinedTextField(
+            value = search, onValueChange = { vm.shopSearch.value = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            placeholder = { Text(if (hi) "सामान खोजें — चार्जर, चावल" else "Search items — charger, rice", maxLines = 1) },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) {
+                        Icon(Icons.Default.Clear, contentDescription = if (hi) "खोज साफ़ करें" else "Clear search")
+                    }
+                    IconButton(onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (hi) "hi-IN" else "en-IN")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, if (hi) "सामान का नाम बोलिए" else "Say the item name")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                            .onFailure {
+                                voiceMessage = if (hi) "इस phone पर बोलकर खोजना उपलब्ध नहीं है — लिखकर खोजें।"
+                                    else "Voice search is not available on this phone — type to search."
+                            }
+                    }) {
+                        Icon(
+                            Icons.Default.Mic,
+                            contentDescription = if (hi) "बोलकर खोजें" else "Search by voice",
+                            tint = TrustBlue700
+                        )
+                    }
+                }
+            },
+            singleLine = true, shape = RoundedCornerShape(18.dp)
+        )
+        if (voiceMessage.isNotBlank()) {
+            Text(
+                voiceMessage, color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)
+            )
+        }
         if (searching && suggestions.isNotEmpty()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(suggestions) { suggestion ->
@@ -676,7 +835,16 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             }
         } else {
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(vm.shopCategories) { cat -> FilterChip(selected = category == cat, onClick = { vm.shopCategory.value = cat }, label = { Text(shopCategoryLabel(cat, hi)) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = TrustBlue700, selectedLabelColor = Color.White)) } }
+            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(vm.shopCategories) { cat ->
+                    CategoryTile(cat = cat, hi = hi, selected = category == cat) { vm.shopCategory.value = cat }
+                }
+            }
+            Text(
+                if (hi) "आस-पास की दुकानें" else "Shops near you",
+                fontSize = 18.sp, fontWeight = FontWeight.Black, color = Slate900,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)
+            )
             if (items.isEmpty() && shopsLoading) {
                 Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     CircularProgressIndicator(color = TrustBlue700)
@@ -774,7 +942,13 @@ private fun ReadySearchResultCard(
     val outOfRange = !shop.isDemoShop && distanceKm != null && distanceKm > DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(shopCategoryEmoji(shop.category), fontSize = 30.sp) }
+            // Chaudi rangin category illustration (design photo jaisi);
+            // asal photo na ho to category rang par bada emoji.
+            Box(
+                Modifier.size(width = 104.dp, height = 88.dp).clip(RoundedCornerShape(16.dp))
+                    .background(shopCategoryColor(shop.category)),
+                contentAlignment = Alignment.Center
+            ) { Text(shopCategoryEmoji(shop.category), fontSize = 48.sp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(shop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -784,7 +958,7 @@ private fun ReadySearchResultCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (shop.isOpen) if (hi) "● खुली है" else "● Open now" else if (hi) "● अभी बंद है" else "● Closed now",
-                    color = if (shop.isOpen) TrustBlue700 else Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                    color = if (shop.isOpen) Color(0xFF2E7D32) else Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold
                 )
                 if (distanceKm != null && !shop.isDemoShop) {
                     Text(
@@ -794,7 +968,12 @@ private fun ReadySearchResultCard(
                     )
                 }
             }
-            Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Slate600)
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(Slate100),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Slate600)
+            }
         }
     }
 }
