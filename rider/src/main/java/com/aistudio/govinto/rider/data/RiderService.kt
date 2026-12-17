@@ -60,6 +60,14 @@ class RiderService {
 
     // ---- Rider profile (collection "riders", id == uid) ----
 
+    /** Busy = ek order accept hai, delivered nahi (activeOrderId marker).
+     *  Busy rider ko naye order ka notification/pool nahi dikhta. */
+    suspend fun isBusy(): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        val doc = ridersCollection.document(uid).get().await()
+        return ((doc.get("activeOrderId") as? String) ?: "").isNotBlank()
+    }
+
     suspend fun getMyProfile(): RiderProfile? {
         val uid = auth.currentUser?.uid ?: return null
         val doc = ridersCollection.document(uid).get().await()
@@ -260,14 +268,21 @@ class RiderService {
      * refuses the accept if another rider took the order a moment earlier or
      * the order is no longer PACKED. Status stays PACKED — the vendor's
      * handover moves it to OUT_FOR_DELIVERY after verifying the pickup OTP.
-     * The concurrent-order cap is checked in the ViewModel (a transaction
-     * cannot count query results); the rules independently require an
-     * approved rider for this write.
+     * Ek samay par sirf ek order (Rohit 2026-12-17): accept ke saath
+     * riders/{uid}.activeOrderId marker lagta hai; marker bhara ho to
+     * dusra accept yahin rukta hai aur rules bhi rokta hai. Marker
+     * deliver/release par saaf hota hai.
      */
     suspend fun acceptOrder(orderId: String, riderName: String): RiderOrder {
         val uid = requireUid()
         val now = System.currentTimeMillis()
         return firestore.runTransaction { transaction ->
+            val riderRef = ridersCollection.document(uid)
+            val riderDoc = transaction.get(riderRef)
+            val activeOrderId = riderDoc.get("activeOrderId") as? String ?: ""
+            require(activeOrderId.isBlank() || activeOrderId == orderId) {
+                "Pehle ye order pura karo — chal raha order deliver kiye bina dusra order accept nahi hoga."
+            }
             val ref = ordersCollection.document(orderId)
             val doc = transaction.get(ref)
             require(doc.exists()) { "Order not found" }
@@ -283,6 +298,7 @@ class RiderService {
                     "updatedAt" to now
                 )
             )
+            transaction.update(riderRef, mapOf("activeOrderId" to orderId, "updatedAt" to now))
             current.copy(riderId = uid, riderName = riderName.trim(), riderAcceptedAt = now, updatedAt = now)
         }.await()
     }
@@ -309,6 +325,10 @@ class RiderService {
                     "riderAcceptedAt" to 0L,
                     "updatedAt" to now
                 )
+            )
+            transaction.update(
+                ridersCollection.document(uid),
+                mapOf("activeOrderId" to "", "updatedAt" to now)
             )
             current.copy(riderId = "", riderName = "", riderAcceptedAt = 0L, updatedAt = now)
         }.await()
@@ -340,6 +360,10 @@ class RiderService {
             transaction.update(
                 ref,
                 mapOf("status" to OrderStatus.DELIVERED.name, "updatedAt" to now)
+            )
+            transaction.update(
+                ridersCollection.document(uid),
+                mapOf("activeOrderId" to "", "updatedAt" to now)
             )
             current.copy(status = OrderStatus.DELIVERED.name, updatedAt = now)
         }.await()
@@ -393,6 +417,8 @@ class RiderService {
             deliveryDistanceKm = doubleField(doc, "deliveryDistanceKm"),
             deliveryLat = doubleField(doc, "deliveryLat"),
             deliveryLng = doubleField(doc, "deliveryLng"),
+            customerLat = doubleField(doc, "customerLat"),
+            customerLng = doubleField(doc, "customerLng"),
             shopLat = doubleField(doc, "shopLat"),
             shopLng = doubleField(doc, "shopLng"),
             status = status,

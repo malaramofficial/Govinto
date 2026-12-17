@@ -52,7 +52,12 @@ class RiderMessagingService : FirebaseMessagingService() {
         val body = message.notification?.body
             ?: data["body"]
             ?: "Aas-paas ek naya order aaya hai — kholkar dekhein."
-        showNotification(title, body, data["orderId"].orEmpty())
+        // Busy rider (ek order chal raha hai) ko naye order ka
+        // notification nahi dikhega — pehle ye order pura karo.
+        CoroutineScope(Dispatchers.IO).launch {
+            val busy = runCatching { RiderService().isBusy() }.getOrDefault(false)
+            if (!busy) showNotification(title, body, data["orderId"].orEmpty())
+        }
     }
 
     private fun showNotification(title: String, body: String, orderId: String) {

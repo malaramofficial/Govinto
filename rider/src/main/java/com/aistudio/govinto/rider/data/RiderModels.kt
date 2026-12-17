@@ -51,8 +51,9 @@ object RiderOrderLogic {
     const val PER_EXTRA_KM_PAISE: Long = 800L
     const val BASE_COVERS_KM: Double = 3.0
 
-    /** Max orders a rider may hold at once (PACKED-mine + OUT_FOR_DELIVERY). */
-    const val MAX_ACTIVE_ORDERS: Int = 3
+    /** Ek samay par sirf EK order (Rohit 2026-12-17): accept kiya order
+     *  delivered kiye bina dusra order accept nahi hoga. */
+    const val MAX_ACTIVE_ORDERS: Int = 1
 
     /** Wrong delivery-OTP tries allowed per order before the UI locks. */
     const val MAX_OTP_ATTEMPTS: Int = 5
@@ -197,6 +198,37 @@ object RiderOrderLogic {
         return if (km < 0.1) "${(km * 1000).roundToInt()} m"
         else String.format(Locale.US, "%.1f km", km)
     }
+
+    // ---- Google Maps directions (one tap to the customer) ----
+
+    /**
+     * Google Maps directions URL for a GPS point, or null when the
+     * point is missing/invalid (null, NaN, out of range, or 0,0) —
+     * the UI then disables the button instead of opening a wrong map.
+     * Pure — unit-tested.
+     */
+    fun directionsUrl(lat: Double?, lng: Double?): String? {
+        if (!validCoord(lat, lng)) return null
+        return "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng"
+    }
+
+    /**
+     * Customer GPS point: canonical deliveryLat/deliveryLng first,
+     * customerLat/customerLng alias as fallback (the customer app
+     * writes both; older orders may carry only one pair, demo/legacy
+     * orders neither -> null).
+     */
+    fun customerLatLng(order: RiderOrder): Pair<Double, Double>? = when {
+        validCoord(order.deliveryLat, order.deliveryLng) ->
+            order.deliveryLat!! to order.deliveryLng!!
+        validCoord(order.customerLat, order.customerLng) ->
+            order.customerLat!! to order.customerLng!!
+        else -> null
+    }
+
+    /** Directions URL to the customer, or null when no valid GPS. */
+    fun customerDirectionsUrl(order: RiderOrder): String? =
+        customerLatLng(order)?.let { (lat, lng) -> directionsUrl(lat, lng) }
 }
 
 /**
@@ -291,6 +323,10 @@ data class RiderOrder(
     /** Delivery GPS written by the customer app (round-3); null on old orders. */
     val deliveryLat: Double? = null,
     val deliveryLng: Double? = null,
+    /** Alias pair the customer app also writes; fallback when the
+     *  canonical deliveryLat/deliveryLng are absent. */
+    val customerLat: Double? = null,
+    val customerLng: Double? = null,
     /** Shop GPS if copied onto the order; usually read from shops/{shopId}. */
     val shopLat: Double? = null,
     val shopLng: Double? = null,
