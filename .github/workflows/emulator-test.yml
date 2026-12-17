@@ -1,0 +1,113 @@
+name: GoVinto Customer Emulator Test
+
+# Manual-only: app ko sach me emulator par chala kar screenshot/UI dump lene
+# ke liye, taaki store submit se pehle screens verify ho sakein.
+# Har push par nahi chalta, isliye Actions minutes/credits bachte hain.
+# Customer app feature/shop-ordering branch par hai; galat branch (main =
+# purana marketplace app) se dispatch ho to job guard use rok deta hai.
+on:
+  workflow_dispatch:
+
+jobs:
+  emulator-test:
+    if: github.ref == 'refs/heads/feature/shop-ordering'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # Debug APK: debug key se sign hota hai, koi signing secret nahi chahiye.
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare emulator test script
+        run: |
+          mkdir -p emulator-artifacts
+          cat > emulator-test.sh <<'EOS'
+          #!/usr/bin/env bash
+          # Emulator ke andar app chala kar screenshot + UI dump leta hai.
+          # Guest browsing hai, login nahi chahiye; network se demo shop
+          # (GoVinto Demo Store) home par dikhni chahiye.
+          set -u
+          OUT="emulator-artifacts"
+          mkdir -p "$OUT"
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          echo "APK: $APK"
+          adb install -r "$APK" || { echo "APK install fail"; exit 1; }
+          adb logcat -c || true
+          adb shell am start -n com.govinto.app/com.example.MainActivity
+          sleep 20
+          adb exec-out screencap -p > "$OUT/01-home.png"
+          adb shell uiautomator dump /sdcard/ui-home.xml >/dev/null 2>&1 || true
+          adb pull /sdcard/ui-home.xml "$OUT/ui-home.xml" || true
+
+          # Demo shop par tap: UI dump me "Demo" text ke bounds dhoondo.
+          if [ -f "$OUT/ui-home.xml" ]; then
+            CENTER="$(python3 - "$OUT/ui-home.xml" <<'PY'
+          import re, sys
+          xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+          for m in re.finditer(r'text="([^"]*[Dd]emo[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+              x = (int(m.group(2)) + int(m.group(4))) // 2
+              y = (int(m.group(3)) + int(m.group(5))) // 2
+              print(x, y)
+              break
+          PY
+            )"
+            if [ -n "$CENTER" ]; then
+              echo "Demo shop tap: $CENTER"
+              adb shell input tap $CENTER
+              sleep 8
+              adb exec-out screencap -p > "$OUT/02-demo-shop.png"
+              adb shell uiautomator dump /sdcard/ui-demo.xml >/dev/null 2>&1 || true
+              adb pull /sdcard/ui-demo.xml "$OUT/ui-demo.xml" || true
+            else
+              echo "UI dump me Demo shop nahi mili (network/data check karo)"
+            fi
+          fi
+
+          # Crash check: logcat me FATAL EXCEPTION / process death dhoondo.
+          adb logcat -d > "$OUT/logcat.txt" || true
+          if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then
+            echo "CRASH mila logcat me — logcat.txt artifact dekho"
+            grep -A 20 "FATAL EXCEPTION" "$OUT/logcat.txt" | head -n 40
+            exit 1
+          fi
+          if ! adb shell pidof com.govinto.app >/dev/null 2>&1; then
+            echo "App process chal nahi raha (crash/close ho gaya?)"
+            exit 1
+          fi
+          echo "Emulator test OK: app chala, screenshot liye, crash nahi mila."
+          EOS
+          chmod +x emulator-test.sh
+
+      - name: Run app on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash emulator-test.sh
+
+      - name: Upload screenshots and UI dumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: govinto-customer-emulator-test
+          path: emulator-artifacts/
+          if-no-files-found: warn
