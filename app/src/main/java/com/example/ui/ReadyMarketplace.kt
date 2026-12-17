@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -121,6 +123,7 @@ import com.example.ui.theme.TrustBlue700
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int = 0) {
@@ -207,18 +210,9 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     val chatId by vm.chatId.collectAsState()
     val pendingProduct by vm.pendingCartProduct.collectAsState()
     val hi = session.selectedLanguage == "hi"
-    // Customer FCM: ask for notification permission once inside the app
-    // (logged-in users only — guests are just browsing).
-    val context = LocalContext.current
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(session.isLoggedIn) {
-        if (!session.isLoggedIn) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
+    // App khulte hi (guest ho ya login): pehle location permission popup,
+    // phir notification permission popup — ek ke baad ek, sirf ek baar.
+    StartupPermissionPrompts(vm, hi)
     // MJ-2/R3-13: system back walks back one step (chat -> list, checkout ->
     // shop, shop -> home, other tabs -> home) instead of exiting the app.
     BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null || screen != "home") {
@@ -287,10 +281,133 @@ private fun shopCategoryEmoji(c: String) = when (canonicalCategory(c)) {
 }
 
 /**
- * Service-area gate: one button that asks for location permission and saves
- * the customer's GPS point in the ViewModel. Used on Home and in Checkout.
- * The point is only used to measure the distance to a shop (8 km gate) and
- * to price the delivery fee — it is sent to the server only with an order.
+ * Saves the customer's GPS point in the ViewModel once location permission
+ * is granted (startup popup or the checkout button). The point is only used
+ * to measure the distance to a shop (8 km gate) and to price the delivery
+ * fee — it is sent to the server only with an order.
+ */
+private fun captureCurrentLocation(
+    context: Context,
+    vm: ReadyMarketplaceViewModel,
+    hi: Boolean,
+    onStatus: (String) -> Unit,
+    onFetching: (Boolean) -> Unit
+) {
+    // Approximate (coarse-only) permission is enough for the 8 km gate.
+    val last = LocationHelper.lastKnownLocation(context)
+    if (last != null && last.isFresh()) {
+        vm.setDeliveryLocation(last)
+        onStatus(
+            if (last.isApproximate) {
+                if (hi) "अंदाज़न location set है — सही fee के लिए precise location भी दे सकते हैं।"
+                else "Approximate location set — precise location gives the exact fee."
+            } else ""
+        )
+        return
+    }
+    // Stale/missing fix: request one fresh update with a timeout.
+    onFetching(true)
+    onStatus(if (hi) "Location ढूँढ रहे हैं…" else "Finding your location…")
+    LocationHelper.requestFreshLocation(context) { fresh ->
+        onFetching(false)
+        when {
+            fresh != null -> {
+                vm.setDeliveryLocation(fresh)
+                onStatus("")
+            }
+            last != null && last.ageMs() <= LocationHelper.FALLBACK_FIX_AGE_MS -> {
+                vm.setDeliveryLocation(last)
+                onStatus(
+                    if (hi) "Location पुरानी है — checkout पर refresh करें, वरना fee/दूरी ग़लत हो सकती है।"
+                    else "Location is old — refresh it at checkout, or the fee/distance may be wrong."
+                )
+            }
+            else -> {
+                onStatus(
+                    if (hi) "Location नहीं मिली — GPS on करके फिर कोशिश करें।"
+                    else "Location not found — turn on GPS and try again."
+                )
+            }
+        }
+    }
+}
+
+/**
+ * App khulte hi permission popups (guest ho ya login): pehle location, phir
+ * notification (Android 13+), ek ke baad ek. Permission mil chuki ho to
+ * popup nahi aata; ek baar mana kar diya ho to dobara tang nahi karte
+ * (SharedPreferences me yaad rakha jata hai) — checkout par location ki
+ * zaroorat padne par wahan ka button flow phir bhi kaam karta hai.
+ * Permission milte hi location apne aap set ho jati hai.
+ */
+@Composable
+private fun StartupPermissionPrompts(vm: ReadyMarketplaceViewModel, hi: Boolean) {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("govinto_permissions", Context.MODE_PRIVATE)
+    }
+    // True when the user has already denied this permission once before
+    // (system would show rationale) — don't nag again at startup.
+    fun deniedBefore(permission: String): Boolean =
+        (context as? Activity)?.shouldShowRequestPermissionRationale(permission) == true
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    fun askNotificationIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        ) return
+        if (prefs.getBoolean("asked_notifications", false)) return
+        if (deniedBefore(Manifest.permission.POST_NOTIFICATIONS)) return
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            LocationHelper.hasAnyPermission(context)
+        if (granted) {
+            captureCurrentLocation(context, vm, hi, onStatus = {}, onFetching = {})
+        }
+        // Location ke baad hi notification popup — dono ek saath nahi.
+        askNotificationIfNeeded()
+    }
+
+    LaunchedEffect(Unit) {
+        when {
+            LocationHelper.hasAnyPermission(context) -> {
+                // Permission pehle se hai: location chup-chaap set karo,
+                // sirf notification popup bacha ho to wahi dikhao.
+                captureCurrentLocation(context, vm, hi, onStatus = {}, onFetching = {})
+                askNotificationIfNeeded()
+            }
+            prefs.getBoolean("asked_location", false) ||
+                deniedBefore(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                deniedBefore(Manifest.permission.ACCESS_COARSE_LOCATION) ->
+                askNotificationIfNeeded()
+            else -> {
+                prefs.edit().putBoolean("asked_location", true).apply()
+                locationLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Service-area gate button, used in shop detail and checkout (Home par ab
+ * location wali patti nahi hai — app khulte hi permission popup aata hai).
+ * Asks for location permission if needed and saves the GPS point.
  */
 @Composable
 private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
@@ -299,39 +416,11 @@ private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     var status by remember { mutableStateOf("") }
     var fetching by remember { mutableStateOf(false) }
 
-    fun acceptFound() {
-        // Approximate (coarse-only) permission is enough for the 8 km gate.
-        val last = LocationHelper.lastKnownLocation(context)
-        if (last != null && last.isFresh()) {
-            vm.setDeliveryLocation(last)
-            status = if (last.isApproximate) {
-                if (hi) "अंदाज़न location set है — सही fee के लिए precise location भी दे सकते हैं।"
-                else "Approximate location set — precise location gives the exact fee."
-            } else ""
-            return
-        }
-        // Stale/missing fix: request one fresh update with a timeout.
-        fetching = true
-        status = if (hi) "Location ढूँढ रहे हैं…" else "Finding your location…"
-        LocationHelper.requestFreshLocation(context) { fresh ->
-            fetching = false
-            when {
-                fresh != null -> {
-                    vm.setDeliveryLocation(fresh)
-                    status = ""
-                }
-                last != null && last.ageMs() <= LocationHelper.FALLBACK_FIX_AGE_MS -> {
-                    vm.setDeliveryLocation(last)
-                    status = if (hi) "Location पुरानी है — 'बदलें' दबाकर refresh करें, वरना fee/दूरी ग़लत हो सकती है।"
-                    else "Location is old — tap Change to refresh, or the fee/distance may be wrong."
-                }
-                else -> {
-                    status = if (hi) "Location नहीं मिली — GPS on करके फिर कोशिश करें।"
-                    else "Location not found — turn on GPS and try again."
-                }
-            }
-        }
-    }
+    fun acceptFound() = captureCurrentLocation(
+        context, vm, hi,
+        onStatus = { status = it },
+        onFetching = { fetching = it }
+    )
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
@@ -395,7 +484,20 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val cart by vm.cart.collectAsState()
     val cartMessage by vm.cartMessage.collectAsState()
     val selectedShop by vm.selectedShop.collectAsState()
+    val deliveryLocation by vm.deliveryLocation.collectAsState()
     val searching = search.isNotBlank()
+    // Home par location wali patti nahi hai (jagah dukaanon ke liye).
+    // Sirf location na mile to chhota sa status — woh bhi thodi der baad,
+    // taaki startup popup/fetch ke dauran jhalak na mare.
+    var showLocationHint by remember { mutableStateOf(false) }
+    LaunchedEffect(deliveryLocation) {
+        if (deliveryLocation == null) {
+            delay(2_000)
+            showLocationHint = true
+        } else {
+            showLocationHint = false
+        }
+    }
     GoVintoBackground(GoVintoBg.Home) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
@@ -428,8 +530,16 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             }
         }
-        // Service-area gate: without a location the distance badge stays hidden.
-        LocationCaptureButton(vm, hi)
+        // Bina location doori wala badge chhupa rehta hai; yahan sirf
+        // chhota status, koi patti/button nahi (checkout par flow hai).
+        if (showLocationHint && deliveryLocation == null) {
+            Text(
+                if (hi) "📍 Location नहीं मिली — ऑर्डर के लिए checkout पर location ज़रूरी होगी।"
+                else "📍 Location not found — it will be needed at checkout to order.",
+                color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)
+            )
+        }
         if (syncError.isNotBlank()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(syncError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
