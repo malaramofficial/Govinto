@@ -68,7 +68,11 @@ fun foldSearchText(text: String): String {
     repeat(2) {
         folded = folded.replace("aa", "a").replace("ee", "i").replace("oo", "u")
     }
-    return folded.replace('w', 'v').replace("ph", "f").replace('z', 'j')
+    folded = folded.replace('w', 'v').replace("ph", "f").replace('z', 'j')
+    // Hindi words carry an inherent final "a" (चावल -> "chavala") that Roman
+    // typing drops ("chawal" -> "chaval"); strip it so both meet.
+    if (folded.length > 3 && folded.endsWith('a')) folded = folded.dropLast(1)
+    return folded
 }
 
 private fun levenshtein(a: String, b: String): Int {
