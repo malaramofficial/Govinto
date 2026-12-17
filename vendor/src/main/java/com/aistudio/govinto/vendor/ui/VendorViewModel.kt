@@ -503,10 +503,6 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     fun packOrder(order: VendorOrder) = updateOrder({ repository.packOrder(it) }, order)
     fun cancelOrder(order: VendorOrder) = updateOrder({ repository.cancelOrder(it) }, order)
 
-    fun handoverToRider(order: VendorOrder, otpEntered: String) {
-        updateOrder({ repository.handoverToRider(it, otpEntered) }, order)
-    }
-
     // No vendor mark-delivered: the rider delivers and marks DELIVERED.
 
     /** wa.me link for the shopkeeper to share this order on WhatsApp. Null when there is no customer phone. */
