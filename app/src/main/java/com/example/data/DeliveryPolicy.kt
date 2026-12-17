@@ -28,8 +28,9 @@ import kotlin.math.sqrt
  *    order >= Rs 499 AND 5-8 km -> flat Rs 20.
  *  - Minimum order by distance: 0-3 km Rs 99, 3-5 km Rs 149, 5-8 km Rs 199.
  *    These minimums keep every slab at breakeven or better.
- *  - Vendor commission: 10% (5% launch month) — informational here; the
- *    commission itself is settled off-app for now.
+ *  - Vendor commission by category (Rohit 2026-12-17, launch me aadha):
+ *    Kirana 7%, Sabzi 8%, General Store 8%, Dawakhana 10%, Bakery 10%,
+ *    Electronics 8%, Anya 8% — informational here; settled off-app.
  *
  * Distance is the straight-line (Haversine) distance between the shop's
  * registered GPS point and the customer's delivery point. Road distance is
@@ -55,8 +56,22 @@ object DeliveryPolicy {
     const val MIN_ORDER_UPTO_5_KM_PAISE: Long = 14_900L // Rs 149
     const val MIN_ORDER_UPTO_8_KM_PAISE: Long = 19_900L // Rs 199
 
-    const val VENDOR_COMMISSION_PERCENT: Int = 10
-    const val VENDOR_COMMISSION_LAUNCH_PERCENT: Int = 5
+    /** Launch offer: commission aadha. Launch ke baad false karen. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = true
+
+    /** Category ke hisaab se commission percent (launch me aadha). */
+    fun vendorCommissionPercent(category: String): Double {
+        val base = when (canonicalCategory(category)) {
+            "Grocery" -> 7.0
+            "Vegetables" -> 8.0
+            "General Store" -> 8.0
+            "Pharmacy" -> 10.0
+            "Bakery" -> 10.0
+            "Electronics" -> 8.0
+            else -> 8.0
+        }
+        return if (COMMISSION_LAUNCH_HALF) base / 2 else base
+    }
 
     /** Straight-line distance in km between two GPS points. */
     fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
