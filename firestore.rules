@@ -10,6 +10,21 @@ rules_version = '2';
 // (Firestore Database -> Rules) and Publish. Until a new copy is deployed,
 // the rules already in the Firebase console apply.
 //
+// ROUND-7 CHANGES (pickup OTP seedha, Rohit 2026-12-17 — NOT deployed):
+//  - Pickup OTP sirf vendor ke app me dikhta hai; dukaan-daar rider ko
+//    batata hai, rider apne app me dalta hai. OTP sahi hone par RIDER
+//    PACKED -> OUT_FOR_DELIVERY + pickedUpAt likhta hai (customer ka
+//    30-minute countdown yahin se shuru).
+//  - Vendor ka purana handover (PACKED -> OUT_FOR_DELIVERY) band —
+//    ownerTransitionOk se wo branch hata diya.
+//
+// ROUND-6 CHANGES (ek samay par ek order, Rohit 2026-12-17 — NOT deployed):
+//  - Rider ek order accept kare to delivered kiye bina dusra accept nahi:
+//    accept ke saath riders/{uid}.activeOrderId marker lagta hai, order
+//    accept tabhi jab marker khali ho aur usi transaction me marker is
+//    order par lage. Marker sirf deliver/release par saaf hota hai,
+//    rider khud haath se nahi badal sakta.
+//
 // ROUND-5 CHANGES (customer block, Rohit 2026-12-17 — NOT deployed yet):
 //  - Blocked customer can never order again: admin sets
 //    users/{uid}.blocked=true AND blockedPhones/{phone}.blocked=true
@@ -78,6 +93,13 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("approved", false) == true;
     }
 
+    // Rider ka chal raha order (marker), "" = koi order nahi.
+    function riderActiveOrderId() {
+      return exists(/databases/$(database)/documents/riders/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("activeOrderId", "")
+        : "";
+    }
+
     // Company admin: admins/{uid} exists. Created only in the Firebase
     // console by Rohit — see match /admins below.
     function isAdmin() {
@@ -120,9 +142,6 @@ service cloud.firestore {
       let to = request.resource.data.status;
       return (from == "PLACED" && to == "ACCEPTED" && changedOnly(["status", "pickupOtp", "updatedAt"]))
         || (from == "ACCEPTED" && to == "PACKED" && changedOnly(["status", "deliveryOtp", "updatedAt"]))
-        || (from == "PACKED" && to == "OUT_FOR_DELIVERY"
-            && !hasNoRider(resource.data)
-            && changedOnly(["status", "riderName", "updatedAt"]))
         || ((from == "PLACED" || from == "ACCEPTED") && to == "CANCELLED"
             && changedOnly(["status", "updatedAt"]))
         || (from == "CANCELLED" && to == "CANCELLED"
@@ -249,11 +268,30 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.get("approved", false) == false;
+        && request.resource.data.get("approved", false) == false
+        && request.resource.data.get("activeOrderId", "") == "";
+      // Profile update: activeOrderId marker haath se nahi badlega.
       allow update: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.get("approved", false) == resource.data.get("approved", false);
+        && request.resource.data.get("approved", false) == resource.data.get("approved", false)
+        && request.resource.data.get("activeOrderId", "") == resource.data.get("activeOrderId", "");
+      // Marker lagana: sirf accept transaction me, jab wahi order is
+      // rider ko mil raha ho. Marker saaf: sirf deliver/release par.
+      allow update: if isSignedIn()
+        && riderId == request.auth.uid
+        && changedOnly(["activeOrderId", "updatedAt"])
+        && (
+          (resource.data.get("activeOrderId", "") == ""
+            && request.resource.data.activeOrderId is string
+            && request.resource.data.activeOrderId != ""
+            && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.riderId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.status == "PACKED")
+          || (request.resource.data.activeOrderId == ""
+            && resource.data.get("activeOrderId", "") != ""
+            && (getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.status == "DELIVERED"
+              || getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.riderId == ""))
+        );
       // Admin approve/reject: ONLY approved (+updatedAt) may change,
       // so uid and the rest of the profile stay immutable.
       allow update: if isAdmin()
@@ -305,6 +343,19 @@ service cloud.firestore {
           && request.resource.data.status == "CANCELLED"
           && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
           && changedOnly(["status", "updatedAt"]))
+        // Rider pickup: dukaan-daar ka bataya OTP sahi hone par rider
+        // PACKED -> OUT_FOR_DELIVERY + pickedUpAt likhta hai. pickedUpAt
+        // ek baar lagne ke baad badlega nahi (countdown peeche nahi).
+        || (isOrderRider(resource.data)
+          && resource.data.status == "PACKED"
+          && request.resource.data.status == "OUT_FOR_DELIVERY"
+          && changedOnly(["status", "pickedUpAt", "updatedAt"])
+          && request.resource.data.pickedUpAt is int
+          && request.resource.data.pickedUpAt > 0
+          && (!("pickedUpAt" in resource.data)
+              || !(resource.data.pickedUpAt is int)
+              || resource.data.pickedUpAt <= 0
+              || request.resource.data.pickedUpAt == resource.data.pickedUpAt))
         || (isOrderRider(resource.data)
           && resource.data.status == "OUT_FOR_DELIVERY"
           && request.resource.data.status == "DELIVERED"
@@ -312,6 +363,8 @@ service cloud.firestore {
         || (isApprovedRider()
           && resource.data.status == "PACKED"
           && hasNoRider(resource.data)
+          && riderActiveOrderId() == ""
+          && getAfter(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("activeOrderId", "") == orderId
           && request.resource.data.riderId == request.auth.uid
           && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
         || (isOrderRider(resource.data)
