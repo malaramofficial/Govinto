@@ -10,6 +10,14 @@ rules_version = '2';
 // (Firestore Database -> Rules) and Publish. Until a new copy is deployed,
 // the rules already in the Firebase console apply.
 //
+// ROUND-5 CHANGES (customer block, Rohit 2026-12-17 — NOT deployed yet):
+//  - Blocked customer can never order again: admin sets
+//    users/{uid}.blocked=true AND blockedPhones/{phone}.blocked=true
+//    (mobile block survives a new account). Order create is denied
+//    when either flag is true — server-side, app cannot bypass it.
+//  - A customer can never change their own blocked flag.
+//  - blockedPhones: signed-in get (own check), admin list/write only.
+//
 // ROUND-4 CHANGES vs the copy deployed 2026-12-11 15:42 IST (admin app —
 // a console redeploy with Rohit IS required for these to take effect):
 //  - isAdmin(): signed in AND admins/{uid} exists. The admins doc is
@@ -77,6 +85,16 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    // Blocked customer (nakli/mazaak order): either this uid or this
+    // mobile number is on the block list. Admin sets both flags.
+    function isBlockedCustomer(phone) {
+      return (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get("blocked", false) == true)
+        || (phone is string
+          && exists(/databases/$(database)/documents/blockedPhones/$(phone))
+          && get(/databases/$(database)/documents/blockedPhones/$(phone)).data.get("blocked", false) == true);
+    }
+
     // True when this order already belongs to the signed-in rider.
     function isOrderRider(order) {
       return ("riderId" in order) && order.riderId == request.auth.uid;
@@ -137,8 +155,30 @@ service cloud.firestore {
     // reads it with the Admin SDK.
     match /users/{userId} {
       allow read: if isSignedIn() && (userId == request.auth.uid || isAdmin());
-      allow create, update: if isSignedIn() && userId == request.auth.uid;
+      // Self create/update can NEVER set or clear the blocked flag —
+      // only the admin block/unblock write below may touch it.
+      allow create: if isSignedIn() && userId == request.auth.uid
+        && request.resource.data.get("blocked", false) == false;
+      allow update: if isSignedIn() && userId == request.auth.uid
+        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false);
+      // Admin block/unblock: ONLY blocked (+audit fields) may change.
+      allow update: if isAdmin()
+        && changedOnly(["blocked", "blockedAt", "blockedBy", "updatedAt"])
+        && request.resource.data.blocked is bool;
+      allow create: if isAdmin()
+        && request.resource.data.get("blocked", false) is bool;
       allow delete: if false;
+    }
+
+    // Blocked mobile numbers, doc id == 10-digit phone. A signed-in
+    // customer may get (check) a single doc before ordering; listing
+    // the block list and writing it are admin-only.
+    match /blockedPhones/{phone} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.blocked is bool;
+      allow delete: if isAdmin();
     }
 
     // Shops: anyone may read the catalogue; only the owner may write.
@@ -238,6 +278,7 @@ service cloud.firestore {
             || (resource.data.status == "PACKED" && isApprovedRider())));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
+        && !isBlockedCustomer(request.resource.data.customerPhone)
         && request.resource.data.status == "PLACED"
         && request.resource.data.shopId is string
         && exists(/databases/$(database)/documents/shops/$(request.resource.data.shopId))
