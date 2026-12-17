@@ -151,29 +151,19 @@ class RiderLogicTest {
         assertEquals(2500L + 2500L, RiderOrderLogic.earningsEstimatePaise(orders))
     }
 
-    // ---- Round-3: concurrent-order cap ----
+    // ---- Ek samay par ek order (Rohit 2026-12-17) ----
 
     @Test
-    fun concurrentCapAtThreeActiveOrders() {
+    fun oneActiveOrderAtATime() {
         fun order(status: String) = RiderOrder(status = status)
         assertTrue(RiderOrderLogic.canAcceptMore(emptyList()))
+        // Ek bhi chal raha order ho to dusra accept nahi.
+        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("PACKED"))))
+        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("OUT_FOR_DELIVERY"))))
+        // Delivered/cancelled history rok nahi lagati.
         assertTrue(
             RiderOrderLogic.canAcceptMore(
-                listOf(order("PACKED"), order("OUT_FOR_DELIVERY"))
-            )
-        )
-        assertFalse(
-            RiderOrderLogic.canAcceptMore(
-                listOf(order("PACKED"), order("PACKED"), order("OUT_FOR_DELIVERY"))
-            )
-        )
-        // Delivered/cancelled history does not count against the cap.
-        assertTrue(
-            RiderOrderLogic.canAcceptMore(
-                listOf(
-                    order("DELIVERED"), order("DELIVERED"), order("CANCELLED"),
-                    order("PACKED"), order("OUT_FOR_DELIVERY")
-                )
+                listOf(order("DELIVERED"), order("DELIVERED"), order("CANCELLED"))
             )
         )
     }
@@ -246,5 +236,63 @@ class RiderLogicTest {
         assertEquals(40000L, RiderOrderLogic.codCollectedPaise(orders))
         val startToday = RiderOrderLogic.startOfDayMs(todayMs, ist)
         assertEquals(40000L, RiderOrderLogic.codCollectedPaise(orders, startToday))
+    }
+
+    // ---- Google Maps directions to the customer ----
+
+    @Test
+    fun directionsUrl_validPoint() {
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=25.41,71.61",
+            RiderOrderLogic.directionsUrl(25.41, 71.61)
+        )
+    }
+
+    @Test
+    fun directionsUrl_rejectsMissingOrInvalidPoint() {
+        assertNull(RiderOrderLogic.directionsUrl(null, 71.61))
+        assertNull(RiderOrderLogic.directionsUrl(25.41, null))
+        assertNull(RiderOrderLogic.directionsUrl(null, null))
+        assertNull(RiderOrderLogic.directionsUrl(0.0, 0.0))
+        assertNull(RiderOrderLogic.directionsUrl(91.0, 71.61))
+        assertNull(RiderOrderLogic.directionsUrl(25.41, 181.0))
+        assertNull(RiderOrderLogic.directionsUrl(Double.NaN, 71.61))
+    }
+
+    @Test
+    fun customerDirectionsUrl_prefersDeliveryPair() {
+        val order = RiderOrder(
+            deliveryLat = 25.41, deliveryLng = 71.61,
+            customerLat = 26.0, customerLng = 72.0
+        )
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=25.41,71.61",
+            RiderOrderLogic.customerDirectionsUrl(order)
+        )
+    }
+
+    @Test
+    fun customerDirectionsUrl_fallsBackToCustomerPair() {
+        val aliasOnly = RiderOrder(customerLat = 25.41, customerLng = 71.61)
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=25.41,71.61",
+            RiderOrderLogic.customerDirectionsUrl(aliasOnly)
+        )
+        // Invalid canonical pair must not block a valid alias pair.
+        val badCanonical = RiderOrder(
+            deliveryLat = 0.0, deliveryLng = 0.0,
+            customerLat = 25.41, customerLng = 71.61
+        )
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=25.41,71.61",
+            RiderOrderLogic.customerDirectionsUrl(badCanonical)
+        )
+    }
+
+    @Test
+    fun customerDirectionsUrl_nullWhenNoLocation() {
+        // Purana/demo order: button band, koi galat map nahi.
+        assertNull(RiderOrderLogic.customerDirectionsUrl(RiderOrder()))
+        assertNull(RiderOrderLogic.customerLatLng(RiderOrder()))
     }
 }

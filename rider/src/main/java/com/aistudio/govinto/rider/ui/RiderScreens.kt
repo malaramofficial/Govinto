@@ -635,20 +635,49 @@ private fun callNumber(context: Context, number: String) {
     }
 }
 
-/** Opens Google Maps directions; falls back to a geo: search. */
+/**
+ * Opens Google Maps directions to a GPS point (range-validated by
+ * [RiderOrderLogic.directionsUrl]); without a valid point it falls
+ * back to a name/address search, then to a geo: search. Never throws.
+ */
 private fun openDirections(context: Context, lat: Double?, lng: Double?, query: String) {
-    val mapsUrl = if (lat != null && lng != null) {
-        "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng"
-    } else {
-        "https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(query)
+    val mapsUrl = RiderOrderLogic.directionsUrl(lat, lng)
+        ?: if (query.isNotBlank()) {
+            "https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(query)
+        } else {
+            return
+        }
+    val opened = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl)))
+    }.isSuccess
+    if (!opened && query.isNotBlank()) {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(query)))
+            )
+        }
     }
+}
+
+/**
+ * One tap: Google Maps directions to the customer's GPS location
+ * (deliveryLat/deliveryLng, else the customerLat/customerLng alias).
+ * No valid location on the order -> does nothing; the button is
+ * disabled with a hint in that case, so this is only a safety net.
+ */
+private fun openCustomerDirections(context: Context, order: RiderOrder) {
+    val point = RiderOrderLogic.customerLatLng(order) ?: return
+    val mapsUrl = RiderOrderLogic.directionsUrl(point.first, point.second) ?: return
     val opened = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl)))
     }.isSuccess
     if (!opened) {
         runCatching {
             context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(query)))
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("geo:${point.first},${point.second}?q=${point.first},${point.second}")
+                )
             )
         }
     }
@@ -923,8 +952,21 @@ private fun AvailableOrdersTab(
                     "List yahan dekh sakte hain; order lene ke liye Online karna behtar hai."
             )
         }
+        if (!RiderOrderLogic.canAcceptMore(mine)) {
+            InfoBanner(
+                "Pehle ye order pura karo — chal raha order deliver kiye bina " +
+                    "dusra order accept nahi hoga."
+            )
+        }
         poolError?.let { ErrorBanner(it) { viewModel.retryPool() } }
-        if (available.isEmpty()) {
+        if (!RiderOrderLogic.canAcceptMore(mine)) {
+            // Busy rider ko naye order dikhte hi nahi.
+            EmptyState(
+                icon = Icons.Filled.TwoWheeler,
+                title = "Pehle ye order pura karo",
+                subtitle = "Chal raha order deliver karte hi naye order yahan dikhne lagenge."
+            )
+        } else if (available.isEmpty()) {
             EmptyState(
                 icon = Icons.Filled.DeliveryDining,
                 title = "Abhi koi naya order nahi hai",
@@ -940,7 +982,7 @@ private fun AvailableOrdersTab(
                     AvailableOrderCard(
                         order = order,
                         viewModel = viewModel,
-                        acceptEnabled = !actionInFlight,
+                        acceptEnabled = !actionInFlight && RiderOrderLogic.canAcceptMore(mine),
                         onOpen = { onOpenOrder(order.cloudId) },
                         onAccept = { viewModel.acceptOrder(order) }
                     )
@@ -1091,7 +1133,10 @@ private fun AvailableOrderCard(
             ) {
                 Icon(Icons.Filled.TwoWheeler, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Accept karein", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (acceptEnabled) "Accept karein" else "Pehle ye order pura karo",
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -1217,7 +1262,7 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                     enabled = callTarget.isNotBlank(),
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp),
+                        .height(52.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1233,16 +1278,16 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                                 order.shopName
                             )
                         } else {
-                            openDirections(
-                                context,
-                                order.deliveryLat, order.deliveryLng,
-                                order.deliveryAddress.ifBlank { order.customerName }
-                            )
+                            openCustomerDirections(context, order)
                         }
                     },
+                    // Customer GPS na ho (purana/demo order) to button
+                    // band — galat jagah ka map nahi khulega.
+                    enabled = packed ||
+                        RiderOrderLogic.customerDirectionsUrl(order) != null,
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp),
+                        .height(52.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
                 ) {
@@ -1250,6 +1295,14 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                     Spacer(Modifier.width(6.dp))
                     Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 13.5.sp)
                 }
+            }
+            if (!packed && RiderOrderLogic.customerDirectionsUrl(order) == null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Customer ki location is order me nahi hai — address dekhkar jayein ya customer ko call karein.",
+                    fontSize = 12.5.sp,
+                    color = MutedText
+                )
             }
         }
     }
@@ -1430,6 +1483,8 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
         if (shopPhone.isBlank()) shopPhone = viewModel.shopPhone(order)
     }
     val isMine = order.riderId.isNotBlank() && order.riderId == profile?.uid
+    val myOrders by viewModel.myOrders.collectAsState()
+    val canAccept = RiderOrderLogic.canAcceptMore(myOrders)
     val otpLocked = remember(order.cloudId, otpVersion) { viewModel.otpLocked(order.cloudId) }
     val otpLeft = remember(order.cloudId, otpVersion) { viewModel.otpAttemptsLeft(order.cloudId) }
     val distanceText = RiderOrderLogic.formatDistanceKm(
@@ -1531,7 +1586,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 enabled = shopPhone.isNotBlank(),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp),
+                                    .height(52.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1548,7 +1603,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp),
+                                    .height(52.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1584,7 +1639,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 enabled = order.customerPhone.isNotBlank(),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp),
+                                    .height(52.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1592,22 +1647,27 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 Text("Customer ko call", fontSize = 13.5.sp)
                             }
                             OutlinedButton(
-                                onClick = {
-                                    openDirections(
-                                        context,
-                                        order.deliveryLat, order.deliveryLng,
-                                        order.deliveryAddress.ifBlank { order.customerName }
-                                    )
-                                },
+                                onClick = { openCustomerDirections(context, order) },
+                                // GPS na ho (purana/demo order) to button
+                                // band — neeche saaf sandesh dikhta hai.
+                                enabled = RiderOrderLogic.customerDirectionsUrl(order) != null,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp),
+                                    .height(52.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Customer ka rasta", fontSize = 13.5.sp)
                             }
+                        }
+                        if (RiderOrderLogic.customerDirectionsUrl(order) == null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Customer ki location is order me nahi hai — address dekhkar jayein ya customer ko call karein.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedText
+                            )
                         }
                     }
 
@@ -1743,9 +1803,17 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             !isMine && order.orderStatus == OrderStatus.PACKED -> {
                                 // Stay open after accept: the live order flips
                                 // to mine and the pickup OTP appears here.
+                                if (!canAccept) {
+                                    Text(
+                                        "Pehle ye order pura karo — chal raha order " +
+                                            "deliver kiye bina dusra order accept nahi hoga.",
+                                        fontWeight = FontWeight.Bold,
+                                        color = NewOrderRed
+                                    )
+                                }
                                 Button(
                                     onClick = { viewModel.acceptOrder(order) },
-                                    enabled = !actionInFlight,
+                                    enabled = !actionInFlight && canAccept,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(54.dp),
