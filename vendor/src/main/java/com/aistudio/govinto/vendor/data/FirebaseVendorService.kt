@@ -101,8 +101,8 @@ class FirebaseVendorService {
             "category" to category,
             "isOpen" to shop.isOpen,
             "updatedAt" to now,
-            // Rules cap the radius at 10 km; the decided model is 8 km.
-            "deliveryRadiusKm" to (shop.deliveryRadiusKm.coerceIn(0.0, 10.0)
+            // Delivery radius har jagah 8 km hai — customer, vendor aur rules ek jaise.
+            "deliveryRadiusKm" to (shop.deliveryRadiusKm.coerceIn(0.0, 8.0)
                 .takeIf { it > 0 } ?: 8.0)
         )
         // Optional text: a blank form field must not wipe a stored value
