@@ -104,8 +104,35 @@ data class Shop(
     val shopLat: Double? = null,
     val shopLng: Double? = null,
     /** Delivery radius in km from [shopLat]/[shopLng]. Default 8 km. */
-    val deliveryRadiusKm: Double = DeliveryPolicy.SERVICE_RADIUS_KM
+    val deliveryRadiusKm: Double = DeliveryPolicy.SERVICE_RADIUS_KM,
+    /**
+     * Orderable products (available, stock > 0, price > 0) counted at shop
+     * sync. 0 = empty/test shop, hidden from Home. -1 = count could not be
+     * fetched, shop stays visible rather than vanishing on a transient error.
+     */
+    val productCount: Int = 0,
+    /**
+     * Demo shop (Firestore `isDemoShop=true`, set only from the console):
+     * shown first on Home and orderable from any location so store
+     * reviewers can test the full order flow. Clearly labelled in the UI.
+     */
+    val isDemoShop: Boolean = false,
+    /**
+     * Approval gate: hidden from Home only when Firestore explicitly says
+     * `isApproved=false` (or `approved=false`). Missing field = approved,
+     * because existing vendor shops carry no such flag.
+     */
+    val isApproved: Boolean = true
 )
+
+/**
+ * Home visibility (store-review fix): only shops a customer can actually
+ * order from — open, not explicitly unapproved, with at least one orderable
+ * product. productCount -1 means the count fetch failed; the shop stays
+ * visible rather than vanishing on a transient error.
+ */
+fun isShopVisibleOnHome(shop: Shop): Boolean =
+    shop.isOpen && shop.isApproved && shop.productCount != 0
 
 @Entity(
     tableName = "shop_products",
