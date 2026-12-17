@@ -32,10 +32,13 @@ class HisaabTest {
     )
 
     @Test
-    fun commissionIsTenPercent() {
-        assertEquals(3000L, ProfitModel.commissionPaise(30000))
-        assertEquals(0L, ProfitModel.commissionPaise(0))
-        assertEquals(995L, ProfitModel.commissionPaise(9950))
+    fun commissionByCategoryLaunchHalf() {
+        // Launch me aadha: Kirana 7->3.5%, Dawakhana 10->5%, Anya 8->4%.
+        assertEquals(1050L, ProfitModel.commissionPaise(30000, "Grocery"))
+        assertEquals(1500L, ProfitModel.commissionPaise(30000, "Pharmacy"))
+        assertEquals(1200L, ProfitModel.commissionPaise(30000, "Electronics"))
+        assertEquals(1200L, ProfitModel.commissionPaise(30000))
+        assertEquals(0L, ProfitModel.commissionPaise(0, "Grocery"))
     }
 
     @Test
@@ -50,14 +53,14 @@ class HisaabTest {
     @Test
     fun profitMatchesDecidedModel() {
         // AOV ₹300, fee by slab: 0-3km ₹20, 3-5km ₹30, 5-8km ₹45.
-        // 2 km: 30 + 20 - 25 = +₹25
-        assertEquals(2500L, ProfitModel.profitPaise(order(fee = 2000, distanceKm = 2.0), null))
-        // 4 km: 30 + 30 - 33 = +₹27
-        assertEquals(2700L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 4.0), null))
-        // 5 km: 30 + 30 - 41 = +₹19
-        assertEquals(1900L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 5.0), null))
-        // 8 km: 30 + 45 - 65 = +₹10
-        assertEquals(1000L, ProfitModel.profitPaise(order(fee = 4500, distanceKm = 8.0), null))
+        // 2 km: commission 12 (Anya 4% launch) + 20 - 25 = +₹7
+        assertEquals(700L, ProfitModel.profitPaise(order(fee = 2000, distanceKm = 2.0), null))
+        // 4 km: 12 + 30 - 33 = +₹9
+        assertEquals(900L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 4.0), null))
+        // 5 km: 12 + 30 - 41 = +₹1
+        assertEquals(100L, ProfitModel.profitPaise(order(fee = 3000, distanceKm = 5.0), null))
+        // 8 km: 12 + 45 - 65 = -₹8
+        assertEquals(-800L, ProfitModel.profitPaise(order(fee = 4500, distanceKm = 8.0), null))
     }
 
     @Test
@@ -89,20 +92,20 @@ class HisaabTest {
     fun profitReconcilesWithRiderKamayi() {
         // Rohit's 2026-12-11 order: ₹100 item + ₹20 fee.
         // At 3.49 km rider pay = 25 + 0.49*8 = ₹28.92;
-        // fayda = commission ₹10 + fee ₹20 − rider ₹28.92 = ₹1.08.
+        // fayda = commission ₹4 (Anya 4% launch) + fee ₹20 − rider ₹28.92 = -₹4.92.
         val far = order(subtotal = 10000, fee = 2000, distanceKm = 3.49)
-        assertEquals(1000L, ProfitModel.commissionPaise(far.subtotalPaise))
+        assertEquals(400L, ProfitModel.commissionPaise(far.subtotalPaise))
         assertEquals(2892L, ProfitModel.riderPayPaise(far, null))
-        assertEquals(108L, ProfitModel.profitPaise(far, null))
-        // Unknown distance -> flat ₹25 rider pay, fayda ₹5.
+        assertEquals(-492L, ProfitModel.profitPaise(far, null))
+        // Unknown distance -> flat ₹25 rider pay, fayda -₹1.
         val unknown = order(subtotal = 10000, fee = 2000, distanceKm = null)
         assertEquals(2500L, ProfitModel.riderPayPaise(unknown, null))
-        assertEquals(500L, ProfitModel.profitPaise(unknown, null))
+        assertEquals(-100L, ProfitModel.profitPaise(unknown, null))
         // The actual screenshot order was ~1.49 km (inside the base
-        // 3 km): rider ₹25 flat, fayda ₹5 — both apps must show this.
+        // 3 km): rider ₹25 flat, fayda -₹1 — both apps must show this.
         val near = order(subtotal = 10000, fee = 2000, distanceKm = 1.49)
         assertEquals(2500L, ProfitModel.riderPayPaise(near, null))
-        assertEquals(500L, ProfitModel.profitPaise(near, null))
+        assertEquals(-100L, ProfitModel.profitPaise(near, null))
     }
 
     @Test
@@ -125,11 +128,11 @@ class HisaabTest {
         val todaySummary = Hisaab.summary(orders, emptyMap(), HisaabPeriod.TODAY, now)
         assertEquals(1, todaySummary.deliveredOrders)
         assertEquals(30000L, todaySummary.salesPaise)
-        assertEquals(2500L, todaySummary.profitPaise)
+        assertEquals(700L, todaySummary.profitPaise)
 
         val allSummary = Hisaab.summary(orders, emptyMap(), HisaabPeriod.ALL, now)
         assertEquals(2, allSummary.deliveredOrders)
-        assertEquals(5000L, allSummary.profitPaise)
+        assertEquals(1400L, allSummary.profitPaise)
     }
 
     @Test
@@ -145,8 +148,8 @@ class HisaabTest {
         val s1 = shops.first { it.shopId == "s1" }
         assertEquals(2, s1.deliveredOrders)
         assertEquals(60000L, s1.salesPaise)
-        assertEquals(6000L, s1.commissionPaise)
-        assertEquals(54000L, s1.payableToShopPaise)
+        assertEquals(2400L, s1.commissionPaise)
+        assertEquals(57600L, s1.payableToShopPaise)
 
         val riders = Hisaab.perRider(orders, emptyMap(), HisaabPeriod.TODAY, now)
         val r1 = riders.first { it.riderId == "r1" }
@@ -163,6 +166,6 @@ class HisaabTest {
             order(id = "b", status = OrderStatus.DELIVERED.name),
             order(id = "c", status = OrderStatus.CANCELLED.name)
         )
-        assertEquals(2500L, Hisaab.potentialProfitPaise(orders, emptyMap()))
+        assertEquals(700L, Hisaab.potentialProfitPaise(orders, emptyMap()))
     }
 }
