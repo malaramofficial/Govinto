@@ -401,7 +401,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(28.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }; Text(if (hi) "EN" else "हिन्दी", Modifier.clip(RoundedCornerShape(14.dp)).background(TrustBlue100).clickable { vm.chooseLanguage(if (hi) "en" else "hi") }.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, color = TrustBlue700) }
         // Item search: "charger" / "चार्जर" finds the item in every open
         // shop, with suggestions while typing (Hindi, Roman, wrong spelling).
-        OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "सामान या दुकान खोजें — जैसे चार्जर, चावल" else "Search items or shops — e.g. charger, rice") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, contentDescription = if (hi) "खोज साफ़ करें" else "Clear search") } }, singleLine = true, shape = RoundedCornerShape(18.dp))
+        OutlinedTextField(value = search, onValueChange = { vm.shopSearch.value = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), placeholder = { Text(if (hi) "सामान खोजें — चार्जर, चावल" else "Search items — charger, rice", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { vm.shopSearch.value = "" }) { Icon(Icons.Default.Clear, contentDescription = if (hi) "खोज साफ़ करें" else "Clear search") } }, singleLine = true, shape = RoundedCornerShape(18.dp))
         if (searching && suggestions.isNotEmpty()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(suggestions) { suggestion ->
@@ -522,16 +522,16 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
 @Composable
 private fun DeliveryRulesStrip(hi: Boolean) {
     Surface(color = TrustBlue100, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
             Text(
-                if (hi) "🛵 24 घंटे में डिलीवरी • नकद (COD) • दुकान से 8 km तक"
-                else "🛵 Delivery within 24 hours • Cash (COD) • Within 8 km of the shop",
-                fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TrustBlue700
+                if (hi) "🛵 24 घंटे में डिलीवरी • COD • 8 km तक • ₹499+ पर 5 km में मुफ़्त"
+                else "🛵 24-hour delivery • COD • Within 8 km • Free ₹499+ within 5 km",
+                fontWeight = FontWeight.Bold, fontSize = 12.sp, color = TrustBlue700, maxLines = 1
             )
             Text(
-                if (hi) "शुल्क: 3 km तक ₹20, 3–5 km ₹30, 5–8 km ₹45 • ₹499+ पर 5 km के अंदर मुफ़्त • न्यूनतम ऑर्डर ₹99/₹149/₹199"
-                else "Fee: ₹20 up to 3 km, ₹30 for 3–5 km, ₹45 for 5–8 km • Free on ₹499+ within 5 km • Minimum order ₹99/₹149/₹199",
-                fontSize = 11.sp, color = Slate600
+                if (hi) "शुल्क ₹20/₹30/₹45 (दूरी से) • न्यूनतम ऑर्डर ₹99/₹149/₹199"
+                else "Fee ₹20/₹30/₹45 by distance • Minimum order ₹99/₹149/₹199",
+                fontSize = 11.sp, color = Slate600, maxLines = 1
             )
         }
     }
