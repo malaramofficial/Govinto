@@ -19,16 +19,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeliveryDining
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.Wallet
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,28 +90,20 @@ fun ShopsListScreen(
             EmptyLine("  अभी कोई दुकान नहीं है")
         }
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(shops, key = { it.cloudId }) { shop ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenShop(shop.cloudId) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
+                AdminCard(onClick = { onOpenShop(shop.cloudId) }) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Dot(
-                            if (shop.isOpen) SuccessGreen
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                            11
+                        AvatarCircle(
+                            shop.displayName,
+                            if (shop.isOpen) SuccessGreen else NewOrderRed
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 shop.displayName,
@@ -119,12 +123,17 @@ fun ShopsListScreen(
                                 if (shop.isOpen) "खुली" else "बंद",
                                 if (shop.isOpen) SuccessGreen else NewOrderRed
                             )
+                            Spacer(Modifier.height(4.dp))
                             Text(
                                 "आज ${todayCounts[shop.cloudId] ?: 0} ऑर्डर",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             )
                         }
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                            modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -165,19 +174,13 @@ fun ShopDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Force open/close
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
+            AdminCard() {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -204,7 +207,7 @@ fun ShopDetailScreen(
                 }
             }
 
-            DetailCard(title = "दुकान की जानकारी") {
+            DetailCard(title = "दुकान की जानकारी", icon = Icons.Filled.Storefront) {
                 InfoRow("मालिक", shop.ownerName)
                 InfoRow("मोबाइल", shop.phone)
                 InfoRow("इलाका", shop.area)
@@ -217,7 +220,7 @@ fun ShopDetailScreen(
                 )
             }
 
-            DetailCard(title = "आज का हाल") {
+            DetailCard(title = "आज का हाल", icon = Icons.Filled.Today) {
                 InfoRow("आज के ऑर्डर", todayShopOrders.size.toString())
                 InfoRow("आज डिलीवर", todayDelivered.size.toString())
                 InfoRow(
@@ -230,12 +233,7 @@ fun ShopDetailScreen(
                 )
             }
 
-            Text(
-                "इस दुकान के हाल के ऑर्डर",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = DarkNavy
-            )
+            SectionHeading(Icons.Filled.ReceiptLong, "इस दुकान के हाल के ऑर्डर", "${shopOrders.size} ऑर्डर")
             val recent = AdminLogic.ordersNewestFirst(shopOrders).take(10)
             if (recent.isEmpty()) EmptyLine("अभी कोई ऑर्डर नहीं")
             recent.forEach { order -> OrderRow(order) { onOpenOrder(order.cloudId) } }
@@ -265,8 +263,8 @@ fun RidersListScreen(
             EmptyLine("  अभी कोई राइडर नहीं है")
         }
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(riders, key = { it.uid }) { rider ->
                 RiderCard(rider, state) { onOpenRider(rider.uid) }
@@ -279,18 +277,13 @@ fun RidersListScreen(
 private fun RiderCard(rider: AdminRider, state: AdminUiState, onClick: () -> Unit) {
     val liveState = AdminLogic.riderLiveState(rider, state.orders.items)
     val active = AdminLogic.riderActiveOrders(state.orders.items, rider.uid)
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard(onClick = { onClick() }) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Dot(riderStateColor(liveState), 11)
-            Spacer(Modifier.width(10.dp))
+            AvatarCircle(rider.displayName, riderStateColor(liveState))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     rider.displayName,
@@ -310,6 +303,10 @@ private fun RiderCard(rider: AdminRider, state: AdminUiState, onClick: () -> Uni
                 )
             }
             SmallChip(liveState.labelHi, riderStateColor(liveState))
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -343,19 +340,13 @@ fun RiderDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Approval toggle
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
+            AdminCard() {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -386,7 +377,7 @@ fun RiderDetailScreen(
                 }
             }
 
-            DetailCard(title = "राइडर की जानकारी") {
+            DetailCard(title = "राइडर की जानकारी", icon = Icons.Filled.Person) {
                 InfoRow("नाम", rider.name)
                 InfoRow("मोबाइल", rider.phone)
                 InfoRow("ईमेल", rider.email)
@@ -394,7 +385,7 @@ fun RiderDetailScreen(
                 InfoRow("जुड़ा", formatDateTime(rider.createdAt))
             }
 
-            DetailCard(title = "कमाई (अब तक)") {
+            DetailCard(title = "कमाई (अब तक)", icon = Icons.Filled.Wallet) {
                 InfoRow(
                     "डिलीवर किए ऑर्डर",
                     AdminLogic.riderDeliveredCount(state.orders.items, riderId).toString()
@@ -407,12 +398,7 @@ fun RiderDetailScreen(
                 )
             }
 
-            Text(
-                "हाथ में ऑर्डर (${active.size})",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = DarkNavy
-            )
+            SectionHeading(Icons.Filled.DeliveryDining, "हाथ में ऑर्डर", "${active.size}")
             if (active.isEmpty()) EmptyLine("अभी कोई ऑर्डर हाथ में नहीं है")
             active.forEach { order -> OrderRow(order) { onOpenOrder(order.cloudId) } }
         }
@@ -437,18 +423,12 @@ fun ApprovalsScreen(
             EmptyLine("  कोई approval बाकी नहीं है — सब approve हैं ✓")
         }
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(pending, key = { it.uid }) { rider ->
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                AdminCard() {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -484,17 +464,17 @@ fun ApprovalsScreen(
                             CircularProgressIndicator(modifier = Modifier.size(24.dp))
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { viewModel.setRiderApproved(rider, true) },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = SuccessGreen
-                                    )
-                                ) { Text("Approve करें") }
+                                PrimaryActionButton(
+                                    text = "Approve करें",
+                                    icon = Icons.Filled.CheckCircle,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.weight(1f)
+                                ) { viewModel.setRiderApproved(rider, true) }
                                 OutlinedButton(
                                     onClick = { viewModel.setRiderApproved(rider, false) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Reject") }
+                                    modifier = Modifier.weight(1f).height(52.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) { Text("Reject", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
@@ -554,11 +534,11 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .clip(RoundedCornerShape(50))
             .background(if (selected) BrandBlue else MaterialTheme.colorScheme.surface)
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 5.dp)
+            .padding(horizontal = 13.dp, vertical = 9.dp)
     ) {
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
             color = if (selected) Color.White else DarkNavy,
             maxLines = 1
@@ -568,16 +548,13 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun OrderRow(order: AdminOrder, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard(onClick = { onClick() }) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            AvatarCircle(order.shopName, statusColor(order.orderStatus))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "${order.shopName} • ${order.customerName.ifBlank { "ग्राहक" }}",
@@ -604,8 +581,13 @@ fun OrderRow(order: AdminOrder, onClick: () -> Unit) {
                     fontWeight = FontWeight.ExtraBold,
                     color = DarkNavy
                 )
+                Spacer(Modifier.height(4.dp))
                 StatusChip(order.orderStatus)
             }
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -637,10 +619,14 @@ fun OrderDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            AdminCard {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 StatusChip(order.orderStatus)
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -652,9 +638,10 @@ fun OrderDetailScreen(
                 Spacer(Modifier.weight(1f))
                 if (order.isCod) SmallChip("COD — कैश", BrandBlue)
             }
+            }
 
             // Status timeline
-            DetailCard(title = "ऑर्डर की यात्रा") {
+            DetailCard(title = "ऑर्डर की यात्रा", icon = Icons.Filled.Timeline) {
                 val steps = listOf(
                     OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.PACKED,
                     OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED
@@ -698,7 +685,7 @@ fun OrderDetailScreen(
                 InfoRow("आखिरी बदलाव", formatDateTime(order.updatedAt))
             }
 
-            DetailCard(title = "आइटम (${order.itemCount})") {
+            DetailCard(title = "आइटम (${order.itemCount})", icon = Icons.Filled.ShoppingBag) {
                 order.items.forEach { item ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -727,8 +714,8 @@ fun OrderDetailScreen(
                 // rider app's kamayi for the same order:
                 // fayda = commission + delivery fee − rider pay.
                 InfoRow(
-                    "कमीशन (${ProfitModel.COMMISSION_PERCENT}%)",
-                    PriceFormat.formatPaise(ProfitModel.commissionPaise(order.subtotalPaise))
+                    "कमीशन (${ProfitModel.commissionPercentLabel(shop?.category)})",
+                    PriceFormat.formatPaise(ProfitModel.commissionPaise(order.subtotalPaise, shop?.category))
                 )
                 InfoRow(
                     "राइडर को देना",
@@ -740,7 +727,7 @@ fun OrderDetailScreen(
                 )
             }
 
-            DetailCard(title = "ग्राहक और दुकान") {
+            DetailCard(title = "ग्राहक और दुकान", icon = Icons.Filled.Person) {
                 InfoRow("ग्राहक", order.customerName)
                 InfoRow("ग्राहक मोबाइल", order.customerPhone)
                 InfoRow("पता", order.deliveryAddress)
@@ -755,7 +742,7 @@ fun OrderDetailScreen(
                 }
             }
 
-            DetailCard(title = "OTP (सिर्फ Admin)") {
+            DetailCard(title = "OTP (सिर्फ Admin)", icon = Icons.Filled.Lock) {
                 InfoRow("Pickup OTP", order.pickupOtp)
                 InfoRow("Delivery OTP", order.deliveryOtp)
             }
@@ -764,7 +751,7 @@ fun OrderDetailScreen(
             // ID + mobile dono band hote hain, nayi ID se bhi order nahi.
             val customerBlocked = order.customerPhone.filter { it.isDigit() }
                 .takeLast(10) in state.blockedPhones.items
-            DetailCard(title = "ग्राहक block") {
+            DetailCard(title = "ग्राहक block", icon = Icons.Filled.Block) {
                 if (customerBlocked) {
                     Text(
                         "🚫 ये ग्राहक block है — order नहीं कर सकता",
@@ -783,21 +770,19 @@ fun OrderDetailScreen(
                 if (busy) {
                     CircularProgressIndicator(modifier = Modifier.size(26.dp))
                 } else if (customerBlocked) {
-                    Button(
-                        onClick = { viewModel.setCustomerBlocked(order, false) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                    ) {
-                        Text("ग्राहक को unblock करें")
-                    }
+                    PrimaryActionButton(
+                        text = "ग्राहक को unblock करें",
+                        icon = Icons.Filled.CheckCircle,
+                        color = SuccessGreen,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { viewModel.setCustomerBlocked(order, false) }
                 } else {
-                    Button(
-                        onClick = { confirmBlock = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NewOrderRed)
-                    ) {
-                        Text("🚫 ग्राहक को block करें")
-                    }
+                    PrimaryActionButton(
+                        text = "ग्राहक को block करें",
+                        icon = Icons.Filled.Block,
+                        color = NewOrderRed,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { confirmBlock = true }
                 }
             }
 
@@ -805,20 +790,15 @@ fun OrderDetailScreen(
                 if (busy) {
                     CircularProgressIndicator(modifier = Modifier.size(26.dp))
                 } else {
-                    Button(
-                        onClick = { confirmCancel = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NewOrderRed)
-                    ) {
-                        Text("ऑर्डर कैंसल करें (stock वापस बढ़ेगा)")
-                    }
+                    PrimaryActionButton(
+                        text = "ऑर्डर कैंसल करें (stock वापस बढ़ेगा)",
+                        icon = Icons.Filled.Cancel,
+                        color = NewOrderRed,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { confirmCancel = true }
                 }
             } else if (order.orderStatus == OrderStatus.PACKED) {
-                Text(
-                    "Packed ऑर्डर कैंसल नहीं हो सकता",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                )
+                EmptyLine("Packed ऑर्डर कैंसल नहीं हो सकता")
             }
         }
     }
@@ -870,21 +850,17 @@ fun OrderDetailScreen(
 }
 
 @Composable
-fun DetailCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = BrandBlue
-            )
-            Spacer(Modifier.height(4.dp))
+fun DetailCard(title: String, icon: ImageVector = Icons.Filled.Info, content: @Composable () -> Unit) {
+    AdminCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(icon)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = DarkNavy
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             content()
         }
     }

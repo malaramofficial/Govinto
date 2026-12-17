@@ -183,10 +183,15 @@ private fun CheckingScreen() {
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(color = BrandBlue)
-            Spacer(Modifier.height(12.dp))
-            Text("जाँच हो रही है…", fontSize = 14.sp, color = DarkNavy)
+        AdminCard(modifier = Modifier.padding(24.dp)) {
+            Column(
+                modifier = Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(color = BrandBlue)
+                Spacer(Modifier.height(14.dp))
+                Text("जाँच हो रही है…", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = DarkNavy)
+            }
         }
     }
 }
@@ -236,8 +241,8 @@ private fun LoginScreen(signingIn: Boolean, onSignIn: (Activity) -> Unit) {
             enabled = !signingIn,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(14.dp),
+                .height(56.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.White,
                 contentColor = BrandBlue
@@ -307,7 +312,7 @@ private fun DeniedScreen(
         Spacer(Modifier.height(16.dp))
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
             ),
@@ -332,8 +337,8 @@ private fun DeniedScreen(
             onClick = onRetry,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(14.dp),
+                .height(52.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
         ) {
             Text("फिर जाँचें", fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -343,7 +348,7 @@ private fun DeniedScreen(
             onClick = onSignOut,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp),
+                .height(52.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
             Text("Logout करें")

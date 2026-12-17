@@ -18,8 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.DeliveryDining
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,16 +94,16 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // ---- Header ---------------------------------------------------
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(BrandBlue)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
@@ -163,6 +166,7 @@ fun DashboardScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             KpiCard(
+                icon = Icons.Filled.ReceiptLong,
                 label = "आज के ऑर्डर",
                 value = todayOrders.size.toString(),
                 sub = "${liveOrders.size} चल रहे हैं",
@@ -170,6 +174,7 @@ fun DashboardScreen(
                 onClick = onOpenOrders
             )
             KpiCard(
+                icon = Icons.Filled.AccountBalanceWallet,
                 label = "आज की बिक्री",
                 value = PriceFormat.formatPaise(salesToday),
                 sub = "${hisaabToday.deliveredOrders} डिलीवर",
@@ -177,6 +182,7 @@ fun DashboardScreen(
                 onClick = onOpenHisaab
             )
             KpiCard(
+                icon = Icons.Filled.Storefront,
                 label = "खुली दुकानें",
                 value = "${openShops.size}/${shops.size}",
                 sub = if (shops.isEmpty()) "कोई दुकान नहीं" else "${shops.size - openShops.size} बंद",
@@ -184,6 +190,7 @@ fun DashboardScreen(
                 onClick = onOpenShops
             )
             KpiCard(
+                icon = Icons.Filled.DeliveryDining,
                 label = "राइडर",
                 value = "$onlineRiders ऑनलाइन",
                 sub = "$onRideRiders राइड पर",
@@ -196,12 +203,14 @@ fun DashboardScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(DarkNavy)
                 .clickable { onOpenHisaab() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconBadge(Icons.Filled.AccountBalanceWallet, tint = SwooshOrange, background = Color.White.copy(alpha = 0.14f))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "हिसाब-किताब",
@@ -246,13 +255,13 @@ fun DashboardScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(SwooshOrangeLight)
                     .clickable { onOpenApprovals() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Dot(SwooshOrange, 9)
+                Dot(SwooshOrange, 10)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "${pending.size} राइडर approval बाकी है — छूकर approve करें",
@@ -280,10 +289,10 @@ fun DashboardScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .clickable { onOpenOrders() }
-                        .padding(vertical = 5.dp),
+                        .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -311,7 +320,7 @@ fun DashboardScreen(
                 state.shops.error != null ->
                     ErrorLine("दुकानें नहीं आ रहीं: ${state.shops.error}")
                 sortedShops.isEmpty() -> EmptyLine("अभी कोई दुकान नहीं है")
-                else -> FitRows(items = sortedShops, rowHeightDp = 36, onOverflowClick = onOpenShops) { shop ->
+                else -> FitRows(items = sortedShops, rowHeightDp = 44, onOverflowClick = onOpenShops) { shop ->
                     MiniRow(
                         title = shop.displayName,
                         subtitle = listOf(shop.area, categoryLabelHi(shop.category))
@@ -336,7 +345,7 @@ fun DashboardScreen(
                 state.riders.error != null ->
                     ErrorLine("राइडर नहीं आ रहे (rules redeploy बाकी?): ${state.riders.error}")
                 sortedRiders.isEmpty() -> EmptyLine("अभी कोई राइडर नहीं है")
-                else -> FitRows(items = sortedRiders, rowHeightDp = 36, onOverflowClick = onOpenRiders) { rider ->
+                else -> FitRows(items = sortedRiders, rowHeightDp = 44, onOverflowClick = onOpenRiders) { rider ->
                     val liveState = AdminLogic.riderLiveState(rider, orders)
                     val active = AdminLogic.riderActiveOrders(orders, rider.uid)
                     MiniRow(
@@ -366,12 +375,12 @@ fun DashboardScreen(
                 state.orders.error != null ->
                     ErrorLine("ऑर्डर नहीं आ रहे (rules redeploy बाकी?): ${state.orders.error}")
                 liveOrders.isEmpty() -> EmptyLine("अभी कोई चल रहा ऑर्डर नहीं है")
-                else -> FitRows(items = liveOrders, rowHeightDp = 36, onOverflowClick = onOpenOrders) { order ->
+                else -> FitRows(items = liveOrders, rowHeightDp = 44, onOverflowClick = onOpenOrders) { order ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenOrder(order.cloudId) }
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -409,29 +418,27 @@ fun DashboardScreen(
 
 @Composable
 private fun KpiCard(
+    icon: ImageVector,
     label: String,
     value: String,
     sub: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Card(
-        modifier = modifier.clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+    AdminCard(modifier = modifier, onClick = onClick) {
+        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp)) {
+            IconBadge(icon)
+            Spacer(Modifier.height(7.dp))
             Text(
                 text = label,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = BrandBlue,
                 maxLines = 1
             )
             Text(
                 text = value,
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = DarkNavy,
                 maxLines = 1
