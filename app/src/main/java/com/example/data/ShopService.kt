@@ -129,8 +129,25 @@ class ShopService {
         require(cart.shopId == shop.shopId) { "कार्ट किसी दूसरी दुकान का है।" }
         require(paymentMethod == "COD") { "अभी सिर्फ़ नकद (COD) उपलब्ध है।" }
         require(customerName.trim().length >= 2) { "कृपया सही नाम लिखें।" }
+        // Sahi mobile har order ke liye anivarya hai, demo dukaan par bhi
+        // (koi chhoot nahi) — majak wale order rokne ke liye.
         val phone = PhoneValidation.normalize(customerPhone)
-            ?: throw IllegalArgumentException("कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू, 10 अंक)।")
+            ?: throw IllegalArgumentException("ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू, 10 अंक)।")
+        // Block check (Rohit ka niyam): nakli/mazaak order par ID band.
+        // Do jagah dekho — users/{uid}.blocked (ye ID) aur
+        // blockedPhones/{phone}.blocked (ye mobile, nayi ID par bhi).
+        // Sandesh jaan-bujhkar aam hai, wajah nahi batayi jati.
+        // Network/rules fail ho to order aage badhta hai — asal rok
+        // firestore.rules ke order-create check me hai, ye sirf pehle
+        // saaf sandesh dene ke liye hai.
+        val blocked = runCatching {
+            val userDoc = firestore.collection("users").document(user.uid).get().await()
+            val phoneDoc = firestore.collection("blockedPhones").document(phone).get().await()
+            userDoc.getBoolean("blocked") == true || phoneDoc.getBoolean("blocked") == true
+        }.getOrDefault(false)
+        require(!blocked) {
+            "आपका account बंद है। कृपया GoVinto team से संपर्क करें।"
+        }
         require(customerAddress.trim().length >= 10) { "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" }
         // Current location is MANDATORY for every real-shop order: without
         // it the rider cannot reach the customer on Maps and the fee/
