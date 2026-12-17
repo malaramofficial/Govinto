@@ -3,7 +3,14 @@ package com.aistudio.govinto.vendor.data
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
 import android.location.LocationManager
+import android.os.Build
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import androidx.core.content.ContextCompat
 
 /** A GPS point — the shop's registered location. */
@@ -30,5 +37,36 @@ object ShopLocationHelper {
                 ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
             loc?.let { ShopLocation(it.latitude, it.longitude) }
         }.getOrNull()
+    }
+
+    /**
+     * Area naam dukaan ke exact GPS point se — haath se likha pata nahi
+     * (Rohit, 2026-12-17). Hindi naam ki koshish pehle; sabse chhota
+     * ilaaka (subLocality, jaise gaon) pehle, bada kasba baad me.
+     * Geocoder fail ho to khaali — galat naam kabhi nahi likhte.
+     */
+    suspend fun areaNameFromGps(context: Context, lat: Double, lng: Double): String {
+        for (locale in listOf(Locale("hi", "IN"), Locale("en", "IN"))) {
+            val name = runCatching { geocode(context, lat, lng, locale) }.getOrNull().orEmpty()
+            if (name.isNotBlank()) return name
+        }
+        return ""
+    }
+
+    private suspend fun geocode(context: Context, lat: Double, lng: Double, locale: Locale): String {
+        if (!Geocoder.isPresent()) return ""
+        val geocoder = Geocoder(context, locale)
+        val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            suspendCancellableCoroutine { cont ->
+                geocoder.getFromLocation(lat, lng, 1) { list -> cont.resume(list) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            withContext(Dispatchers.IO) { geocoder.getFromLocation(lat, lng, 1) }
+        }
+        val a = addresses?.firstOrNull() ?: return ""
+        val candidates = listOf(a.subLocality, a.featureName, a.locality, a.subAdminArea)
+        return candidates.firstOrNull { !it.isNullOrBlank() && it.any { ch -> ch.isLetter() } }
+            ?.trim().orEmpty()
     }
 }
