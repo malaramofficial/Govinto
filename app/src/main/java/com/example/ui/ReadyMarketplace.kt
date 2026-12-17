@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
-import android.location.Geocoder
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -116,6 +115,7 @@ import com.example.data.PriceFormat
 import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.canonicalCategory
+import com.example.data.nearestShopAreaName
 import com.example.ui.theme.GoVintoBackground
 import com.example.ui.theme.GoVintoBg
 import com.example.ui.theme.Slate100
@@ -128,9 +128,7 @@ import com.example.ui.theme.TrustBlue700
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 @Composable
 fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int = 0) {
@@ -629,21 +627,13 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             showLocationHint = false
         }
     }
-    // Upar wali patli patti ke liye area ka naam: set location se reverse
-    // geocode; na mile to sachha text, jhootha sheher kabhi nahi.
-    val context = LocalContext.current
-    var areaName by remember { mutableStateOf("") }
-    LaunchedEffect(deliveryLocation) {
-        val loc = deliveryLocation
-        areaName = if (loc == null) "" else withContext(Dispatchers.IO) {
-            runCatching {
-                @Suppress("DEPRECATION")
-                Geocoder(context, if (hi) Locale("hi", "IN") else Locale.ENGLISH)
-                    .getFromLocation(loc.lat, loc.lng, 1)?.firstOrNull()
-                    ?.let { it.subLocality ?: it.locality ?: it.subAdminArea }
-                    .orEmpty()
-            }.getOrDefault("")
-        }
+    // Upar wali patli patti ke liye area ka naam: 8 km ke andar sabse
+    // paas wali registered dukaan ka area (jaise बूढ़ानाडा) — Geocoder
+    // 12 km door ka नोखरा dikha raha tha, isliye woh hata diya. Koi
+    // dukaan range me na ho to sirf "मेरी location", galat naam kabhi nahi.
+    val allShops by vm.shops.collectAsState()
+    val areaName = remember(allShops, deliveryLocation) {
+        nearestShopAreaName(allShops, deliveryLocation)
     }
     GoVintoBackground(GoVintoBg.Home) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {

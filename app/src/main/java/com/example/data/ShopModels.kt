@@ -136,6 +136,36 @@ data class Shop(
 fun isShopVisibleOnHome(shop: Shop): Boolean =
     shop.isOpen && shop.isApproved && shop.productCount != 0
 
+/**
+ * Area name for the Home top bar (Rohit, 2026-12-17): the market area of
+ * the NEAREST registered shop within the 8 km service radius — e.g. the
+ * customer near बूढ़ानाडा sees "बूढ़ानाडा" (the area the nearest shop was
+ * registered in), never a far-away town a reverse geocoder happens to
+ * pick (it showed नोखरा, 12 km away). The demo shop never counts (its
+ * area is "Demo"), nor do unapproved shops or shops without a GPS point.
+ * Returns "" when no shop is within range — the UI then shows the plain
+ * "मेरी location" instead of any possibly-wrong place name.
+ */
+fun nearestShopAreaName(shops: List<Shop>, location: DeliveryLocation?): String {
+    val loc = location ?: return ""
+    return shops.asSequence()
+        .filter { !it.isDemoShop && it.isApproved }
+        .mapNotNull { shop ->
+            val lat = shop.shopLat ?: return@mapNotNull null
+            val lng = shop.shopLng ?: return@mapNotNull null
+            // Shop's own area first; else the first part of its address.
+            val area = shop.area.substringBefore(',').trim()
+                .ifBlank { shop.address.substringBefore(',').trim() }
+            if (area.isBlank()) return@mapNotNull null
+            val distanceKm = DeliveryPolicy.haversineKm(lat, lng, loc.lat, loc.lng)
+            if (distanceKm > DeliveryPolicy.SERVICE_RADIUS_KM) null
+            else distanceKm to area
+        }
+        .minByOrNull { it.first }
+        ?.second
+        .orEmpty()
+}
+
 @Entity(
     tableName = "shop_products",
     indices = [Index(value = ["shopId"])]
