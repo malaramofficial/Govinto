@@ -111,6 +111,7 @@ import com.example.data.Listing
 import com.example.data.LocationHelper
 import com.example.data.MAX_QTY_PER_PRODUCT
 import com.example.data.OrderStatus
+import com.example.data.PhoneValidation
 import com.example.data.PriceFormat
 import com.example.data.Shop
 import com.example.data.ShopProduct
@@ -1143,6 +1144,10 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     val blockReason = vm.shopOrderBlockReason(shop)
     val serviceUnavailable by vm.serviceUnavailable.collectAsState()
     val deliveryLocation by vm.deliveryLocation.collectAsState()
+    val profile by vm.customerProfile.collectAsState()
+    // Rohit ka niyam: sahi mobile number bina order bilkul nahi — demo
+    // dukaan par bhi. Button band rahega jab tak number sahi na ho.
+    val phoneValid = PhoneValidation.isValid(phone)
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeCheckout() }) { Icon(Icons.Default.ArrowBack, null) }
@@ -1223,7 +1228,14 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         Spacer(Modifier.height(14.dp))
         OutlinedTextField(value = name, onValueChange = { vm.checkoutName.value = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "आपका नाम" else "Your name") }, singleLine = true, enabled = !placing)
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(value = phone, onValueChange = { vm.checkoutPhone.value = it.filter { ch -> ch.isDigit() }.take(12) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "मोबाइल नंबर (10 अंक)" else "Mobile number (10 digits)") }, supportingText = { Text(if (hi) "+91 के साथ भी लिख सकते हैं" else "You may include +91") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, enabled = !placing)
+        OutlinedTextField(value = phone, onValueChange = { vm.checkoutPhone.value = it.filter { ch -> ch.isDigit() }.take(12) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "मोबाइल नंबर (10 अंक) *" else "Mobile number (10 digits) *") }, supportingText = { Text(if (phoneValid) if (hi) "✓ मोबाइल नंबर सही है" else "✓ Mobile number looks correct" else if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू, 10 अंक; +91 भी चलेगा)" else "A correct mobile number is required to order (10 digits starting 6-9; +91 is fine)") }, isError = !phoneValid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, enabled = !placing)
+        if (!profile.isComplete) {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (hi) "Profile अधूरी है — एक बार भर दें, फिर हर ऑर्डर पर अपने आप आएगा।" else "Your profile is incomplete — fill it once and it will come pre-filled on every order.", color = Slate600, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.setScreen("profile") }) { Text(if (hi) "Profile भरें" else "Fill profile", fontWeight = FontWeight.Bold) }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(110.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
         Spacer(Modifier.height(14.dp))
@@ -1270,7 +1282,11 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             )
             Spacer(Modifier.height(8.dp))
         }
-        Button(onClick = { vm.placeOrder() }, enabled = !placing && !outOfRange && !belowMinimum && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+        if (!phoneValid) {
+            Text(if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है — ऊपर अपना 10 अंकों का नंबर लिखें, तभी ऑर्डर होगा।" else "A correct mobile number is required to order — enter your 10-digit number above to place the order.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && !belowMinimum && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp)) {
             if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
             else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
         }
@@ -1510,8 +1526,13 @@ private fun displayTitle(item: Listing, hi: Boolean) = if (hi && item.titleHi.is
         }
         return
     }
-    Column(Modifier.fillMaxSize().padding(20.dp).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) { if (session.photoUrl.isNotBlank()) AsyncImage(model = session.photoUrl, contentDescription = "Profile photo", modifier = Modifier.size(64.dp).clip(CircleShape), contentScale = ContentScale.Crop) else Box(Modifier.size(64.dp).clip(CircleShape).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(session.displayName.take(1).uppercase(), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TrustBlue700) }; Spacer(Modifier.width(14.dp)); Column { Text(session.displayName, fontSize = 21.sp, fontWeight = FontWeight.Bold); if (session.email.isNotBlank()) Text(session.email, color = Slate600, fontSize = 12.sp) } }
+        Spacer(Modifier.height(20.dp))
+        // Saved profile: save ke baad form minimize — sirf saaf summary
+        // card aur "Badlen" button. Badalne par hi form khulta hai, taaki
+        // page bikhra hua na lage, ek ke baad ek feed jaisa saaf kram rahe.
+        SavedProfileSection(vm, session, hi)
         Spacer(Modifier.height(24.dp))
         Text(if (hi) "मेरे ऑर्डर" else "My orders", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
@@ -1525,5 +1546,165 @@ private fun displayTitle(item: Listing, hi: Boolean) = if (hi && item.titleHi.is
         }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = { vm.signOut() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(6.dp)); Text(if (hi) "लॉग आउट" else "Sign out") }
+    }
+}
+
+/**
+ * Saved customer profile (naam/mobile/pata) — smart, saaf kram:
+ * profile poori save ho to form minimize rehta hai, sirf summary card
+ * aur "Badlen" button dikhta hai. Badalne par hi form khulta hai; save
+ * karte hi form phir band, summary wapas. Mobile bina profile adhuri
+ * hai — adhuri profile par form khula rehta hai aur saaf sandesh dikhta
+ * hai ki mobile number zaroori hai.
+ */
+@Composable
+private fun SavedProfileSection(
+    vm: ReadyMarketplaceViewModel,
+    session: com.example.data.UserSession,
+    hi: Boolean
+) {
+    val profile by vm.customerProfile.collectAsState()
+    val message by vm.profileMessage.collectAsState()
+    val deliveryLocation by vm.deliveryLocation.collectAsState()
+    // Form tabhi khula jab profile adhuri ho ya customer "Badlen" dabaye.
+    var editing by remember(session.uid) { mutableStateOf(false) }
+    val showForm = editing || !profile.isComplete
+    var name by remember(profile.name, session.uid) {
+        mutableStateOf(profile.name.ifBlank { session.displayName })
+    }
+    var phone by remember(profile.phone, session.uid) { mutableStateOf(profile.phone) }
+    var address by remember(profile.address, session.uid) { mutableStateOf(profile.address) }
+
+    Text(
+        if (hi) "मेरी जानकारी" else "My details",
+        fontSize = 18.sp, fontWeight = FontWeight.Bold
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (hi) "एक बार save कर लें — फिर हर ऑर्डर पर नाम, मोबाइल और पता भरा हुआ मिलेगा, बार-बार नहीं माँगा जाएगा।"
+        else "Save once — name, mobile and address will be filled in on every order, never asked again.",
+        color = Slate600, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(12.dp))
+
+    if (!showForm) {
+        // Summary card: save ke baad sirf ye dikhta hai.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = TrueWhite),
+            border = BorderStroke(1.dp, Slate100)
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = TrustBlue700)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (hi) "Profile save है" else "Profile saved",
+                        fontWeight = FontWeight.Black, color = TrustBlue700
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(profile.name, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Text("📱 ${profile.phone}", color = Slate600, fontSize = 13.sp)
+                Spacer(Modifier.height(2.dp))
+                Text("🏠 ${profile.address}", color = Slate600, fontSize = 13.sp)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (deliveryLocation != null)
+                        if (hi) "📍 Location set है — ऑर्डर पर यही जाएगी" else "📍 Location set — it goes with your order"
+                    else
+                        if (hi) "📍 Location अभी set नहीं है" else "📍 Location not set yet",
+                    color = Slate600, fontSize = 13.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { vm.clearProfileMessage(); editing = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (hi) "बदलें" else "Edit", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    } else {
+        // Form: adhuri profile par khula, ya "Badlen" dabane par.
+        if (!profile.isComplete) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(
+                    if (hi) "Profile अधूरी है — मोबाइल नंबर ज़रूरी है। बिना मोबाइल नंबर profile पूरी नहीं होगी।"
+                    else "Profile incomplete — mobile number is required. Without it the profile cannot be completed.",
+                    modifier = Modifier.padding(14.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        OutlinedTextField(
+            value = name, onValueChange = { name = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(if (hi) "आपका नाम" else "Your name") },
+            singleLine = true
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(12) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(if (hi) "मोबाइल नंबर (10 अंक) *" else "Mobile number (10 digits) *") },
+            supportingText = {
+                Text(
+                    if (hi) "ज़रूरी है — rider इसी नंबर पर संपर्क करेगा"
+                    else "Required — the rider will contact you on this number"
+                )
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = address, onValueChange = { address = it },
+            modifier = Modifier.fillMaxWidth().height(110.dp),
+            label = { Text(if (hi) "पूरा पता" else "Full delivery address") },
+            maxLines = 4
+        )
+        Spacer(Modifier.height(6.dp))
+        // Location ek baar set ho to yaad rehti hai; yahan se badal bhi sakte hain.
+        LocationCaptureButton(vm, hi)
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                // Save safal ho to form minimize — summary card wapas.
+                if (vm.saveProfile(name, phone, address)) editing = false
+            },
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            Text(if (hi) "Profile save करें" else "Save profile", fontWeight = FontWeight.Bold)
+        }
+        if (profile.isComplete) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = {
+                    // Bina save kiye wapas summary par; likha hua purana hi rahe.
+                    name = profile.name; phone = profile.phone; address = profile.address
+                    vm.clearProfileMessage(); editing = false
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (hi) "रद्द करें" else "Cancel", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    if (message.isNotBlank()) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            message,
+            color = if (profile.isComplete && !showForm) TrustBlue700 else MaterialTheme.colorScheme.error,
+            fontSize = 12.sp, fontWeight = FontWeight.Bold
+        )
     }
 }

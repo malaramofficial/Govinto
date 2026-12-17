@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.Cart
 import com.example.data.ChatMessage
+import com.example.data.CustomerProfile
+import com.example.data.CustomerProfileStore
 import com.example.data.CustomerFcm
 import com.example.data.CustomerOrder
 import com.example.data.DeliveryLocation
@@ -67,8 +69,26 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val shops: StateFlow<List<Shop>> = repository.allShops.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** True while the shop list syncs — Home shows a spinner, not "no shops". */
     val shopsLoading = MutableStateFlow(true)
-    /** Customer's delivery GPS point, set from Home or Checkout ("Meri location"). */
-    val deliveryLocation = MutableStateFlow<DeliveryLocation?>(null)
+    /**
+     * Customer's delivery GPS point. Ek baar set ho jaye to phone par yaad
+     * rehti hai (profile store) — app dobara khulne par wahi location
+     * pehle se set milti hai, har order par dobara nahi mangi jati. Purani
+     * ho to startup par chup-chaap refresh ki koshish hoti hai, aur
+     * checkout par fresh-location wala niyam waisa hi rehta hai.
+     */
+    val deliveryLocation = MutableStateFlow<DeliveryLocation?>(
+        CustomerProfileStore.loadLocation(application.applicationContext)
+    )
+
+    /**
+     * Saved customer profile (naam/mobile/pata). Checkout khulte hi ye
+     * bhara hua milta hai; mobile bina profile adhuri hai.
+     */
+    val customerProfile = MutableStateFlow(
+        CustomerProfileStore.load(application.applicationContext, "")
+    )
+    /** Profile save ka sandesh (safal ya galti), profile screen par dikhta hai. */
+    val profileMessage = MutableStateFlow("")
     val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory, deliveryLocation) { all, q, cat, loc ->
         all.filter { shop ->
             // Store-review fix: Home lists only shops a customer can actually
@@ -219,6 +239,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     init {
         viewModelScope.launch {
             reconcileAuthSession()
+            // Saved profile is account ki hai to checkout pehle se bhara
+            // mile; local adhuri ho to cloud (users/{uid}) se lane ki
+            // koshish — naye phone par bhi profile wapas mil jaye.
+            loadSavedProfile(userSession.value.uid)
             refreshShops()
         }
         // Live order updates (M-4): watch every non-terminal order of this
@@ -317,7 +341,79 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun setDeliveryLocation(location: DeliveryLocation?) {
         deliveryLocation.value = location
         serviceUnavailable.value = false
+        // Location yaad rakho: agli baar app/order par dobara na mangi jaye.
+        if (location != null) {
+            CustomerProfileStore.saveLocation(getApplication<Application>().applicationContext, location)
+        }
     }
+
+    // ---- Saved customer profile (naam/mobile/pata) ----
+
+    /** Checkout ke khaali khane saved profile se bhar do (likha hua na mitao). */
+    private fun prefillCheckoutFromProfile() {
+        val profile = customerProfile.value
+        if (checkoutName.value.isBlank()) {
+            checkoutName.value = profile.name.ifBlank { userSession.value.displayName }
+        }
+        if (checkoutPhone.value.isBlank()) checkoutPhone.value = profile.phone
+        if (checkoutAddress.value.isBlank()) checkoutAddress.value = profile.address
+    }
+
+    /** Local profile load karo; adhuri ho to cloud se poori lane ki koshish. */
+    private suspend fun loadSavedProfile(uid: String) {
+        val context = getApplication<Application>().applicationContext
+        customerProfile.value = CustomerProfileStore.load(context, uid)
+        prefillCheckoutFromProfile()
+        if (uid.isNotBlank() && !customerProfile.value.isComplete) {
+            CustomerProfileStore.loadFromCloud(context, uid)?.let { cloud ->
+                // Account beech me badal gaya ho to purani profile na lagao.
+                if (userSession.value.uid == uid) {
+                    customerProfile.value = cloud
+                    prefillCheckoutFromProfile()
+                }
+            }
+        }
+    }
+
+    /**
+     * Profile screen se save. Mobile number zaroori hai — bina sahi
+     * 10-ank mobile ke profile save nahi hoti, saaf sandesh milta hai.
+     */
+    /** @return true jab profile save ho gayi (form minimize kar sakte hain). */
+    fun saveProfile(name: String, phone: String, address: String): Boolean {
+        val cleanName = name.trim()
+        val cleanAddress = address.trim()
+        val normalizedPhone = PhoneValidation.normalize(phone)
+        profileMessage.value = when {
+            cleanName.length < 2 ->
+                if (hi()) "कृपया सही नाम लिखें।" else "Please enter your correct name."
+            normalizedPhone == null ->
+                if (hi()) "मोबाइल नंबर ज़रूरी है — 6-9 से शुरू होने वाला सही 10 अंकों का नंबर लिखें, तभी profile save होगी।"
+                else "Mobile number is required — enter a valid 10-digit number starting with 6-9 to save your profile."
+            cleanAddress.length < 10 ->
+                if (hi()) "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" else "Please enter your full address (at least 10 characters)."
+            else -> ""
+        }
+        if (profileMessage.value.isNotBlank()) return false
+        val profile = CustomerProfile(
+            name = cleanName,
+            phone = normalizedPhone!!,
+            address = cleanAddress,
+            uid = userSession.value.uid
+        )
+        CustomerProfileStore.save(getApplication<Application>().applicationContext, profile)
+        customerProfile.value = profile
+        // Checkout bhi turant isi profile se bhara mile.
+        checkoutName.value = profile.name
+        checkoutPhone.value = profile.phone
+        checkoutAddress.value = profile.address
+        profileMessage.value =
+            if (hi()) "Profile save हो गई — अब ऑर्डर करते समय नाम, मोबाइल और पता भरा हुआ मिलेगा।"
+            else "Profile saved — name, mobile and address will be filled in at checkout."
+        return true
+    }
+
+    fun clearProfileMessage() { profileMessage.value = "" }
 
     /** Straight-line km from the customer's point to a shop, or null when either side has no GPS point yet. */
     fun distanceToShop(shop: Shop): Double? {
@@ -411,6 +507,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                         )
                         // Token save is caught inside (denied until round-3 rules redeploy).
                         CustomerFcm.refreshAndSaveToken()
+                        // Is account ki saved profile (local, warna cloud se)
+                        // checkout me bhari mile — dobara na mangi jaye.
+                        loadSavedProfile(user.uid)
                         // Guest who tapped checkout: login done, land back on
                         // checkout with the cart intact.
                         loginRequested.value = false
@@ -446,6 +545,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         conversations.value = emptyList()
         deliveryLocation.value = null
         serviceUnavailable.value = false
+        // Saved profile/location is account ki thi — dusre account ko na dikhe.
+        CustomerProfileStore.clear(getApplication<Application>().applicationContext)
+        customerProfile.value = CustomerProfile()
+        profileMessage.value = ""
         loginRequested.value = false
         _chatId.value = null
         _chatRoomId.value = null
@@ -666,7 +769,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         } else {
             cartMessage.value = ""
         }
-        if (checkoutName.value.isBlank()) checkoutName.value = userSession.value.displayName
+        // Naam/mobile/pata saved profile se bhara mile — baar-baar na
+        // manga jaye. Customer badal sakta hai; badla hua order ke baad
+        // profile me update ho jata hai.
+        prefillCheckoutFromProfile()
         orderError.value = ""
         checkoutOpen.value = true
     }
@@ -689,9 +795,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         val name = checkoutName.value.trim()
         val address = checkoutAddress.value.trim()
         if (name.length < 2) { orderError.value = "कृपया सही नाम लिखें।"; return }
+        // Rohit ka niyam: sahi mobile bina order nahi, demo dukaan par bhi.
+        // Button band hona hi kaafi nahi — yahan dobara pakka check hai.
         val phone = PhoneValidation.normalize(checkoutPhone.value)
         if (phone == null) {
-            orderError.value = "कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू होने वाला 10 अंकों का नंबर)।"
+            orderError.value = "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू होने वाला 10 अंकों का नंबर लिखें)।"
             return
         }
         checkoutPhone.value = phone
@@ -754,6 +862,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     customerLocationAccuracyMeters = location?.accuracyMeters,
                     customerLocationCapturedAt = location?.fixTimeMs ?: 0L
                 )
+                // Checkout me badla hua naam/mobile/pata profile me update
+                // kar do, taaki agle order par wahi bhara mile.
+                val updatedProfile = CustomerProfile(
+                    name = name, phone = phone, address = address,
+                    uid = userSession.value.uid
+                )
+                CustomerProfileStore.save(
+                    getApplication<Application>().applicationContext, updatedProfile
+                )
+                customerProfile.value = updatedProfile
                 cart.value = Cart()
                 checkoutOpen.value = false
                 _selectedShop.value = null
