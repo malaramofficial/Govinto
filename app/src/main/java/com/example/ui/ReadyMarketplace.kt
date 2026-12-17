@@ -214,9 +214,13 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     val hi = session.selectedLanguage == "hi"
     // App khulte hi (guest ho ya login): pehle location permission popup,
     // phir notification permission popup — ek ke baad ek, sirf ek baar.
-    StartupPermissionPrompts(vm, hi)
+    // Offer popup ka 3-second timer permission popups khatm hone ke baad
+    // hi shuru hota hai, warna pehle din teeno popup takra jayenge aur
+    // offer bina dikhe hi "aaj dikha diya" mark ho jayega.
+    var permissionsSettled by remember { mutableStateOf(false) }
+    StartupPermissionPrompts(vm, hi) { permissionsSettled = true }
     // ₹499 free-delivery offer: smart popup 3 second baad, din me ek baar.
-    FreeDeliveryOfferPopup(hi)
+    FreeDeliveryOfferPopup(hi, permissionsSettled)
     // MJ-2/R3-13: system back walks back one step (chat -> list, checkout ->
     // shop, shop -> home, other tabs -> home) instead of exiting the app.
     BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null || screen != "home") {
@@ -345,7 +349,11 @@ private fun captureCurrentLocation(
  * Permission milte hi location apne aap set ho jati hai.
  */
 @Composable
-private fun StartupPermissionPrompts(vm: ReadyMarketplaceViewModel, hi: Boolean) {
+private fun StartupPermissionPrompts(
+    vm: ReadyMarketplaceViewModel,
+    hi: Boolean,
+    onSettled: () -> Unit
+) {
     val context = LocalContext.current
     val prefs = remember {
         context.getSharedPreferences("govinto_permissions", Context.MODE_PRIVATE)
@@ -357,15 +365,15 @@ private fun StartupPermissionPrompts(vm: ReadyMarketplaceViewModel, hi: Boolean)
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { onSettled() }
     fun askNotificationIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return onSettled()
         if (ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-        ) return
-        if (prefs.getBoolean("asked_notifications", false)) return
-        if (deniedBefore(Manifest.permission.POST_NOTIFICATIONS)) return
+        ) return onSettled()
+        if (prefs.getBoolean("asked_notifications", false)) return onSettled()
+        if (deniedBefore(Manifest.permission.POST_NOTIFICATIONS)) return onSettled()
         prefs.edit().putBoolean("asked_notifications", true).apply()
         notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
@@ -409,28 +417,39 @@ private fun StartupPermissionPrompts(vm: ReadyMarketplaceViewModel, hi: Boolean)
 }
 
 /**
- * ₹499 free-delivery offer popup: app khulne ke 3 second baad aata hai,
- * din me sirf ek baar (tareekh SharedPreferences me yaad rehti hai) taaki
- * har baar tang na kare. Popup ke bahar kahin bhi touch karne par apne
- * aap band ho jata hai; band karne ka button bhi hai. Sirf asal niyam —
+ * ₹499 free-delivery offer popup: permission popups khatm hone ke
+ * 3 second baad aata hai (aam dinon me permission pehle se mili hoti
+ * hai, isliye app khulne ke 3 second baad hi), din me sirf ek baar
+ * (tareekh SharedPreferences me yaad rehti hai) taaki har baar tang
+ * na kare. "Aaj dikha diya" tabhi mark hota hai jab customer popup
+ * band kare — bina dekhe app band ho jaye to offer agle khulne par
+ * phir aayega. Popup ke bahar kahin bhi touch karne par apne aap
+ * band ho jata hai; band karne ka button bhi hai. Sirf asal niyam —
  * koi nakli offer nahi.
  */
 @Composable
-private fun FreeDeliveryOfferPopup(hi: Boolean) {
+private fun FreeDeliveryOfferPopup(hi: Boolean, permissionsSettled: Boolean) {
     val context = LocalContext.current
     var show by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    val prefs = remember {
+        context.getSharedPreferences("govinto_offer_popup", Context.MODE_PRIVATE)
+    }
+    fun dismiss() {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        prefs.edit().putString("last_shown_date", today).apply()
+        show = false
+    }
+    LaunchedEffect(permissionsSettled) {
+        if (!permissionsSettled) return@LaunchedEffect
         delay(3_000)
-        val prefs = context.getSharedPreferences("govinto_offer_popup", Context.MODE_PRIVATE)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         if (prefs.getString("last_shown_date", "") != today) {
-            prefs.edit().putString("last_shown_date", today).apply()
             show = true
         }
     }
     if (!show) return
     Dialog(
-        onDismissRequest = { show = false },
+        onDismissRequest = { dismiss() },
         properties = DialogProperties(dismissOnClickOutside = true, dismissOnBackPress = true)
     ) {
         Surface(shape = RoundedCornerShape(24.dp), color = TrueWhite, modifier = Modifier.fillMaxWidth()) {
@@ -459,7 +478,7 @@ private fun FreeDeliveryOfferPopup(hi: Boolean) {
                 )
                 Spacer(Modifier.height(18.dp))
                 Button(
-                    onClick = { show = false },
+                    onClick = { dismiss() },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
