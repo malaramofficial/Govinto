@@ -10,6 +10,7 @@ import com.aistudio.govinto.rider.data.RiderOrderLogic
 import com.aistudio.govinto.rider.data.RiderProfile
 import com.aistudio.govinto.rider.data.RiderService
 import com.aistudio.govinto.rider.data.WrongDeliveryOtpException
+import com.aistudio.govinto.rider.data.WrongPickupOtpException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -405,7 +406,7 @@ class RiderViewModel(
         _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.acceptOrder(order.cloudId, profile.name) }
-                .onSuccess { _message.value = "Order accept ho gaya — dukaan par pickup OTP batayen." }
+                .onSuccess { _message.value = "Order accept ho gaya — dukaan jaakar dukaan-daar se pickup OTP lekar app me daalein." }
                 .onFailure { _message.value = "Accept nahi hua: ${it.message}" }
             _actionInFlight.value = false
         }
@@ -418,6 +419,26 @@ class RiderViewModel(
             runCatching { service.releaseOrder(order.cloudId) }
                 .onSuccess { _message.value = "Order wapas pool me chhod diya." }
                 .onFailure { _message.value = "Chhod nahi paye: ${it.message}" }
+            _actionInFlight.value = false
+        }
+    }
+
+    fun pickupOrder(order: RiderOrder, otp: String) {
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
+        viewModelScope.launch {
+            runCatching { service.pickupOrder(order.cloudId, otp) }
+                .onSuccess {
+                    _message.value = "Samaan mil gaya — ab customer ko deliver karein. " +
+                        "Customer ka 30 minute ka samay shuru ho gaya hai."
+                }
+                .onFailure { e ->
+                    _message.value = if (e is WrongPickupOtpException) {
+                        "Pickup OTP galat hai — dukaan-daar se sahi OTP lekar phir try karein."
+                    } else {
+                        "Pickup nahi hua: ${e.message}"
+                    }
+                }
             _actionInFlight.value = false
         }
     }
