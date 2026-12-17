@@ -1,14 +1,19 @@
-name: Android CI/CD
+name: GoVinto Customer CI/CD
 
+# Customer app lives on feature/shop-ordering. main holds the OLD marketplace
+# app — building the customer release from main shipped the wrong app once.
+# This workflow therefore triggers ONLY on the customer branch, and the job
+# guard below also blocks a manual dispatch started from any other branch.
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "feature/shop-ordering" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "feature/shop-ordering" ]
   workflow_dispatch:
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feature/shop-ordering'
     runs-on: ubuntu-latest
     environment: govinto
 
@@ -44,11 +49,11 @@ jobs:
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk
+          name: govinto-customer-release-apk
           path: app/build/outputs/apk/release/*.apk
 
       - name: Upload Release AAB
         uses: actions/upload-artifact@v4
         with:
-          name: release-aab
+          name: govinto-customer-release-aab
           path: app/build/outputs/bundle/release/*.aab
