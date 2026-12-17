@@ -52,10 +52,15 @@ Behaviour (all windows 24 h; dedup key in brackets):
       approved / comes online / registers a token after the first
       blast still gets the push on a later poll, while riders who
       already got it are not re-pushed]. Eligible = approved is
-      exactly true AND isOnline is not false: a missing approved
-      means NOT approved (new riders wait for approval), while a
-      missing isOnline means online (legacy profiles predate the
-      switch). All rider keys for an order are cleared when a poll
+      exactly true AND isOnline is not false AND the rider is not
+      busy on another order (riders/{uid}.activeOrderId missing or
+      empty): a missing approved means NOT approved (new riders wait
+      for approval), while a missing isOnline means online (legacy
+      profiles predate the switch). A busy rider is skipped WITHOUT
+      marking his per-rider dedup key, so once he completes that
+      order he still gets the push on a later poll if this order is
+      still in the pool — Rohit's rule (2026-12-17): one order at a
+      time, and a busy rider is not shown new orders. All rider keys for an order are cleared when a poll
       sees the order leave the pool (accepted / out for delivery /
       delivered / cancelled / aged out), so a release-back into the
       pool notifies again — unless accept and release both happen
@@ -364,10 +369,24 @@ def is_cancel_candidate(order, cutoff_ms):
     )
 
 
+def rider_busy(rider):
+    """True when the rider already holds an order: the rider app and
+    Firestore rules set riders/{uid}.activeOrderId on accept and
+    clear it on deliver/release. Missing/empty = free (legacy
+    profiles predate the marker)."""
+    active = rider.get("activeOrderId")
+    return isinstance(active, str) and active.strip() != ""
+
+
 def rider_eligible(rider):
-    """Approved riders only, and not switched offline. Missing
-    approved = not approved; missing isOnline = online (legacy)."""
-    return rider.get("approved") is True and rider.get("isOnline") is not False
+    """Approved riders only, not switched offline, and not busy on
+    another order. Missing approved = not approved; missing
+    isOnline = online (legacy); missing/empty activeOrderId = free."""
+    return (
+        rider.get("approved") is True
+        and rider.get("isOnline") is not False
+        and not rider_busy(rider)
+    )
 
 
 def has_no_rider(order):
@@ -696,7 +715,7 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
             return (0, 0, 1)
 
     sent = skipped = failed = 0
-    not_approved = offline = no_token = already = 0
+    not_approved = offline = busy = no_token = already = 0
     seen_tokens = set()
     for rider_uid, rider in riders:
         if not isinstance(rider, dict) or rider.get("approved") is not True:
@@ -704,6 +723,12 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
             continue
         if rider.get("isOnline") is False:
             offline += 1
+            continue
+        if rider_busy(rider):
+            # Busy on another order: no push now, and do NOT mark the
+            # dedup key — he must still get this push on a later poll
+            # once that order is completed, if it is still in the pool.
+            busy += 1
             continue
         key = rider_key(order_id, rider_uid)
         if key in notified:
@@ -737,7 +762,8 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
             failed += 1
     print(
         f"[{order_id}] rider pool: sent={sent} already_notified={already} "
-        f"not_approved={not_approved} offline={offline} no_token={no_token} failed={failed}",
+        f"not_approved={not_approved} offline={offline} busy={busy} "
+        f"no_token={no_token} failed={failed}",
         flush=True,
     )
     if sent == 0 and failed == 0 and already == 0:
