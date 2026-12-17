@@ -7,6 +7,9 @@ name: GoVinto Customer Emulator Test
 # purana marketplace app) se dispatch ho to job guard use rok deta hai.
 on:
   workflow_dispatch:
+  push:
+    branches: ["feature/shop-ordering"]
+    paths: [".github/workflows/emulator-test.yml"]
 
 jobs:
   emulator-test:
