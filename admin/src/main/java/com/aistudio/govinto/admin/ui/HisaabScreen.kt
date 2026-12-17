@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeliveryDining
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +49,7 @@ import com.aistudio.govinto.admin.ui.theme.SwooshOrange
 
 /**
  * हिसाब-किताब — live company accounts. Only DELIVERED orders count.
- * Profit basis (ProfitModel): 10% vendor commission + customer delivery
+ * Profit basis (ProfitModel): category-wise vendor commission (launch aadha) + customer delivery
  * fee − rider pay (₹25 base up to 3 km, +₹8/km beyond).
  */
 @Composable
@@ -57,7 +64,7 @@ fun HisaabScreen(
         state.shops.items.associateBy { it.cloudId }
     }
     val summary = Hisaab.summary(orders, shopsById, period, nowMs)
-    val perShop = Hisaab.perShop(orders, period, nowMs)
+    val perShop = Hisaab.perShop(orders, period, nowMs, shopsById)
     val perRider = Hisaab.perRider(orders, shopsById, period, nowMs)
     val potential = Hisaab.potentialProfitPaise(orders, shopsById)
 
@@ -72,14 +79,14 @@ fun HisaabScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Period toggle: आज / इस महीने / कुल
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -91,7 +98,7 @@ fun HisaabScreen(
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (period == p) BrandBlue else Color.Transparent)
                             .clickable { period = p }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -146,10 +153,10 @@ fun HisaabScreen(
             }
 
             // Breakdown
-            DetailCard(title = "${period.labelHi} का हिसाब") {
+            DetailCard(title = "${period.labelHi} का हिसाब", icon = Icons.Filled.Wallet) {
                 InfoRow("बिक्री (डिलीवर सबटोटल)", PriceFormat.formatPaise(summary.salesPaise))
                 InfoRow(
-                    "कमीशन (${ProfitModel.COMMISSION_PERCENT}%)",
+                    "कमीशन (category के हिसाब से)",
                     "+ " + PriceFormat.formatPaise(summary.commissionPaise)
                 )
                 InfoRow(
@@ -181,29 +188,19 @@ fun HisaabScreen(
             }
 
             // दुकानवार
-            Text(
-                "दुकानवार हिसाब",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = DarkNavy
-            )
+            SectionHeading(Icons.Filled.Storefront, "दुकानवार हिसाब")
             if (perShop.isEmpty()) {
                 EmptyLine("इस समय में कोई डिलीवर ऑर्डर नहीं")
             }
             perShop.forEach { shop ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                AdminCard() {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AvatarCircle(shop.shopName)
+                            Spacer(Modifier.width(12.dp))
                             Text(
                                 shop.shopName,
                                 fontSize = 14.sp,
@@ -228,29 +225,19 @@ fun HisaabScreen(
             }
 
             // राइडरवार
-            Text(
-                "राइडरवार हिसाब",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = DarkNavy
-            )
+            SectionHeading(Icons.Filled.DeliveryDining, "राइडरवार हिसाब")
             if (perRider.isEmpty()) {
                 EmptyLine("इस समय में कोई डिलीवर ऑर्डर नहीं")
             }
             perRider.forEach { rider ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                AdminCard() {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AvatarCircle(rider.riderName, SuccessGreen)
+                            Spacer(Modifier.width(12.dp))
                             Text(
                                 rider.riderName,
                                 fontSize = 14.sp,
@@ -278,8 +265,9 @@ fun HisaabScreen(
             }
 
             // Basis note
+            DetailCard(title = "हिसाब का आधार", icon = Icons.Filled.Info) {
             Text(
-                "हिसाब का आधार: कमीशन बिक्री का ${ProfitModel.COMMISSION_PERCENT}%, " +
+                "हिसाब का आधार: कमीशन category के हिसाब से (किराना 7%, सब्ज़ी/जनरल/इलेक्ट्रॉनिक्स/अन्य 8%, दवाखाना/बेकरी 10%, launch में आधा), " +
                     "राइडर को ₹25 (${ProfitModel.RIDER_BASE_COVERS_KM.toInt()} km तक) + " +
                     "₹8/अतिरिक्त km। फायदा = कमीशन + डिलीवरी फीस − राइडर की कमाई। " +
                     "कैंसल ऑर्डर नहीं गिने जाते।",
@@ -287,6 +275,7 @@ fun HisaabScreen(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 modifier = Modifier.padding(vertical = 4.dp)
             )
+            }
         }
     }
 }

@@ -16,13 +16,35 @@ import kotlin.math.sqrt
  *
  * Per DELIVERED order:
  *   company profit = vendor commission + customer delivery fee − rider pay
- *   vendor commission = 10% of subtotalPaise
+ *   vendor commission by category (Rohit 2026-12-17, launch me aadha):
+ *   Kirana 7%, Sabzi 8%, General Store 8%, Dawakhana 10%, Bakery 10%,
+ *   Electronics 8%, Anya 8% of subtotalPaise
  *   rider pay = ₹25 base (covers first 3 km) + ₹8 per km beyond 3 km
  * Sanity (AOV ₹300): 2 km ≈ +₹25, 4 km ≈ +₹27, 5 km ≈ +₹19, 8 km ≈ +₹10.
  */
 object ProfitModel {
-    /** Vendor commission percent of the order subtotal. */
-    const val COMMISSION_PERCENT: Long = 10L
+    /** Launch offer: commission aadha. Launch ke baad false karen. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = true
+
+    /** Category ke hisaab se commission percent (launch me aadha). */
+    fun commissionPercent(category: String?): Double {
+        val base = when (category?.trim()?.lowercase()) {
+            "grocery", "kirana" -> 7.0
+            "vegetables", "vegetable", "sabzi" -> 8.0
+            "general store" -> 8.0
+            "pharmacy", "dawai", "dawakhana" -> 10.0
+            "bakery" -> 10.0
+            "electronics", "electronic", "eloctronic" -> 8.0
+            else -> 8.0
+        }
+        return if (COMMISSION_LAUNCH_HALF) base / 2 else base
+    }
+
+    /** Dar dikhane ke liye saaf text, jaise "3.5%" ya "7%". */
+    fun commissionPercentLabel(category: String?): String {
+        val pct = commissionPercent(category)
+        return if (pct % 1.0 == 0.0) "${pct.toLong()}%" else "$pct%"
+    }
 
     /** Rider base pay per delivery, in paise (₹25). */
     const val RIDER_BASE_PAISE: Long = 2500L
@@ -33,8 +55,8 @@ object ProfitModel {
     /** Rider pay per extra km beyond the base, in paise (₹8). */
     const val RIDER_PER_EXTRA_KM_PAISE: Long = 800L
 
-    fun commissionPaise(subtotalPaise: Long): Long =
-        (subtotalPaise * COMMISSION_PERCENT / 100.0).roundToLong()
+    fun commissionPaise(subtotalPaise: Long, category: String? = null): Long =
+        (subtotalPaise * commissionPercent(category) / 100.0).roundToLong()
 
     /** Rider pay for one delivery; unknown distance -> flat base. */
     fun riderPayPaise(distanceKm: Double?): Long {
@@ -85,7 +107,7 @@ object ProfitModel {
 
     /** Company profit for one order (meaningful for DELIVERED orders). */
     fun profitPaise(order: AdminOrder, shop: AdminShop?): Long =
-        commissionPaise(order.subtotalPaise) + order.deliveryFeePaise -
+        commissionPaise(order.subtotalPaise, shop?.category) + order.deliveryFeePaise -
             riderPayPaise(order, shop)
 }
 
@@ -190,7 +212,7 @@ object Hisaab {
         var riderPay = 0L
         for (order in delivered) {
             sales += order.subtotalPaise
-            commission += ProfitModel.commissionPaise(order.subtotalPaise)
+            commission += ProfitModel.commissionPaise(order.subtotalPaise, shopsById[order.shopId]?.category)
             fees += order.deliveryFeePaise
             riderPay += ProfitModel.riderPayPaise(order, shopsById[order.shopId])
         }
@@ -208,7 +230,8 @@ object Hisaab {
     fun perShop(
         orders: List<AdminOrder>,
         period: HisaabPeriod,
-        nowMs: Long
+        nowMs: Long,
+        shopsById: Map<String, AdminShop> = emptyMap()
     ): List<ShopHisaab> =
         deliveredInPeriod(orders, period, nowMs)
             .groupBy { it.shopId }
@@ -219,7 +242,7 @@ object Hisaab {
                     deliveredOrders = shopOrders.size,
                     salesPaise = shopOrders.sumOf { it.subtotalPaise },
                     commissionPaise = shopOrders.sumOf {
-                        ProfitModel.commissionPaise(it.subtotalPaise)
+                        ProfitModel.commissionPaise(it.subtotalPaise, shopsById[shopId]?.category)
                     }
                 )
             }
