@@ -108,7 +108,7 @@ fun ShopsListScreen(
                                 color = DarkNavy
                             )
                             Text(
-                                listOf(shop.ownerName, shop.area, shop.category)
+                                listOf(shop.ownerName, shop.area, categoryLabelHi(shop.category))
                                     .filter { it.isNotBlank() }.joinToString(" • "),
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -209,7 +209,7 @@ fun ShopDetailScreen(
                 InfoRow("मोबाइल", shop.phone)
                 InfoRow("इलाका", shop.area)
                 InfoRow("पता", shop.address)
-                InfoRow("कैटेगरी", shop.category)
+                InfoRow("कैटेगरी", categoryLabelHi(shop.category))
                 InfoRow("डिलीवरी दायरा", "${shop.deliveryRadiusKm} km")
                 InfoRow(
                     "प्रोडक्ट",
@@ -619,6 +619,7 @@ fun OrderDetailScreen(
 ) {
     val order = state.orders.items.firstOrNull { it.cloudId == orderId }
     var confirmCancel by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DetailTopBar(
             title = "ऑर्डर विवरण",
@@ -759,6 +760,47 @@ fun OrderDetailScreen(
                 InfoRow("Delivery OTP", order.deliveryOtp)
             }
 
+            // Nakli/mazaak order: ek tap me customer block/unblock.
+            // ID + mobile dono band hote hain, nayi ID se bhi order nahi.
+            val customerBlocked = order.customerPhone.filter { it.isDigit() }
+                .takeLast(10) in state.blockedPhones.items
+            DetailCard(title = "ग्राहक block") {
+                if (customerBlocked) {
+                    Text(
+                        "🚫 ये ग्राहक block है — order नहीं कर सकता",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NewOrderRed
+                    )
+                } else {
+                    Text(
+                        "मज़ाक/नकली ऑर्डर हो तो ग्राहक को block करें — ID और मोबाइल दोनों बंद होंगे",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                } else if (customerBlocked) {
+                    Button(
+                        onClick = { viewModel.setCustomerBlocked(order, false) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                    ) {
+                        Text("ग्राहक को unblock करें")
+                    }
+                } else {
+                    Button(
+                        onClick = { confirmBlock = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = NewOrderRed)
+                    ) {
+                        Text("🚫 ग्राहक को block करें")
+                    }
+                }
+            }
+
             if (AdminLogic.canAdminCancel(order)) {
                 if (busy) {
                     CircularProgressIndicator(modifier = Modifier.size(26.dp))
@@ -779,6 +821,29 @@ fun OrderDetailScreen(
                 )
             }
         }
+    }
+
+    if (confirmBlock && order != null) {
+        AlertDialog(
+            onDismissRequest = { confirmBlock = false },
+            title = { Text("ग्राहक को block करें?") },
+            text = {
+                Text(
+                    "${order.customerName} (${order.customerPhone}) की ID और मोबाइल " +
+                        "दोनों बंद हो जाएंगे। नई ID बनाकर भी इस मोबाइल से ऑर्डर नहीं होगा। " +
+                        "बाद में unblock भी कर सकते हैं।"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBlock = false
+                    viewModel.setCustomerBlocked(order, true)
+                }) { Text("हाँ, block करें", color = NewOrderRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBlock = false }) { Text("नहीं") }
+            }
+        )
     }
 
     if (confirmCancel && order != null) {

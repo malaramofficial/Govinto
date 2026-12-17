@@ -303,3 +303,20 @@ fun formatDateTime(epochMs: Long): String =
     if (epochMs <= 0) "—" else dateTimeFormat.format(Date(epochMs))
 
 fun formatToday(epochMs: Long): String = dateFormat.format(Date(epochMs))
+
+/**
+ * Dukaan category ka Hindi label — customer/vendor app jaisa hi naam,
+ * emoji ke saath taaki list me ek nazar me pehchan ho.
+ * Stored value English hi rehta hai, ye sirf dikhane ke liye hai.
+ */
+fun categoryLabelHi(category: String): String = when (category.trim().lowercase()) {
+    "all" -> "🏠 सभी"
+    "grocery", "kirana" -> "🛒 किराना"
+    "vegetables", "sabzi", "sabji" -> "🥦 सब्ज़ी"
+    "general store" -> "🏪 जनरल स्टोर"
+    "pharmacy", "medical", "dawai", "dawakhana" -> "💊 दवाखाना"
+    "bakery" -> "🍞 बेकरी"
+    "electronics" -> "🔌 इलेक्ट्रॉनिक्स"
+    "other", "anya" -> "🏬 अन्य"
+    else -> category
+}

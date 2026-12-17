@@ -36,6 +36,8 @@ data class AdminUiState(
     val shops: StreamState<AdminShop> = StreamState(),
     val riders: StreamState<AdminRider> = StreamState(),
     val orders: StreamState<AdminOrder> = StreamState(),
+    /** Blocked mobile numbers (blockedPhones, blocked == true). */
+    val blockedPhones: StreamState<String> = StreamState(),
     /** -1 = unknown (not loaded / permission denied). */
     val customerCount: Int = -1,
     val customersError: String? = null,
@@ -140,6 +142,11 @@ class AdminViewModel(
             service.ordersStream().collect { s -> _state.update { it.copy(orders = s) } }
         }
         viewModelScope.launch {
+            service.blockedPhonesStream().collect { s ->
+                _state.update { it.copy(blockedPhones = s) }
+            }
+        }
+        viewModelScope.launch {
             service.usersCountStream().collect { s ->
                 _state.update {
                     it.copy(
@@ -165,6 +172,15 @@ class AdminViewModel(
             service.setRiderApproved(rider.uid, approved)
             if (approved) "${rider.displayName} approve ho gaya"
             else "${rider.displayName} ka approval hata diya"
+        }
+    }
+
+    /** Ek tap block/unblock — ID + mobile dono band/khulte hain. */
+    fun setCustomerBlocked(order: AdminOrder, blocked: Boolean) {
+        runAction(order.cloudId) {
+            service.setCustomerBlocked(order, blocked)
+            if (blocked) "Customer block ho gaya — ab order nahi kar payega"
+            else "Customer unblock ho gaya"
         }
     }
 
