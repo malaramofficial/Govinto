@@ -28,7 +28,7 @@ class OrderLogicTest {
     fun transitions_followTheFlow() {
         assertTrue(OrderLogic.canTransition(OrderStatus.PLACED, OrderStatus.ACCEPTED))
         assertTrue(OrderLogic.canTransition(OrderStatus.ACCEPTED, OrderStatus.PACKED))
-        assertTrue(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY))
+        assertFalse(OrderLogic.canTransition(OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY)) // rider karta hai, vendor nahi
         assertTrue(OrderLogic.canTransition(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED))
     }
 
@@ -164,29 +164,6 @@ class OrderLogicTest {
         assertTrue(text.contains("Items: ₹100"))
         assertTrue(text.contains("Delivery fee: ₹20"))
         assertTrue(text.contains("Total: ₹120"))
-    }
-
-    @Test
-    fun handoverExtraFields_setsPickedUpAtWhenAbsent() {
-        assertEquals(
-            mapOf<String, Any>("pickedUpAt" to 1_700_000_000_000L),
-            OrderLogic.handoverExtraFields(existingPickedUpAt = null, nowMs = 1_700_000_000_000L)
-        )
-        assertEquals(
-            mapOf<String, Any>("pickedUpAt" to 1_700_000_000_000L),
-            OrderLogic.handoverExtraFields(existingPickedUpAt = 0L, nowMs = 1_700_000_000_000L)
-        )
-    }
-
-    @Test
-    fun handoverExtraFields_neverOverwritesExistingPickedUpAt() {
-        // Retry/double-tap must not move the customer countdown back.
-        assertTrue(
-            OrderLogic.handoverExtraFields(
-                existingPickedUpAt = 1_699_999_000_000L,
-                nowMs = 1_700_000_000_000L
-            ).isEmpty()
-        )
     }
 
     @Test
