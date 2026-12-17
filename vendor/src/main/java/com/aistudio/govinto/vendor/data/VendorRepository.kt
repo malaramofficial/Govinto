@@ -137,9 +137,6 @@ class VendorRepository(
     suspend fun packOrder(order: VendorOrder): VendorOrder =
         cacheOrder(firebase.packOrder(order.cloudId), order.id)
 
-    suspend fun handoverToRider(order: VendorOrder, otpEntered: String): VendorOrder =
-        cacheOrder(firebase.handoverToRider(order.cloudId, otpEntered), order.id)
-
     // No vendor mark-delivered: the rider delivers (see service).
 
     suspend fun cancelOrder(order: VendorOrder): VendorOrder {

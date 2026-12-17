@@ -773,8 +773,6 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
     val busy by viewModel.busy.collectAsState()
     val s = { key: String -> VendorStrings.s(key, lang) }
     val context = LocalContext.current
-    var showHandoverDialog by remember { mutableStateOf(false) }
-    var otpInput by remember { mutableStateOf("") }
 
     val current = order ?: run {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -845,40 +843,59 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 fontWeight = FontWeight.Bold, color = BrandBlue
             )
         }
-        // Pickup OTP, big and clear, only while handover is still ahead
-        // (ACCEPTED/PACKED) — never on OUT_FOR_DELIVERY/DELIVERED/
-        // CANCELLED. The rider states this OTP; the shopkeeper matches
-        // it here and enters it in the handover dialog.
+        // Pickup OTP — sirf dukaan-daar ke paas. Rider aaye to ye OTP
+        // use batayen, wo apne app me dalega. OTP sahi hote hi order
+        // OUT_FOR_DELIVERY hoga aur customer ka 30-min timer chalega.
         if (current.pickupOtp.isNotBlank() &&
             (current.orderStatus == OrderStatus.ACCEPTED || current.orderStatus == OrderStatus.PACKED)
         ) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
-                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = BrandBlue),
+                shape = RoundedCornerShape(20.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        s("pickupOtp"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandBlue
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        current.pickupOtp.toCharArray().joinToString(" "),
-                        fontSize = 34.sp,
+                        "🛵  " + s("tellRiderOtp"),
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = DarkNavy
+                        color = androidx.compose.ui.graphics.Color.White
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        s("pickupOtp"),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandBlueLight
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        current.pickupOtp.padEnd(4, '–').take(4).forEach { digit ->
+                            Box(
+                                Modifier.size(width = 56.dp, height = 64.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(androidx.compose.ui.graphics.Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    digit.toString(),
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = DarkNavy
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         s("pickupOtpHint"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = DarkNavy
+                        color = BrandBlueLight,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }
@@ -924,14 +941,34 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 }
             }
             OrderStatus.PACKED -> {
-                // Packed order cancel NAHI hoga — no cancel button here.
-                // Handover unlocks only once a rider has self-accepted.
-                Button(
-                    onClick = { showHandoverDialog = true },
-                    enabled = !busy && current.riderId.isNotBlank(),
+                // Packed order cancel NAHI hoga. Handover rider karega:
+                // dukaan-daar OTP batayega, rider apne app me dalega.
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(s("handover"))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🛵", fontSize = 26.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                s("handover"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DarkNavy
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                s("waitingRiderPickup"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DarkNavy
+                            )
+                        }
+                    }
                 }
                 Text(s("packedNoCancel"), style = MaterialTheme.typography.bodySmall)
             }
@@ -960,41 +997,6 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         }
     }
 
-    if (showHandoverDialog) {
-        AlertDialog(
-            onDismissRequest = { showHandoverDialog = false; otpInput = "" },
-            title = { Text(s("handover")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // The assigned rider's own name — read-only, never
-                    // overwritten by vendor free text.
-                    Text("${s("riderName")}: ${current.riderName}")
-                    OutlinedTextField(
-                        value = otpInput,
-                        onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(4) },
-                        label = { Text(s("enterPickupOtp")) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showHandoverDialog = false
-                        viewModel.handoverToRider(current, otpInput)
-                        otpInput = ""
-                    },
-                    enabled = current.riderId.isNotBlank() && otpInput.length == 4
-                ) { Text(s("confirm")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHandoverDialog = false; otpInput = "" }) {
-                    Text(s("cancel"))
-                }
-            }
-        )
-    }
 }
 
 @Composable
