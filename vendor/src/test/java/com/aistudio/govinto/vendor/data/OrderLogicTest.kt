@@ -167,6 +167,29 @@ class OrderLogicTest {
     }
 
     @Test
+    fun handoverExtraFields_setsPickedUpAtWhenAbsent() {
+        assertEquals(
+            mapOf<String, Any>("pickedUpAt" to 1_700_000_000_000L),
+            OrderLogic.handoverExtraFields(existingPickedUpAt = null, nowMs = 1_700_000_000_000L)
+        )
+        assertEquals(
+            mapOf<String, Any>("pickedUpAt" to 1_700_000_000_000L),
+            OrderLogic.handoverExtraFields(existingPickedUpAt = 0L, nowMs = 1_700_000_000_000L)
+        )
+    }
+
+    @Test
+    fun handoverExtraFields_neverOverwritesExistingPickedUpAt() {
+        // Retry/double-tap must not move the customer countdown back.
+        assertTrue(
+            OrderLogic.handoverExtraFields(
+                existingPickedUpAt = 1_699_999_000_000L,
+                nowMs = 1_700_000_000_000L
+            ).isEmpty()
+        )
+    }
+
+    @Test
     fun shopOpenUpdate_onlyTouchesIsOpenAndUpdatedAt() {
         // The toggle must be a partial update: writing the whole form
         // (or dropping ownerUid) would fail the deployed rules and let
