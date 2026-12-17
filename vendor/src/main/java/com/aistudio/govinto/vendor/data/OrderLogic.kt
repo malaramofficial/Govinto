@@ -131,6 +131,37 @@ object ShopLogic {
         else -> "Other"
     }
 
+    /** Launch offer: commission aadha. Launch ke baad false karen. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = true
+
+    /** Category ke hisaab se commission percent (Rohit 2026-12-17,
+     *  launch me aadha): Kirana 7, Sabzi 8, General Store 8,
+     *  Dawakhana 10, Bakery 10, Electronics 8, Anya 8. */
+    fun commissionPercent(category: String): Double {
+        val base = when (canonicalCategory(category)) {
+            "Grocery" -> 7.0
+            "Vegetables" -> 8.0
+            "General Store" -> 8.0
+            "Pharmacy" -> 10.0
+            "Bakery" -> 10.0
+            "Electronics" -> 8.0
+            else -> 8.0
+        }
+        return if (COMMISSION_LAUNCH_HALF) base / 2 else base
+    }
+
+    /** Dar dikhane ke liye saaf text, jaise "3.5%" ya "7%". */
+    fun commissionPercentLabel(category: String): String {
+        val pct = commissionPercent(category)
+        return if (pct % 1.0 == 0.0) "${pct.toLong()}%" else "$pct%"
+    }
+
+    /** Asli dar (launch offer se pehle) dikhane ke liye. */
+    fun commissionBasePercentLabel(category: String): String {
+        val base = commissionPercent(category) * if (COMMISSION_LAUNCH_HALF) 2 else 1
+        return if (base % 1.0 == 0.0) "${base.toLong()}%" else "$base%"
+    }
+
     /**
      * Normalises an Indian mobile number to its 10-digit form, or null
      * when invalid. Accepts an optional +91 / 91 / 0 prefix and spaces

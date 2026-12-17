@@ -590,6 +590,38 @@ private fun ShopProfileView(
             ProfileRow(label = s("phone"), value = shop.phone)
             if (shop.area.isNotBlank()) ProfileRow(label = s("area"), value = shop.area)
             ProfileRow(label = s("category"), value = ShopLogic.canonicalCategory(shop.category))
+            // Commission card — dukaan-daar ko apni category ki dar saaf dikhe.
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        "💰 आपकी कमीशन दर",
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BrandBlue,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        ShopLogic.commissionPercentLabel(shop.category),
+                        fontWeight = FontWeight.Black,
+                        color = DarkNavy,
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        if (ShopLogic.COMMISSION_LAUNCH_HALF)
+                            "Launch offer: असली दर ${ShopLogic.commissionBasePercentLabel(shop.category)} की जगह अभी आधी। हर order की बिक्री पर यही कटेगा, बाकी आपका।"
+                        else
+                            "हर order की बिक्री पर यही कटेगा, बाकी आपका।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkNavy
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (shop.isOpen) s("openShop") else s("closedNote"),
