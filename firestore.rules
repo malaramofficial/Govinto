@@ -211,7 +211,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       allow update: if isSignedIn()
         && shopId == request.auth.uid
         && resource.data.ownerUid == request.auth.uid
@@ -219,7 +219,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       // Admin force open/close: ONLY isOpen (+updatedAt) may change,
       // so ownerUid and everything else stay immutable.
       allow update: if isAdmin()

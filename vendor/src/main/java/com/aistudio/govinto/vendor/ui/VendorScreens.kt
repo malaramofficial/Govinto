@@ -636,7 +636,7 @@ private fun categoryLabel(category: String, lang: String): String {
         "Grocery" -> "किराना (Grocery)"
         "Vegetables" -> "सब्ज़ी (Vegetables)"
         "General Store" -> "जनरल स्टोर (General Store)"
-        "Pharmacy" -> "दवाई (Pharmacy)"
+        "Pharmacy" -> "दवाखाना (Pharmacy)"
         "Bakery" -> "बेकरी (Bakery)"
         "Electronics" -> "इलेक्ट्रॉनिक्स (Electronics)"
         else -> "अन्य (Other)"
