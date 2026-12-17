@@ -31,6 +31,20 @@ object OrderLogic {
     fun canTransition(from: OrderStatus, to: OrderStatus): Boolean =
         allowed[from]?.contains(to) == true
 
+    /**
+     * Extra fields written in the SAME transaction update that moves
+     * PACKED -> OUT_FOR_DELIVERY after the pickup OTP verifies:
+     * pickedUpAt (epoch-ms) starts the customer's 30-minute countdown
+     * (the customer app reads `pickedUpAt` off the order doc).
+     * Idempotent: when the doc already carries a positive pickedUpAt
+     * (retry / double-tap after a partial failure) it is NEVER
+     * overwritten, so the countdown can never move backwards.
+     * Pure — unit-tested.
+     */
+    fun handoverExtraFields(existingPickedUpAt: Long?, nowMs: Long): Map<String, Any> =
+        if (existingPickedUpAt != null && existingPickedUpAt > 0L) emptyMap()
+        else mapOf("pickedUpAt" to nowMs)
+
     fun orderTotal(items: List<OrderItem>): Long = items.sumOf { it.totalPaise }
 
     /**
