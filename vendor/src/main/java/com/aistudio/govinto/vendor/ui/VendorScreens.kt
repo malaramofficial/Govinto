@@ -399,8 +399,6 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     var nameHi by remember(shop?.cloudId, editing) { mutableStateOf(shop?.nameHi.orEmpty()) }
     var ownerName by remember(shop?.cloudId, editing) { mutableStateOf(shop?.ownerName.orEmpty()) }
     var phone by remember(shop?.cloudId, editing) { mutableStateOf(shop?.phone.orEmpty()) }
-    var area by remember(shop?.cloudId, editing) { mutableStateOf(shop?.area.orEmpty()) }
-    var address by remember(shop?.cloudId, editing) { mutableStateOf(shop?.address.orEmpty()) }
     // Category is always one of the customer app's canonical chips.
     var category by remember(shop?.cloudId, editing) {
         mutableStateOf(ShopLogic.canonicalCategory(shop?.category.orEmpty()))
@@ -463,8 +461,9 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s("area")) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(s("address")) }, modifier = Modifier.fillMaxWidth())
+            // Area/pata haath se nahi likha jata (Rohit, 2026-12-17):
+            // naam dukaan ke GPS location se apne aap padta hai.
+            Text(s("areaFromGpsNote"), style = MaterialTheme.typography.bodySmall)
             // Dropdown of canonical customer-chip categories — free text
             // (or Hindi) here would make the shop unfilterable.
             ExposedDropdownMenuBox(
@@ -541,8 +540,9 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                             nameHi = nameHi.trim(),
                             ownerName = ownerName.trim(),
                             phone = ShopLogic.normalizeIndianMobile(phone) ?: phone.trim(),
-                            area = area.trim(),
-                            address = address.trim(),
+                            // Save par ViewModel GPS se area bharta hai.
+                            area = "",
+                            address = "",
                             category = category,
                             isOpen = isOpen,
                             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -554,7 +554,9 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 },
                 enabled = !busy &&
                     (nameEn.isNotBlank() || nameHi.isNotBlank()) &&
-                    ownerName.isNotBlank() && phoneValidForSave,
+                    ownerName.isNotBlank() && phoneValidForSave &&
+                    // GPS location zaroori hai — usi se area naam padta hai.
+                    shopLat != null && shopLng != null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(s("saveShop"))
@@ -586,8 +588,7 @@ private fun ShopProfileView(
             HorizontalDivider()
             ProfileRow(label = s("ownerName"), value = shop.ownerName)
             ProfileRow(label = s("phone"), value = shop.phone)
-            ProfileRow(label = s("area"), value = shop.area)
-            ProfileRow(label = s("address"), value = shop.address)
+            if (shop.area.isNotBlank()) ProfileRow(label = s("area"), value = shop.area)
             ProfileRow(label = s("category"), value = ShopLogic.canonicalCategory(shop.category))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -844,10 +845,43 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 fontWeight = FontWeight.Bold, color = BrandBlue
             )
         }
+        // Pickup OTP, big and clear, only while handover is still ahead
+        // (ACCEPTED/PACKED) — never on OUT_FOR_DELIVERY/DELIVERED/
+        // CANCELLED. The rider states this OTP; the shopkeeper matches
+        // it here and enters it in the handover dialog.
         if (current.pickupOtp.isNotBlank() &&
             (current.orderStatus == OrderStatus.ACCEPTED || current.orderStatus == OrderStatus.PACKED)
         ) {
-            Text("${s("pickupOtp")}: ${current.pickupOtp}", fontWeight = FontWeight.Bold)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        s("pickupOtp"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandBlue
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        current.pickupOtp.toCharArray().joinToString(" "),
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DarkNavy
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        s("pickupOtpHint"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkNavy
+                    )
+                }
+            }
         }
         // The delivery OTP is never shown to the vendor — the customer
         // states it to the rider at delivery.

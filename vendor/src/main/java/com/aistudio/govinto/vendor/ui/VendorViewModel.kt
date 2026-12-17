@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.aistudio.govinto.vendor.data.OrderLogic
 import com.aistudio.govinto.vendor.data.OrderStatus
 import com.aistudio.govinto.vendor.data.Shop
+import com.aistudio.govinto.vendor.data.ShopLocationHelper
 import com.aistudio.govinto.vendor.data.ShopProduct
 import com.aistudio.govinto.vendor.data.UserSession
 import com.aistudio.govinto.vendor.data.VendorAppDatabase
@@ -96,6 +97,8 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingNotificationOrderId: String? = null
     /** Cancelled orders already reconciled (or attempted) this session. */
     private val restockAttemptedIds = mutableSetOf<String>()
+    /** Shops jinka area is session me GPS se refresh try ho chuka. */
+    private val areaRefreshAttempted = mutableSetOf<String>()
     private val restockMutex = Mutex()
 
     init {
@@ -144,6 +147,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         fcmTokenInFlight = false
         previousNewIds = emptySet()
         restockAttemptedIds.clear()
+        areaRefreshAttempted.clear()
         pendingNotificationOrderId = null
         _shop.value = null
         _orders.value = emptyList()
@@ -183,6 +187,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                         runCatching {
                             if (shop != null) {
                                 _shop.value = shop
+                                refreshAreaFromGps(shop)
                                 _syncError.value = null
                                 startProductsAndOrders(shop.cloudId)
                                 refreshFcmToken()
@@ -372,6 +377,27 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
+     * Purani dukaan (jiska area haath se Roman me likha tha) ka area
+     * app khulne par GPS se dobara nikal kar update kar do, aur purana
+     * likha address saaf kar do. Session me ek baar hi try; Geocoder
+     * fail ho to kuch mat badlo.
+     */
+    private fun refreshAreaFromGps(shop: Shop) {
+        val lat = shop.shopLat ?: return
+        val lng = shop.shopLng ?: return
+        if (shop.cloudId.isBlank()) return
+        if (!areaRefreshAttempted.add("${shop.cloudId}|$lat|$lng")) return
+        viewModelScope.launch {
+            val derived = ShopLocationHelper.areaNameFromGps(getApplication(), lat, lng)
+            if (derived.isBlank()) return@launch
+            if (derived == shop.area && shop.address.isBlank()) return@launch
+            runCatching { repository.saveShop(shop.copy(area = derived, address = "")) }
+                .onSuccess { _shop.value = it }
+                .onFailure { Log.w(TAG, "Area refresh failed", it) }
+        }
+    }
+
+    /**
      * Saves the shop profile. On success the vendor lands back on the
      * profile view (SHOP screen, read-only) — not Orders. [onResult]
      * tells the form whether to leave edit mode: a failed save keeps
@@ -380,7 +406,16 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     fun saveShop(shop: Shop, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             _busy.value = true
-            runCatching { repository.saveShop(shop) }
+            // Area haath se nahi likha jata: GPS point se naam nikalo,
+            // address khaali. Geocoder fail ho to area khaali rahega,
+            // galat naam nahi jayega (Rohit, 2026-12-17).
+            val lat = shop.shopLat
+            val lng = shop.shopLng
+            val derivedArea = if (lat != null && lng != null) {
+                ShopLocationHelper.areaNameFromGps(getApplication(), lat, lng)
+            } else ""
+            val toSave = shop.copy(area = derivedArea, address = "")
+            runCatching { repository.saveShop(toSave) }
                 .onSuccess {
                     _shop.value = it
                     _message.value = VendorStrings.s("shopSaved", _lang.value)
