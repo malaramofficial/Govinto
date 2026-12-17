@@ -27,6 +27,12 @@ import kotlin.math.roundToLong
  * not orderable — no more legacy gate bypass (R3-05/R3-06).
  */
 class ShopService {
+
+    private companion object {
+        /** Products probed per shop before falling back to a full read. */
+        const val PRODUCT_PROBE_LIMIT: Long = 5L
+    }
+
     private val auth = FirebaseAuth.getInstance()
     private val firestore = FirebaseFirestore.getInstance()
     private val shopsCollection = firestore.collection("shops")
@@ -36,32 +42,58 @@ class ShopService {
         // No orderBy(nameEn): a shop with a blank/missing nameEn would silently
         // vanish from the list (M-11). Sort client-side instead.
         val snapshot = shopsCollection.get().await()
-        // Count orderable products per shop so Home can hide empty/test
-        // shops (store-review fix: a 0-product shop is a dead end). Shops
-        // are few, so one small sub-collection read each, in parallel, is
-        // fine. A failed count keeps the shop visible (productCount = -1)
-        // instead of hiding a real shop on a transient network error.
+        // Home hides empty/test shops (store-review fix: a 0-product shop is
+        // a dead end), but it only needs to know WHETHER a shop has at least
+        // one orderable product — not the exact count. Reading every product
+        // of every shop on each sync was the app's biggest read cost (N+1),
+        // so probe cheaply (see hasOrderableProduct) and only for shops that
+        // could be shown at all: closed/unapproved shops are hidden anyway.
+        // A failed probe keeps the shop visible (productCount = -1) instead
+        // of hiding a real shop on a transient network error.
         val shops = coroutineScope {
             snapshot.documents.map { doc ->
                 async {
-                    val count = runCatching {
-                        shopsCollection.document(doc.id).collection("products").get().await()
-                            .documents.count { product ->
-                                val available = product.getBoolean("isAvailable")
-                                    ?: product.getBoolean("available") ?: true
-                                val stock = (product.numberField("stockQty")
-                                    ?: product.numberField("stock"))?.toLong() ?: 0L
-                                val price = product.numberField("pricePaise")?.toDouble() ?: 0.0
-                                available && stock > 0 && price > 0
-                            }
-                    }.getOrElse { -1 }
-                    documentToShop(doc).copy(productCount = count)
+                    val shop = documentToShop(doc)
+                    val count = if (!shop.isOpen || !shop.isApproved) {
+                        0
+                    } else {
+                        runCatching { if (hasOrderableProduct(doc.id)) 1 else 0 }
+                            .getOrElse { -1 }
+                    }
+                    shop.copy(productCount = count)
                 }
             }.awaitAll()
         }
         // Demo shop first (reviewers see an orderable shop immediately),
         // then alphabetical as before.
         return shops.sortedWith(compareByDescending<Shop> { it.isDemoShop }.thenBy { it.name.lowercase() })
+    }
+
+    /**
+     * True when the shop has at least one orderable product (available,
+     * stock > 0, price > 0 — same rule as before, aliases included).
+     *
+     * Read-saving probe: fetch at most [PRODUCT_PROBE_LIMIT] products first;
+     * a normal shop shows an orderable one within those, costing only that
+     * many reads instead of its whole catalogue. Only when none of the
+     * probed products is orderable AND more may exist do we fall back to a
+     * full read, so a shop is never wrongly hidden (e.g. its first products
+     * are out of stock but later ones are not).
+     */
+    private suspend fun hasOrderableProduct(shopId: String): Boolean {
+        val products = shopsCollection.document(shopId).collection("products")
+        fun DocumentSnapshot.isOrderable(): Boolean {
+            val available = getBoolean("isAvailable") ?: getBoolean("available") ?: true
+            val stock = (numberField("stockQty") ?: numberField("stock"))?.toLong() ?: 0L
+            val price = numberField("pricePaise")?.toDouble() ?: 0.0
+            return available && stock > 0 && price > 0
+        }
+        val probe = products.limit(PRODUCT_PROBE_LIMIT).get().await()
+        if (probe.documents.any { it.isOrderable() }) return true
+        if (probe.size() < PRODUCT_PROBE_LIMIT) return false
+        // None orderable among the first few, but the catalogue is bigger:
+        // one full read decides, exactly as the old count did.
+        return products.get().await().documents.any { it.isOrderable() }
     }
 
     suspend fun fetchProducts(shopId: String): List<ShopProduct> {
@@ -88,7 +120,9 @@ class ShopService {
         customerAddress: String,
         paymentMethod: String,
         customerLat: Double? = null,
-        customerLng: Double? = null
+        customerLng: Double? = null,
+        customerLocationAccuracyMeters: Float? = null,
+        customerLocationCapturedAt: Long = 0L
     ): CustomerOrder {
         val user = auth.currentUser ?: error("पहले Google से लॉगिन करें।")
         require(cart.items.isNotEmpty()) { "कार्ट खाली है। पहले सामान चुनें।" }
@@ -98,10 +132,17 @@ class ShopService {
         val phone = PhoneValidation.normalize(customerPhone)
             ?: throw IllegalArgumentException("कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू, 10 अंक)।")
         require(customerAddress.trim().length >= 10) { "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" }
-        // Demo shop orders (store review) need no customer location; every
-        // real shop still requires it for the service-area gate.
+        // Current location is MANDATORY for every real-shop order: without
+        // it the rider cannot reach the customer on Maps and the fee/
+        // service-area gate cannot be priced. Demo shop orders (store
+        // review) are the only exception, so review never gets stuck.
         require(shop.isDemoShop || (customerLat != null && customerLng != null)) {
-            "Delivery के लिए अपनी location share करें — 'मेरी location' button दबाएँ।"
+            "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा।"
+        }
+        if (customerLat != null && customerLng != null) {
+            require(customerLat in -90.0..90.0 && customerLng in -180.0..180.0) {
+                "Location सही नहीं मिली — 'मेरी location' फिर से दबाएँ।"
+            }
         }
         val deliveryLat: Double? = customerLat
         val deliveryLng: Double? = customerLng
@@ -230,8 +271,21 @@ class ShopService {
             // downstream as "unknown" anyway — omit the field instead
             // so admin/rider distance resolution stays unambiguous.
             if (deliveryLat != null && deliveryLng != null) {
+                // Customer current location, saved with the order so the
+                // rider app can open Google Maps in one tap:
+                //   https://www.google.com/maps/dir/?api=1&destination=<deliveryLat>,<deliveryLng>
+                // deliveryLat/deliveryLng are the canonical fields;
+                // customerLat/customerLng are aliases for readability.
                 data["deliveryLat"] = deliveryLat
                 data["deliveryLng"] = deliveryLng
+                data["customerLat"] = deliveryLat
+                data["customerLng"] = deliveryLng
+                if (customerLocationAccuracyMeters != null) {
+                    data["customerLocationAccuracyMeters"] = customerLocationAccuracyMeters.toDouble()
+                }
+                if (customerLocationCapturedAt > 0L) {
+                    data["customerLocationCapturedAt"] = customerLocationCapturedAt
+                }
             }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
@@ -391,6 +445,15 @@ class ShopService {
             pickupOtp = doc.getString("pickupOtp").orEmpty(),
             deliveryOtp = doc.getString("deliveryOtp").orEmpty(),
             riderName = doc.getString("riderName").orEmpty(),
+            // Pickup moment for the customer 30-minute countdown. Accept the
+            // epoch-ms number the rider app should write, a Firestore
+            // Timestamp, or the older alias names — 0 when absent, and the
+            // UI then shows no time at all (never a guessed ETA).
+            pickedUpAt = doc.numberField("pickedUpAt")?.toLong()
+                ?: doc.getTimestamp("pickedUpAt")?.toDate()?.time
+                ?: doc.numberField("pickupAt")?.toLong()
+                ?: doc.numberField("outForDeliveryAt")?.toLong()
+                ?: 0L,
             createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
         )
     }
