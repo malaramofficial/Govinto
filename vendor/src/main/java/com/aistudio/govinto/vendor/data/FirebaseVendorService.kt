@@ -460,35 +460,9 @@ class FirebaseVendorService {
     suspend fun packOrder(orderId: String): VendorOrder =
         transitionOrder(orderId, OrderStatus.PACKED)
 
-    /**
-     * Hand over to the rider who self-accepted the order in the rider
-     * app. Requires a non-blank riderId (a rider must actually have
-     * accepted) and the pickup OTP the rider states. The rider's name
-     * on the order is theirs — the vendor never overwrites it.
-     */
-    suspend fun handoverToRider(orderId: String, otpEntered: String): VendorOrder =
-        transitionOrder(
-            orderId,
-            OrderStatus.OUT_FOR_DELIVERY,
-            validate = { current ->
-                require(current.riderId.isNotBlank()) {
-                    "Abhi koi rider assign nahi hua — rider ke accept karne ke baad handover karein"
-                }
-                // Wrong OTP throws BEFORE any write — status and
-                // pickedUpAt both stay untouched.
-                require(current.pickupOtp.isNotBlank() && otpEntered.trim() == current.pickupOtp) {
-                    "Pickup OTP galat hai — rider se sahi OTP lekar phir try karein"
-                }
-            },
-            // pickedUpAt (epoch-ms) in the same update: starts the
-            // customer's 30-minute countdown. Idempotent — an existing
-            // positive value is never overwritten (see OrderLogic).
-            // NOTE: firestore.rules must allow pickedUpAt on this
-            // transition or the whole handover update is denied.
-            extraFields = { _, doc, now ->
-                OrderLogic.handoverExtraFields(doc.safeEpochMillis("pickedUpAt"), now)
-            }
-        )
+    // Pickup handover rider karta hai: dukaan-daar OTP batata hai,
+    // rider apne app me dalta hai (PACKED -> OUT_FOR_DELIVERY + pickedUpAt).
+    // Vendor app OTP sirf dikhata hai, kabhi dalta nahi.
 
     // There is deliberately no vendor mark-delivered: the rider delivers
     // and marks DELIVERED after verifying the customer's delivery OTP.
