@@ -397,8 +397,8 @@ class RiderViewModel(
             return
         }
         if (!RiderOrderLogic.canAcceptMore(_myOrders.value)) {
-            _message.value = "Ek saath zyada se zyada ${RiderOrderLogic.MAX_ACTIVE_ORDERS} " +
-                "order le sakte hain. Pehle chal raha order deliver karein ya chhodein."
+            _message.value = "Pehle ye order pura karo — chal raha order deliver " +
+                "kiye bina dusra order accept nahi hoga."
             return
         }
         if (_actionInFlight.value) return
