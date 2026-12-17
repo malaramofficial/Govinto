@@ -95,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -213,6 +215,8 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     // App khulte hi (guest ho ya login): pehle location permission popup,
     // phir notification permission popup — ek ke baad ek, sirf ek baar.
     StartupPermissionPrompts(vm, hi)
+    // ₹499 free-delivery offer: smart popup 3 second baad, din me ek baar.
+    FreeDeliveryOfferPopup(hi)
     // MJ-2/R3-13: system back walks back one step (chat -> list, checkout ->
     // shop, shop -> home, other tabs -> home) instead of exiting the app.
     BackHandler(enabled = chatId != null || checkoutOpen || selectedShop != null || screen != "home") {
@@ -405,6 +409,68 @@ private fun StartupPermissionPrompts(vm: ReadyMarketplaceViewModel, hi: Boolean)
 }
 
 /**
+ * ₹499 free-delivery offer popup: app khulne ke 3 second baad aata hai,
+ * din me sirf ek baar (tareekh SharedPreferences me yaad rehti hai) taaki
+ * har baar tang na kare. Popup ke bahar kahin bhi touch karne par apne
+ * aap band ho jata hai; band karne ka button bhi hai. Sirf asal niyam —
+ * koi nakli offer nahi.
+ */
+@Composable
+private fun FreeDeliveryOfferPopup(hi: Boolean) {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(3_000)
+        val prefs = context.getSharedPreferences("govinto_offer_popup", Context.MODE_PRIVATE)
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (prefs.getString("last_shown_date", "") != today) {
+            prefs.edit().putString("last_shown_date", today).apply()
+            show = true
+        }
+    }
+    if (!show) return
+    Dialog(
+        onDismissRequest = { show = false },
+        properties = DialogProperties(dismissOnClickOutside = true, dismissOnBackPress = true)
+    ) {
+        Surface(shape = RoundedCornerShape(24.dp), color = TrueWhite, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(
+                    painterResource(R.drawable.govinto_logo),
+                    contentDescription = "GoVinto",
+                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    if (hi) "₹499+ के ऑर्डर पर 5 km के अंदर डिलीवरी मुफ़्त"
+                    else "Free delivery on orders of ₹499+ within 5 km",
+                    fontSize = 19.sp, fontWeight = FontWeight.Black, color = TrustBlue700,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (hi) "🛵 24 घंटे में डिलीवरी • नकद (COD)"
+                    else "🛵 Delivery within 24 hours • Cash on Delivery",
+                    fontSize = 13.sp, color = Slate600, fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = { show = false },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(if (hi) "ठीक है" else "OK", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/**
  * Service-area gate button, used in shop detail and checkout (Home par ab
  * location wali patti nahi hai — app khulte hi permission popup aata hai).
  * Asks for location permission if needed and saves the GPS point.
@@ -591,7 +657,6 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             }
         } else {
-            DeliveryRulesStrip(hi)
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(vm.shopCategories) { cat -> FilterChip(selected = category == cat, onClick = { vm.shopCategory.value = cat }, label = { Text(shopCategoryLabel(cat, hi)) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = TrustBlue700, selectedLabelColor = Color.White)) } }
             if (items.isEmpty() && shopsLoading) {
                 Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -625,25 +690,6 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             }
         }
     }
-    }
-}
-
-/** The real delivery rules, shown plainly on Home — nothing invented. */
-@Composable
-private fun DeliveryRulesStrip(hi: Boolean) {
-    Surface(color = TrustBlue100, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-            Text(
-                if (hi) "🛵 24 घंटे में डिलीवरी • COD • 8 km तक • ₹499+ पर 5 km में मुफ़्त"
-                else "🛵 24-hour delivery • COD • Within 8 km • Free ₹499+ within 5 km",
-                fontWeight = FontWeight.Bold, fontSize = 12.sp, color = TrustBlue700, maxLines = 1
-            )
-            Text(
-                if (hi) "शुल्क ₹20/₹30/₹45 (दूरी से) • न्यूनतम ऑर्डर ₹99/₹149/₹199"
-                else "Fee ₹20/₹30/₹45 by distance • Minimum order ₹99/₹149/₹199",
-                fontSize = 11.sp, color = Slate600, maxLines = 1
-            )
-        }
     }
 }
 
@@ -1275,10 +1321,6 @@ private fun displayTitle(item: Listing, hi: Boolean) = if (hi && item.titleHi.is
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = { vm.setScreen("orders") }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.ShoppingBag, null); Spacer(Modifier.width(6.dp)); Text(if (hi) "ऑर्डर देखें" else "View orders") }
         if (syncError.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(syncError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.height(18.dp))
-        Text(if (hi) "डिलीवरी नियम" else "Delivery rules", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        DeliveryRulesStrip(hi)
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = { vm.chooseLanguage(if (hi) "en" else "hi") }, modifier = Modifier.fillMaxWidth()) {
             Text(if (hi) "Switch to English" else "हिंदी में देखें", fontWeight = FontWeight.Bold)
