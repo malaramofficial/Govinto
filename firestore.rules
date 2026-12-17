@@ -10,6 +10,29 @@ rules_version = '2';
 // (Firestore Database -> Rules) and Publish. Until a new copy is deployed,
 // the rules already in the Firebase console apply.
 //
+// ROUND-7 CHANGES (pickup OTP seedha, Rohit 2026-12-17 — NOT deployed):
+//  - Pickup OTP sirf vendor ke app me dikhta hai; dukaan-daar rider ko
+//    batata hai, rider apne app me dalta hai. OTP sahi hone par RIDER
+//    PACKED -> OUT_FOR_DELIVERY + pickedUpAt likhta hai (customer ka
+//    30-minute countdown yahin se shuru).
+//  - Vendor ka purana handover (PACKED -> OUT_FOR_DELIVERY) band —
+//    ownerTransitionOk se wo branch hata diya.
+//
+// ROUND-6 CHANGES (ek samay par ek order, Rohit 2026-12-17 — NOT deployed):
+//  - Rider ek order accept kare to delivered kiye bina dusra accept nahi:
+//    accept ke saath riders/{uid}.activeOrderId marker lagta hai, order
+//    accept tabhi jab marker khali ho aur usi transaction me marker is
+//    order par lage. Marker sirf deliver/release par saaf hota hai,
+//    rider khud haath se nahi badal sakta.
+//
+// ROUND-5 CHANGES (customer block, Rohit 2026-12-17 — NOT deployed yet):
+//  - Blocked customer can never order again: admin sets
+//    users/{uid}.blocked=true AND blockedPhones/{phone}.blocked=true
+//    (mobile block survives a new account). Order create is denied
+//    when either flag is true — server-side, app cannot bypass it.
+//  - A customer can never change their own blocked flag.
+//  - blockedPhones: signed-in get (own check), admin list/write only.
+//
 // ROUND-4 CHANGES vs the copy deployed 2026-12-11 15:42 IST (admin app —
 // a console redeploy with Rohit IS required for these to take effect):
 //  - isAdmin(): signed in AND admins/{uid} exists. The admins doc is
@@ -70,11 +93,28 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("approved", false) == true;
     }
 
+    // Rider ka chal raha order (marker), "" = koi order nahi.
+    function riderActiveOrderId() {
+      return exists(/databases/$(database)/documents/riders/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("activeOrderId", "")
+        : "";
+    }
+
     // Company admin: admins/{uid} exists. Created only in the Firebase
     // console by Rohit — see match /admins below.
     function isAdmin() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Blocked customer (nakli/mazaak order): either this uid or this
+    // mobile number is on the block list. Admin sets both flags.
+    function isBlockedCustomer(phone) {
+      return (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get("blocked", false) == true)
+        || (phone is string
+          && exists(/databases/$(database)/documents/blockedPhones/$(phone))
+          && get(/databases/$(database)/documents/blockedPhones/$(phone)).data.get("blocked", false) == true);
     }
 
     // True when this order already belongs to the signed-in rider.
@@ -102,9 +142,6 @@ service cloud.firestore {
       let to = request.resource.data.status;
       return (from == "PLACED" && to == "ACCEPTED" && changedOnly(["status", "pickupOtp", "updatedAt"]))
         || (from == "ACCEPTED" && to == "PACKED" && changedOnly(["status", "deliveryOtp", "updatedAt"]))
-        || (from == "PACKED" && to == "OUT_FOR_DELIVERY"
-            && !hasNoRider(resource.data)
-            && changedOnly(["status", "riderName", "updatedAt"]))
         || ((from == "PLACED" || from == "ACCEPTED") && to == "CANCELLED"
             && changedOnly(["status", "updatedAt"]))
         || (from == "CANCELLED" && to == "CANCELLED"
@@ -137,8 +174,30 @@ service cloud.firestore {
     // reads it with the Admin SDK.
     match /users/{userId} {
       allow read: if isSignedIn() && (userId == request.auth.uid || isAdmin());
-      allow create, update: if isSignedIn() && userId == request.auth.uid;
+      // Self create/update can NEVER set or clear the blocked flag —
+      // only the admin block/unblock write below may touch it.
+      allow create: if isSignedIn() && userId == request.auth.uid
+        && request.resource.data.get("blocked", false) == false;
+      allow update: if isSignedIn() && userId == request.auth.uid
+        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false);
+      // Admin block/unblock: ONLY blocked (+audit fields) may change.
+      allow update: if isAdmin()
+        && changedOnly(["blocked", "blockedAt", "blockedBy", "updatedAt"])
+        && request.resource.data.blocked is bool;
+      allow create: if isAdmin()
+        && request.resource.data.get("blocked", false) is bool;
       allow delete: if false;
+    }
+
+    // Blocked mobile numbers, doc id == 10-digit phone. A signed-in
+    // customer may get (check) a single doc before ordering; listing
+    // the block list and writing it are admin-only.
+    match /blockedPhones/{phone} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.blocked is bool;
+      allow delete: if isAdmin();
     }
 
     // Shops: anyone may read the catalogue; only the owner may write.
@@ -152,7 +211,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       allow update: if isSignedIn()
         && shopId == request.auth.uid
         && resource.data.ownerUid == request.auth.uid
@@ -160,7 +219,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       // Admin force open/close: ONLY isOpen (+updatedAt) may change,
       // so ownerUid and everything else stay immutable.
       allow update: if isAdmin()
@@ -209,11 +268,30 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.get("approved", false) == false;
+        && request.resource.data.get("approved", false) == false
+        && request.resource.data.get("activeOrderId", "") == "";
+      // Profile update: activeOrderId marker haath se nahi badlega.
       allow update: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.get("approved", false) == resource.data.get("approved", false);
+        && request.resource.data.get("approved", false) == resource.data.get("approved", false)
+        && request.resource.data.get("activeOrderId", "") == resource.data.get("activeOrderId", "");
+      // Marker lagana: sirf accept transaction me, jab wahi order is
+      // rider ko mil raha ho. Marker saaf: sirf deliver/release par.
+      allow update: if isSignedIn()
+        && riderId == request.auth.uid
+        && changedOnly(["activeOrderId", "updatedAt"])
+        && (
+          (resource.data.get("activeOrderId", "") == ""
+            && request.resource.data.activeOrderId is string
+            && request.resource.data.activeOrderId != ""
+            && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.riderId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.status == "PACKED")
+          || (request.resource.data.activeOrderId == ""
+            && resource.data.get("activeOrderId", "") != ""
+            && (getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.status == "DELIVERED"
+              || getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.riderId == ""))
+        );
       // Admin approve/reject: ONLY approved (+updatedAt) may change,
       // so uid and the rest of the profile stay immutable.
       allow update: if isAdmin()
@@ -238,6 +316,7 @@ service cloud.firestore {
             || (resource.data.status == "PACKED" && isApprovedRider())));
       allow create: if isSignedIn()
         && request.resource.data.customerUid == request.auth.uid
+        && !isBlockedCustomer(request.resource.data.customerPhone)
         && request.resource.data.status == "PLACED"
         && request.resource.data.shopId is string
         && exists(/databases/$(database)/documents/shops/$(request.resource.data.shopId))
@@ -264,6 +343,19 @@ service cloud.firestore {
           && request.resource.data.status == "CANCELLED"
           && (resource.data.status == "PLACED" || resource.data.status == "ACCEPTED")
           && changedOnly(["status", "updatedAt"]))
+        // Rider pickup: dukaan-daar ka bataya OTP sahi hone par rider
+        // PACKED -> OUT_FOR_DELIVERY + pickedUpAt likhta hai. pickedUpAt
+        // ek baar lagne ke baad badlega nahi (countdown peeche nahi).
+        || (isOrderRider(resource.data)
+          && resource.data.status == "PACKED"
+          && request.resource.data.status == "OUT_FOR_DELIVERY"
+          && changedOnly(["status", "pickedUpAt", "updatedAt"])
+          && request.resource.data.pickedUpAt is int
+          && request.resource.data.pickedUpAt > 0
+          && (!("pickedUpAt" in resource.data)
+              || !(resource.data.pickedUpAt is int)
+              || resource.data.pickedUpAt <= 0
+              || request.resource.data.pickedUpAt == resource.data.pickedUpAt))
         || (isOrderRider(resource.data)
           && resource.data.status == "OUT_FOR_DELIVERY"
           && request.resource.data.status == "DELIVERED"
@@ -271,6 +363,8 @@ service cloud.firestore {
         || (isApprovedRider()
           && resource.data.status == "PACKED"
           && hasNoRider(resource.data)
+          && riderActiveOrderId() == ""
+          && getAfter(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("activeOrderId", "") == orderId
           && request.resource.data.riderId == request.auth.uid
           && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))
         || (isOrderRider(resource.data)

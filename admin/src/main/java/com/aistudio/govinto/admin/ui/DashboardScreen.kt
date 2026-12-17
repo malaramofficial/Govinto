@@ -314,7 +314,7 @@ fun DashboardScreen(
                 else -> FitRows(items = sortedShops, rowHeightDp = 36, onOverflowClick = onOpenShops) { shop ->
                     MiniRow(
                         title = shop.displayName,
-                        subtitle = listOf(shop.area, shop.category)
+                        subtitle = listOf(shop.area, categoryLabelHi(shop.category))
                             .filter { it.isNotBlank() }.joinToString(" • "),
                         trailing = "आज ${shopTodayCounts[shop.cloudId] ?: 0} ऑर्डर",
                         dotColor = if (shop.isOpen) SuccessGreen
