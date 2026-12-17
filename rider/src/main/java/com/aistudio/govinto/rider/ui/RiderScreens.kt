@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -88,8 +90,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -118,12 +122,15 @@ import com.aistudio.govinto.rider.ui.theme.BrandBlueLight
 import com.aistudio.govinto.rider.ui.theme.BrandBluePale
 import com.aistudio.govinto.rider.ui.theme.CardBorder
 import com.aistudio.govinto.rider.ui.theme.CardSurface
+import com.aistudio.govinto.rider.ui.theme.DisabledButtonContainer
+import com.aistudio.govinto.rider.ui.theme.DisabledButtonContent
 import com.aistudio.govinto.rider.ui.theme.FaintText
 import com.aistudio.govinto.rider.ui.theme.InkText
 import com.aistudio.govinto.rider.ui.theme.MutedText
 import com.aistudio.govinto.rider.ui.theme.NewOrderRed
 import com.aistudio.govinto.rider.ui.theme.NewOrderRedLight
 import com.aistudio.govinto.rider.ui.theme.SuccessGreen
+import com.aistudio.govinto.rider.ui.theme.SuccessGreenBorder
 import com.aistudio.govinto.rider.ui.theme.SuccessGreenLight
 import com.aistudio.govinto.rider.ui.theme.SwooshOrange
 import com.aistudio.govinto.rider.ui.theme.SwooshOrangeDark
@@ -1460,6 +1467,167 @@ private fun formatDayLabel(dayStartMs: Long): String {
     }
 }
 
+/**
+ * Pickup/delivery OTP dalne ka ek jaisa professional card (Rohit,
+ * 2026-12-17: box professional looking rakho, colour combination ka
+ * dhyan rakho). Halka background, gehra heading text, 4 alag bade
+ * OTP box (har ank ek box me, gol kone, halki parchaai, focus par
+ * rangin border), aur band button halka grey + gehra text taaki band
+ * haalat me bhi saaf padha jaye.
+ */
+@Composable
+private fun OtpEntryCard(
+    title: String,
+    subtitle: String,
+    fieldLabel: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    buttonText: String,
+    buttonEnabled: Boolean,
+    onButtonClick: () -> Unit,
+    containerColor: Color,
+    borderColor: Color,
+    headingColor: Color,
+    accentColor: Color,
+    warningText: String? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                title,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = headingColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                subtitle,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = MutedText,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(18.dp))
+            Text(
+                fieldLabel,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = InkText,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(10.dp))
+            // Ek hi hidden text field, dikhne me 4 alag bade box —
+            // typing, backspace aur paste sab aam tareeke se chalta hai.
+            BasicTextField(
+                value = value,
+                onValueChange = { onValueChange(it.filter { ch -> ch.isDigit() }.take(4)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                cursorBrush = SolidColor(Color.Transparent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused },
+                decorationBox = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        repeat(4) { index ->
+                            val digit = value.getOrNull(index)
+                            val isActive = focused && index == value.length.coerceAtMost(3)
+                            val boxBorderColor = when {
+                                isActive -> accentColor
+                                digit != null -> borderColor
+                                else -> CardBorder
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = CardSurface,
+                                border = BorderStroke(
+                                    if (isActive) 2.dp else 1.5.dp,
+                                    boxBorderColor
+                                ),
+                                shadowElevation = if (isActive) 5.dp else 1.5.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (digit != null) {
+                                        Text(
+                                            digit.toString(),
+                                            fontSize = 28.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = InkText,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else {
+                                        Text(
+                                            "•",
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = FaintText,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+            if (warningText != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    warningText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NewOrderRed,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onButtonClick,
+                enabled = buttonEnabled,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 3.dp,
+                    pressedElevation = 5.dp,
+                    disabledElevation = 0.dp
+                ),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SuccessGreen,
+                    contentColor = Color.White,
+                    disabledContainerColor = DisabledButtonContainer,
+                    disabledContentColor = DisabledButtonContent
+                )
+            ) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(buttonText, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------ order detail
 
 /**
@@ -1558,81 +1726,20 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         }
                         if (isMine && order.orderStatus == OrderStatus.PACKED) {
                             Spacer(Modifier.height(12.dp))
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = BrandBlue,
-                                shadowElevation = 6.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        "🛵  Dukaan-daar se pickup OTP lekar daalein",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "OTP sahi hote hi samaan aapke paas mana jayega aur customer ka 30 minute ka samay shuru ho jayega.",
-                                        fontSize = 12.5.sp,
-                                        color = BrandBluePale,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    Spacer(Modifier.height(14.dp))
-                                    OutlinedTextField(
-                                        value = pickupOtpInput,
-                                        onValueChange = {
-                                            pickupOtpInput = it.filter { ch -> ch.isDigit() }.take(4)
-                                        },
-                                        label = { Text("4 digit pickup OTP") },
-                                        placeholder = { Text("• • • •") },
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Number
-                                        ),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = Color.White,
-                                            unfocusedContainerColor = Color.White,
-                                            focusedTextColor = InkText,
-                                            unfocusedTextColor = InkText
-                                        ),
-                                        textStyle = androidx.compose.ui.text.TextStyle(
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            letterSpacing = 8.sp
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(12.dp))
-                                    Button(
-                                        onClick = { viewModel.pickupOrder(order, pickupOtpInput) },
-                                        enabled = !actionInFlight && pickupOtpInput.length == 4,
-                                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SuccessGreen
-                                        )
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "Samaan mil gaya — pickup karein",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
+                            OtpEntryCard(
+                                title = "🛵  Dukaan-daar se pickup OTP lekar daalein",
+                                subtitle = "OTP sahi hote hi samaan aapke paas mana jayega aur customer ka 30 minute ka samay shuru ho jayega.",
+                                fieldLabel = "4 digit pickup OTP",
+                                value = pickupOtpInput,
+                                onValueChange = { pickupOtpInput = it },
+                                buttonText = "Samaan mil gaya — pickup karein",
+                                buttonEnabled = !actionInFlight && pickupOtpInput.length == 4,
+                                onButtonClick = { viewModel.pickupOrder(order, pickupOtpInput) },
+                                containerColor = BrandBluePale,
+                                borderColor = BrandBlueLight,
+                                headingColor = BrandBlueDeep,
+                                accentColor = BrandBlue
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1915,55 +2022,23 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 } else {
-                                    Text(
-                                        "Customer se delivery OTP lekar yahan daalein:",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    OutlinedTextField(
-                                        value = deliveryOtp,
-                                        onValueChange = {
-                                            deliveryOtp = it.filter { ch -> ch.isDigit() }.take(4)
-                                        },
-                                        label = { Text("4 digit delivery OTP") },
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Number
-                                        ),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (otpLeft < RiderOrderLogic.MAX_OTP_ATTEMPTS) {
-                                        Text(
-                                            "Galat OTP ke $otpLeft try aur bache hain.",
-                                            fontSize = 13.sp,
-                                            color = NewOrderRed
-                                        )
-                                    }
                                     // Stay open on a wrong OTP so the rider can retype.
-                                    Button(
-                                        onClick = { viewModel.markDelivered(order, deliveryOtp) },
-                                        enabled = !actionInFlight && deliveryOtp.length == 4,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SuccessGreen
-                                        )
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "Delivered karein",
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    OtpEntryCard(
+                                        title = "📦  Customer se delivery OTP lekar daalein",
+                                        subtitle = "OTP sahi hote hi order delivered mana jayega.",
+                                        fieldLabel = "4 digit delivery OTP",
+                                        value = deliveryOtp,
+                                        onValueChange = { deliveryOtp = it },
+                                        buttonText = "Delivered karein",
+                                        buttonEnabled = !actionInFlight && deliveryOtp.length == 4,
+                                        onButtonClick = { viewModel.markDelivered(order, deliveryOtp) },
+                                        containerColor = SuccessGreenLight,
+                                        borderColor = SuccessGreenBorder,
+                                        headingColor = SuccessGreen,
+                                        accentColor = SuccessGreen,
+                                        warningText = if (otpLeft < RiderOrderLogic.MAX_OTP_ATTEMPTS)
+                                            "Galat OTP ke $otpLeft try aur bache hain." else null
+                                    )
                                 }
                                 Text(
                                     "Madad: customer na mile ya OTP na de to pehle customer ko " +
