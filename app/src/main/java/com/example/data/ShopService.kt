@@ -3,7 +3,10 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
@@ -33,8 +36,32 @@ class ShopService {
         // No orderBy(nameEn): a shop with a blank/missing nameEn would silently
         // vanish from the list (M-11). Sort client-side instead.
         val snapshot = shopsCollection.get().await()
-        return snapshot.documents.map { documentToShop(it) }
-            .sortedBy { it.name.lowercase() }
+        // Count orderable products per shop so Home can hide empty/test
+        // shops (store-review fix: a 0-product shop is a dead end). Shops
+        // are few, so one small sub-collection read each, in parallel, is
+        // fine. A failed count keeps the shop visible (productCount = -1)
+        // instead of hiding a real shop on a transient network error.
+        val shops = coroutineScope {
+            snapshot.documents.map { doc ->
+                async {
+                    val count = runCatching {
+                        shopsCollection.document(doc.id).collection("products").get().await()
+                            .documents.count { product ->
+                                val available = product.getBoolean("isAvailable")
+                                    ?: product.getBoolean("available") ?: true
+                                val stock = (product.numberField("stockQty")
+                                    ?: product.numberField("stock"))?.toLong() ?: 0L
+                                val price = product.numberField("pricePaise")?.toDouble() ?: 0.0
+                                available && stock > 0 && price > 0
+                            }
+                    }.getOrElse { -1 }
+                    documentToShop(doc).copy(productCount = count)
+                }
+            }.awaitAll()
+        }
+        // Demo shop first (reviewers see an orderable shop immediately),
+        // then alphabetical as before.
+        return shops.sortedWith(compareByDescending<Shop> { it.isDemoShop }.thenBy { it.name.lowercase() })
     }
 
     suspend fun fetchProducts(shopId: String): List<ShopProduct> {
@@ -71,11 +98,13 @@ class ShopService {
         val phone = PhoneValidation.normalize(customerPhone)
             ?: throw IllegalArgumentException("कृपया सही मोबाइल नंबर लिखें (6-9 से शुरू, 10 अंक)।")
         require(customerAddress.trim().length >= 10) { "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" }
-        require(customerLat != null && customerLng != null) {
+        // Demo shop orders (store review) need no customer location; every
+        // real shop still requires it for the service-area gate.
+        require(shop.isDemoShop || (customerLat != null && customerLng != null)) {
             "Delivery के लिए अपनी location share करें — 'मेरी location' button दबाएँ।"
         }
-        val deliveryLat: Double = customerLat
-        val deliveryLng: Double = customerLng
+        val deliveryLat: Double? = customerLat
+        val deliveryLng: Double? = customerLng
         cart.items.forEach { item ->
             require(item.qty in 1..MAX_QTY_PER_PRODUCT) {
                 "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।"
@@ -93,19 +122,30 @@ class ShopService {
             require(shopSnap.getBoolean("isOpen") == true) { "दुकान अभी बंद है — ऑर्डर नहीं होगा।" }
 
             // Service-area gate (server-side, inside the transaction).
-            val shopLat = shopSnap.numberField("shopLat")?.toDouble()
-            val shopLng = shopSnap.numberField("shopLng")?.toDouble()
-            require(shopLat != null && shopLng != null) {
-                "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता। दुकानदार से location set करवाएँ।"
-            }
-            val shopLatValue: Double = shopLat
-            val shopLngValue: Double = shopLng
-            val radiusKm = DeliveryPolicy.effectiveRadiusKm(
-                shopSnap.numberField("deliveryRadiusKm")?.toDouble()
-            )
-            val distanceKm = DeliveryPolicy.haversineKm(shopLatValue, shopLngValue, deliveryLat, deliveryLng)
-            require(distanceKm <= radiusKm) {
-                "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distanceKm)} km दूर है (limit ${radiusKm.toInt()} km)।"
+            // The demo shop (console-set isDemoShop) bypasses GPS/distance so
+            // a store reviewer anywhere can complete a test order; distance
+            // is treated as 0 km for fee/minimum. Real shops unchanged.
+            val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
+                shopSnap.getBoolean("isDemo") == true
+            val distanceKm: Double = if (isDemoShop) {
+                0.0
+            } else {
+                val shopLat = shopSnap.numberField("shopLat")?.toDouble()
+                    ?: throw IllegalArgumentException("इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता। दुकानदार से location set करवाएँ।")
+                val shopLng = shopSnap.numberField("shopLng")?.toDouble()
+                    ?: throw IllegalArgumentException("इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता। दुकानदार से location set करवाएँ।")
+                val customerLatValue = deliveryLat
+                    ?: throw IllegalArgumentException("Delivery के लिए अपनी location share करें — 'मेरी location' button दबाएँ।")
+                val customerLngValue = deliveryLng
+                    ?: throw IllegalArgumentException("Delivery के लिए अपनी location share करें — 'मेरी location' button दबाएँ।")
+                val radiusKm = DeliveryPolicy.effectiveRadiusKm(
+                    shopSnap.numberField("deliveryRadiusKm")?.toDouble()
+                )
+                val distance = DeliveryPolicy.haversineKm(shopLat, shopLng, customerLatValue, customerLngValue)
+                require(distance <= radiusKm) {
+                    "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${radiusKm.toInt()} km)।"
+                }
+                distance
             }
 
             var subtotal = 0L
@@ -182,8 +222,6 @@ class ShopService {
                 // Round-3 talmel: rider pool query + poller freshness + rider map pin.
                 "riderId" to "",
                 "riderName" to "",
-                "deliveryLat" to deliveryLat,
-                "deliveryLng" to deliveryLng,
                 "createdAt" to createdAt,
                 "updatedAt" to createdAt
             )
@@ -191,6 +229,10 @@ class ShopService {
             // fake 0.0 (customer exactly at the shop) would be read
             // downstream as "unknown" anyway — omit the field instead
             // so admin/rider distance resolution stays unambiguous.
+            if (deliveryLat != null && deliveryLng != null) {
+                data["deliveryLat"] = deliveryLat
+                data["deliveryLng"] = deliveryLng
+            }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp, shopNameEn)
@@ -288,6 +330,11 @@ class ShopService {
             deliveryRadiusKm = DeliveryPolicy.effectiveRadiusKm(
                 doc.numberField("deliveryRadiusKm")?.toDouble()
             ),
+            isDemoShop = doc.getBoolean("isDemoShop") == true ||
+                doc.getBoolean("isDemo") == true,
+            // Only an explicit false hides a shop; legacy vendor shops have
+            // no approval field and must stay visible.
+            isApproved = doc.getBoolean("isApproved") ?: doc.getBoolean("approved") ?: true,
             createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
         )
     }

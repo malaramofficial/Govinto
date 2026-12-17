@@ -22,6 +22,7 @@ import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.UserSession
 import com.example.data.canonicalCategory
+import com.example.data.isShopVisibleOnHome
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.Job
@@ -61,14 +62,23 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val shopSearch = MutableStateFlow("")
     val shopCategory = MutableStateFlow("All")
     val shops: StateFlow<List<Shop>> = repository.allShops.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** True while the shop list syncs — Home shows a spinner, not "no shops". */
+    val shopsLoading = MutableStateFlow(true)
     val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory) { all, q, cat ->
         all.filter { shop ->
-            // MJ-3: compare canonical categories so the typo'd "eloctronic"
-            // shop is found under the Electronics chip.
-            (cat == "All" || canonicalCategory(shop.category) == cat) &&
+            // Store-review fix: Home lists only shops a customer can actually
+            // order from — open, not explicitly unapproved, and with at least
+            // one orderable product. Closed/empty/test shops were dead ends
+            // with disabled buttons. productCount -1 = count fetch failed,
+            // keep visible. The demo shop always passes the product check
+            // only when it really has products, same as any shop.
+            isShopVisibleOnHome(shop) &&
+                // MJ-3: compare canonical categories so the typo'd "eloctronic"
+                // shop is found under the Electronics chip.
+                (cat == "All" || canonicalCategory(shop.category) == cat) &&
                 (q.isBlank() || listOf(shop.name, shop.area, shop.address, shop.category)
                     .any { it.contains(q, true) })
-        }
+        }.sortedWith(compareByDescending<Shop> { it.isDemoShop }.thenBy { it.name.lowercase() })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val shopCategories: List<String> = SHOP_CATEGORIES
 
@@ -95,10 +105,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     // ---- Service-area gate (per-shop radius from the shop's registered GPS point) ----
     /** Customer's delivery GPS point, set from Home or Checkout ("Meri location"). */
     val deliveryLocation = MutableStateFlow<DeliveryLocation?>(null)
-    /** True when the selected shop is provably out of range — checkout shows the Notify-me panel. */
+    /** True when the selected shop is provably out of range — checkout explains and blocks. */
     val serviceUnavailable = MutableStateFlow(false)
-    /** Customer tapped "Notify me" for an out-of-range shop (local for now — see GATE.md). */
-    val notifyMeRequested = MutableStateFlow(false)
+    /**
+     * Guest browsing (store-review fix): shops/products/cart need no login.
+     * Login is asked only at checkout / orders / profile. True = show the
+     * login screen over browsing; dismissing returns to the shops.
+     */
+    val loginRequested = MutableStateFlow(false)
 
     // ---- My orders (uid-scoped: never another account's orders) ----
     val myOrders: StateFlow<List<CustomerOrder>> = userSession
@@ -185,12 +199,15 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     /** Loads the shop list from Firestore into Room. Errors are surfaced, not swallowed. */
     suspend fun refreshShops() {
+        shopsLoading.value = true
         try {
             repository.syncShopsFromCloud()
             syncError.value = ""
         } catch (e: Exception) {
             // Last-good shops stay visible; this banner says they may be stale.
             syncError.value = friendlyError(e, "दुकानें अपडेट नहीं हो सकीं — पुरानी सूची दिख रही है, फिर कोशिश करें।", "Shops could not update — showing the last list, please retry.")
+        } finally {
+            shopsLoading.value = false
         }
     }
 
@@ -204,7 +221,6 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun setDeliveryLocation(location: DeliveryLocation?) {
         deliveryLocation.value = location
         serviceUnavailable.value = false
-        notifyMeRequested.value = false
     }
 
     /** Straight-line km from the customer's point to a shop, or null when either side has no GPS point yet. */
@@ -215,10 +231,17 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         return DeliveryPolicy.haversineKm(lat, lng, loc.lat, loc.lng)
     }
 
+    /**
+     * Distance used for ordering gates/fee: 0 km for the demo shop (orderable
+     * from anywhere, for store review), the real distance otherwise.
+     */
+    fun orderDistanceKm(shop: Shop): Double? =
+        if (shop.isDemoShop) 0.0 else distanceToShop(shop)
+
     /** Fee / minimum / free-delivery quote for the current cart + selected shop. Null when no shop is open. */
     fun deliveryQuote(): DeliveryQuote? {
         val shop = selectedShop.value ?: return null
-        return DeliveryPolicy.quote(cart.value.subtotalPaise(), distanceToShop(shop), shop.deliveryRadiusKm)
+        return DeliveryPolicy.quote(cart.value.subtotalPaise(), orderDistanceKm(shop), shop.deliveryRadiusKm)
     }
 
     /** Effective (8 km-capped) radius for a shop, even for stale Room rows. */
@@ -226,6 +249,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     /** True only when the distance is known AND beyond the shop's effective radius. */
     fun isShopOutOfRange(shop: Shop): Boolean {
+        if (shop.isDemoShop) return false
         val distance = distanceToShop(shop) ?: return false
         return distance > effectiveRadiusKm(shop)
     }
@@ -238,6 +262,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
      * all block ordering with a clear reason (no silent legacy bypass).
      */
     fun shopOrderBlockReason(shop: Shop): String? = when {
+        // Demo shop: orderable from any location (store review), no GPS or
+        // customer-location requirement. Still must be open.
+        shop.isDemoShop && shop.isOpen -> null
         !shop.isOpen -> if (hi()) "दुकान अभी बंद है — सामान देख सकते हैं, ऑर्डर नहीं होगा।" else "This shop is closed — you can browse, but cannot order."
         !shopHasGps(shop) -> if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now."
         deliveryLocation.value == null -> if (hi()) "ऑर्डर के लिए अपनी location set करें — 'मेरी location' button दबाएँ।" else "Set your location to order — tap 'My location'."
@@ -249,10 +276,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         else -> null
     }
 
-    /** Customer tapped "Notify me" for an out-of-range shop. */
-    fun requestNotifyMe() {
-        notifyMeRequested.value = true
-    }
+    /** Ask for login (checkout/orders/profile) without losing browsing/cart state. */
+    fun requestLogin() { loginRequested.value = true }
+
+    /** Back to browsing without logging in. */
+    fun dismissLogin() { loginRequested.value = false }
 
     fun chooseLanguage(lang: String) = viewModelScope.launch { repository.saveUserSession(userSession.value.copy(selectedLanguage = lang)) }
 
@@ -287,6 +315,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                         )
                         // Token save is caught inside (denied until round-3 rules redeploy).
                         CustomerFcm.refreshAndSaveToken()
+                        // Guest who tapped checkout: login done, land back on
+                        // checkout with the cart intact.
+                        loginRequested.value = false
+                        if (!cart.value.isEmpty && selectedShop.value != null) { _screen.value = "home"; checkoutOpen.value = true }
                         refreshShops()
                     }
                 }.onFailure { e ->
@@ -318,7 +350,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         conversations.value = emptyList()
         deliveryLocation.value = null
         serviceUnavailable.value = false
-        notifyMeRequested.value = false
+        loginRequested.value = false
         _chatId.value = null
         _chatRoomId.value = null
     }
@@ -455,6 +487,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun openCheckout() {
         if (cart.value.isEmpty) return
+        // Guest browsing ends here: ordering needs a Google account.
+        if (!userSession.value.isLoggedIn) { requestLogin(); return }
         val shop = _selectedShop.value
         if (shop != null) {
             shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
@@ -498,6 +532,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         if (placingOrder.value) return
         orderError.value = ""
         orderSuccess.value = ""
+        if (!userSession.value.isLoggedIn) { requestLogin(); return }
         val shop = selectedShop.value
         val currentCart = cart.value
         if (shop == null || currentCart.isEmpty) {
@@ -531,16 +566,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             }
         }
         val location = deliveryLocation.value
-        if (location == null) {
+        if (location == null && !shop.isDemoShop) {
             orderError.value = "Delivery के लिए अपनी location share करें — ऊपर 'मेरी location' button दबाएँ।"
             return
         }
-        val distance = distanceToShop(shop)
+        val distance = orderDistanceKm(shop)
         if (distance == null) {
             orderError.value = "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।"
             return
         }
-        if (distance > effectiveRadiusKm(shop)) {
+        if (!shop.isDemoShop && distance > effectiveRadiusKm(shop)) {
             serviceUnavailable.value = true
             orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
             return
@@ -561,8 +596,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     customerPhone = phone,
                     customerAddress = address,
                     paymentMethod = paymentMethod.value,
-                    customerLat = location.lat,
-                    customerLng = location.lng
+                    customerLat = location?.lat,
+                    customerLng = location?.lng
                 )
                 cart.value = Cart()
                 checkoutOpen.value = false
