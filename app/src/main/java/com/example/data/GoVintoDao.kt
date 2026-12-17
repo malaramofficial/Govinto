@@ -55,6 +55,13 @@ interface GoVintoDao {
     @Query("SELECT * FROM shops ORDER BY name ASC")
     fun getAllShops(): Flow<List<Shop>>
 
+    /** Cache-presence checks for the sync TTL: an empty cache always syncs. */
+    @Query("SELECT COUNT(*) FROM shops")
+    suspend fun getShopsCount(): Int
+
+    @Query("SELECT COUNT(*) FROM shop_products WHERE shopId = :shopId")
+    suspend fun getProductsCountForShop(shopId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertShop(shop: Shop)
 
@@ -63,6 +70,10 @@ interface GoVintoDao {
 
     @Query("SELECT * FROM shop_products WHERE shopId = :shopId ORDER BY nameEn ASC")
     fun getProductsForShop(shopId: String): Flow<List<ShopProduct>>
+
+    /** Every cached product, for cross-shop item search (local only, no reads). */
+    @Query("SELECT * FROM shop_products ORDER BY nameEn ASC")
+    fun getAllProducts(): Flow<List<ShopProduct>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllProducts(products: List<ShopProduct>)

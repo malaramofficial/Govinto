@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.Flow
@@ -11,8 +12,23 @@ class GoVintoRepository(
     private val database: AppDatabase? = null,
     private val firebase: FirebaseListingService = FirebaseListingService(),
     private val chat: ChatService = ChatService(),
-    private val shops: ShopService = ShopService()
+    private val shops: ShopService = ShopService(),
+    context: Context? = null
 ) {
+    /**
+     * Last-successful-sync timestamps (survive process death, unlike an
+     * in-memory flag) so reopening the app inside a TTL window costs zero
+     * Firestore reads — Room already renders the cached data instantly.
+     * Null context (tests) = no TTL, always sync, as before.
+     */
+    private val syncPrefs = context?.applicationContext
+        ?.getSharedPreferences("govinto_sync_cache", Context.MODE_PRIVATE)
+
+    private fun lastSyncAt(key: String): Long = syncPrefs?.getLong(key, 0L) ?: 0L
+
+    private fun markSynced(key: String) {
+        syncPrefs?.edit()?.putLong(key, System.currentTimeMillis())?.apply()
+    }
     /** Runs [block] in one Room transaction when the database handle is available. */
     private suspend fun <T> inTransaction(block: suspend () -> T): T =
         if (database != null) database.withTransaction { block() } else block()
@@ -26,6 +42,16 @@ class GoVintoRepository(
         inTransaction {
             dao.deleteAllOrders()
             dao.deleteAllChatMessages()
+        }
+        // The orders cache is gone, so its TTL timestamps must go too —
+        // otherwise the same account signing back in within the TTL would
+        // skip the sync and see an empty order list.
+        syncPrefs?.let { prefs ->
+            val editor = prefs.edit()
+            prefs.all.keys
+                .filter { it.startsWith(KEY_ORDERS_SYNCED_AT_PREFIX) }
+                .forEach { editor.remove(it) }
+            editor.apply()
         }
     }
     val userSession: Flow<UserSession?> = dao.getUserSession()
@@ -110,13 +136,38 @@ class GoVintoRepository(
 
     fun getProductsForShop(shopId: String): Flow<List<ShopProduct>> = dao.getProductsForShop(shopId)
 
+    /** All Room-cached products for cross-shop item search. */
+    val allProducts: Flow<List<ShopProduct>> = dao.getAllProducts()
+
+    /**
+     * Makes sure the catalogues of [shopIds] are in Room so item search can
+     * run locally. Each shop goes through the normal TTL-aware sync, so a
+     * shop synced in the last [SyncCache.PRODUCTS_TTL_MS] costs zero reads;
+     * only never-synced (or stale) catalogues are fetched, once. Failures
+     * are per-shop: one bad catalogue must not block search over the rest.
+     */
+    suspend fun syncProductsForSearch(shopIds: List<String>) {
+        for (shopId in shopIds) {
+            runCatching { syncProductsFromCloud(shopId) }
+        }
+    }
+
     /**
      * Syncs the shop list from Firestore into Room, replace-all in one
      * transaction: a shop deleted/renamed on the server disappears locally
      * too (R3-08). On fetch failure nothing is touched — last-good data
      * stays and the caller shows the error.
+     *
+     * Read-saving: when the cached list is younger than
+     * [SyncCache.SHOPS_TTL_MS] (and Room actually holds shops) the server
+     * read is skipped entirely — returns -1 for "served from cache".
+     * [force] (manual refresh) always reads the server.
      */
-    suspend fun syncShopsFromCloud(): Int {
+    suspend fun syncShopsFromCloud(force: Boolean = false): Int {
+        if (!force &&
+            isSyncCacheFresh(lastSyncAt(KEY_SHOPS_SYNCED_AT), System.currentTimeMillis(), SyncCache.SHOPS_TTL_MS) &&
+            dao.getShopsCount() > 0
+        ) return -1
         val cloudShops = shops.fetchShops()
         inTransaction {
             dao.deleteAllShops()
@@ -124,16 +175,31 @@ class GoVintoRepository(
             else dao.deleteProductsOfMissingShops(cloudShops.map { it.shopId })
             dao.insertAllShops(cloudShops)
         }
+        markSynced(KEY_SHOPS_SYNCED_AT)
         return cloudShops.size
     }
 
-    /** Syncs one shop's catalogue, delete+insert atomically. Returns how many products were found. */
-    suspend fun syncProductsFromCloud(shopId: String): Int {
+    /**
+     * Syncs one shop's catalogue, delete+insert atomically. Returns how many
+     * products were found, or -1 when the Room cache is still within
+     * [SyncCache.PRODUCTS_TTL_MS] and the server read was skipped (reopening
+     * the same shop repeatedly used to re-read its whole catalogue).
+     * An empty cache always syncs, so a shop whose products were never
+     * fetched — or a genuinely empty shop — is never stuck on the TTL.
+     * Order placement is unaffected: its transaction re-reads fresh.
+     */
+    suspend fun syncProductsFromCloud(shopId: String, force: Boolean = false): Int {
+        val key = KEY_PRODUCTS_SYNCED_AT_PREFIX + shopId
+        if (!force &&
+            isSyncCacheFresh(lastSyncAt(key), System.currentTimeMillis(), SyncCache.PRODUCTS_TTL_MS) &&
+            dao.getProductsCountForShop(shopId) > 0
+        ) return -1
         val products = shops.fetchProducts(shopId)
         inTransaction {
             dao.deleteProductsForShop(shopId)
             dao.insertAllProducts(products)
         }
+        markSynced(key)
         return products.size
     }
 
@@ -146,9 +212,11 @@ class GoVintoRepository(
         customerAddress: String,
         paymentMethod: String,
         customerLat: Double? = null,
-        customerLng: Double? = null
+        customerLng: Double? = null,
+        customerLocationAccuracyMeters: Float? = null,
+        customerLocationCapturedAt: Long = 0L
     ): CustomerOrder {
-        val order = shops.placeOrder(cart, shop, customerName, customerPhone, customerAddress, paymentMethod, customerLat, customerLng)
+        val order = shops.placeOrder(cart, shop, customerName, customerPhone, customerAddress, paymentMethod, customerLat, customerLng, customerLocationAccuracyMeters, customerLocationCapturedAt)
         dao.insertOrder(order)
         return order
     }
@@ -157,14 +225,24 @@ class GoVintoRepository(
      * Syncs the signed-in customer's orders into Room, replace-all for THIS
      * uid in one transaction (stale/other-account rows cannot linger). On
      * fetch failure last-good orders stay and the caller shows the error.
+     *
+     * Read-saving: this query reads EVERY order the customer ever placed, so
+     * inside [SyncCache.ORDERS_TTL_MS] it is skipped (returns -1) — live
+     * status/OTP/rider changes still arrive via the per-order listeners.
+     * [force] (manual refresh button, just-placed order) always reads.
      */
-    suspend fun syncMyOrdersFromCloud(): Int {
+    suspend fun syncMyOrdersFromCloud(force: Boolean = false): Int {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return 0
+        val key = KEY_ORDERS_SYNCED_AT_PREFIX + uid
+        if (!force &&
+            isSyncCacheFresh(lastSyncAt(key), System.currentTimeMillis(), SyncCache.ORDERS_TTL_MS)
+        ) return -1
         val orders = shops.fetchMyOrders()
         inTransaction {
             dao.deleteOrdersForUser(uid)
             dao.insertAllOrders(orders)
         }
+        markSynced(key)
         return orders.size
     }
 
@@ -191,4 +269,10 @@ class GoVintoRepository(
                 dao.insertOrder(order)
             }
         }
+
+    private companion object {
+        const val KEY_SHOPS_SYNCED_AT = "shops_synced_at"
+        const val KEY_PRODUCTS_SYNCED_AT_PREFIX = "products_synced_at_"
+        const val KEY_ORDERS_SYNCED_AT_PREFIX = "orders_synced_at_"
+    }
 }

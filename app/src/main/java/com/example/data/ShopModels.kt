@@ -106,9 +106,11 @@ data class Shop(
     /** Delivery radius in km from [shopLat]/[shopLng]. Default 8 km. */
     val deliveryRadiusKm: Double = DeliveryPolicy.SERVICE_RADIUS_KM,
     /**
-     * Orderable products (available, stock > 0, price > 0) counted at shop
-     * sync. 0 = empty/test shop, hidden from Home. -1 = count could not be
-     * fetched, shop stays visible rather than vanishing on a transient error.
+     * Whether the shop has any orderable product (available, stock > 0,
+     * price > 0), probed cheaply at shop sync: 1 = yes, 0 = empty/test shop
+     * (hidden from Home), -1 = probe failed, shop stays visible rather than
+     * vanishing on a transient error. Not an exact count — Home only needs
+     * existence, and counting cost a full catalogue read per shop.
      */
     val productCount: Int = 0,
     /**
@@ -196,6 +198,14 @@ data class CustomerOrder(
     val deliveryOtp: String = "",
     /** Assigned rider's display name (written by rider accept); blank until then. */
     val riderName: String = "",
+    /**
+     * Epoch-ms when the rider picked the order up from the shop (pickup OTP
+     * entered in the rider app), 0 = not picked up / not recorded. The
+     * customer countdown (30 minutes) runs from this moment only; without
+     * it the UI shows status without any time — never a guessed ETA.
+     * Written by the rider/vendor side as `pickedUpAt` on the order doc.
+     */
+    val pickedUpAt: Long = 0,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val statusEnum: OrderStatus

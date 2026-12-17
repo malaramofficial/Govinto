@@ -17,12 +17,15 @@ import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.MAX_QTY_PER_PRODUCT
 import com.example.data.PhoneValidation
+import com.example.data.ProductSearchHit
 import com.example.data.SHOP_CATEGORIES
 import com.example.data.Shop
 import com.example.data.ShopProduct
 import com.example.data.UserSession
 import com.example.data.canonicalCategory
 import com.example.data.isShopVisibleOnHome
+import com.example.data.searchProducts
+import com.example.data.searchSuggestions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.Job
@@ -64,7 +67,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val shops: StateFlow<List<Shop>> = repository.allShops.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** True while the shop list syncs — Home shows a spinner, not "no shops". */
     val shopsLoading = MutableStateFlow(true)
-    val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory) { all, q, cat ->
+    /** Customer's delivery GPS point, set from Home or Checkout ("Meri location"). */
+    val deliveryLocation = MutableStateFlow<DeliveryLocation?>(null)
+    val filteredShops: StateFlow<List<Shop>> = combine(shops, shopSearch, shopCategory, deliveryLocation) { all, q, cat, loc ->
         all.filter { shop ->
             // Store-review fix: Home lists only shops a customer can actually
             // order from — open, not explicitly unapproved, and with at least
@@ -78,9 +83,85 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 (cat == "All" || canonicalCategory(shop.category) == cat) &&
                 (q.isBlank() || listOf(shop.name, shop.area, shop.address, shop.category)
                     .any { it.contains(q, true) })
-        }.sortedWith(compareByDescending<Shop> { it.isDemoShop }.thenBy { it.name.lowercase() })
+        }.sortedWith(
+            // Demo shop first (store review), then nearest shop first when
+            // the customer location is known, then name. Shops without GPS
+            // sort after located ones, never vanish.
+            compareByDescending<Shop> { it.isDemoShop }
+                .thenBy { shop ->
+                    val lat = shop.shopLat; val lng = shop.shopLng
+                    if (loc == null || lat == null || lng == null) Double.MAX_VALUE
+                    else DeliveryPolicy.haversineKm(lat, lng, loc.lat, loc.lng)
+                }
+                .thenBy { it.name.lowercase() }
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val shopCategories: List<String> = SHOP_CATEGORIES
+
+    // ---- Item search across shops (polish) ----
+    /** All Room-cached products; search itself is local, zero reads per keystroke. */
+    val allProducts: StateFlow<List<ShopProduct>> = repository.allProducts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** True while shop catalogues are being synced for the first search. */
+    val searchLoading = MutableStateFlow(false)
+    /** Shops whose catalogue sync was already attempted this session. */
+    private val searchSyncedShopIds = mutableSetOf<String>()
+    private var searchSyncJob: Job? = null
+
+    /** Item results for the current query: item + shop, best match first. */
+    val searchResults: StateFlow<List<ProductSearchHit>> =
+        combine(shopSearch, allProducts, shops) { q, products, allShops ->
+            searchProducts(q, products, allShops.associateBy { it.shopId })
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Type-ahead suggestions for the current query, in the chosen language. */
+    val searchSuggestionsFlow: StateFlow<List<String>> =
+        combine(shopSearch, allProducts, shops, userSession) { q, products, allShops, session ->
+            searchSuggestions(q, products, allShops.associateBy { it.shopId }, session.selectedLanguage == "hi")
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val searchPrefs = application.applicationContext
+        .getSharedPreferences("govinto_search", Context.MODE_PRIVATE)
+    /** Last searches, newest first — one tap to search again. */
+    val recentSearches = MutableStateFlow(
+        searchPrefs.getString("recent", "").orEmpty().split("\n").filter { it.isNotBlank() }
+    )
+
+    fun rememberSearch(query: String) {
+        val q = query.trim()
+        if (q.length < 2) return
+        val updated = (listOf(q) + recentSearches.value.filter { !it.equals(q, true) }).take(6)
+        recentSearches.value = updated
+        searchPrefs.edit().putString("recent", updated.joinToString("\n")).apply()
+    }
+
+    fun clearRecentSearches() {
+        recentSearches.value = emptyList()
+        searchPrefs.edit().remove("recent").apply()
+    }
+
+    /**
+     * First time the customer searches, pull every visible shop's catalogue
+     * into Room (TTL-aware: recently synced shops cost zero reads). After
+     * that, search runs fully locally. Shops that appear later (new sync)
+     * are picked up on the next query change.
+     */
+    fun ensureSearchCatalogue() {
+        if (searchSyncJob?.isActive == true) return
+        val pending = shops.value
+            .filter { isShopVisibleOnHome(it) && it.shopId !in searchSyncedShopIds }
+            .map { it.shopId }
+        if (pending.isEmpty()) return
+        searchSyncedShopIds.addAll(pending)
+        searchLoading.value = true
+        searchSyncJob = viewModelScope.launch {
+            try {
+                repository.syncProductsForSearch(pending)
+            } finally {
+                searchLoading.value = false
+            }
+        }
+    }
 
     private val _selectedShop = MutableStateFlow<Shop?>(null)
     val selectedShop: StateFlow<Shop?> = _selectedShop.asStateFlow()
@@ -93,6 +174,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     /** MJ-4: set when the user adds from a second shop while the cart holds
      * another shop's items — the UI asks before wiping the old cart. */
     val pendingCartProduct = MutableStateFlow<ShopProduct?>(null)
+    /** Shop of the pending product when it came from search (selected on confirm). */
+    private var pendingCartShop: Shop? = null
     val checkoutOpen = MutableStateFlow(false)
     val checkoutName = MutableStateFlow("")
     val checkoutPhone = MutableStateFlow("")
@@ -103,8 +186,6 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val placingOrder = MutableStateFlow(false)
 
     // ---- Service-area gate (per-shop radius from the shop's registered GPS point) ----
-    /** Customer's delivery GPS point, set from Home or Checkout ("Meri location"). */
-    val deliveryLocation = MutableStateFlow<DeliveryLocation?>(null)
     /** True when the selected shop is provably out of range — checkout explains and blocks. */
     val serviceUnavailable = MutableStateFlow(false)
     /**
@@ -144,6 +225,15 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         // account so status / OTP / riderName update in-app without refresh.
         viewModelScope.launch {
             myOrders.collect { orders -> syncOrderWatchers(orders) }
+        }
+        // Item search: first keystroke syncs shop catalogues into Room
+        // (TTL-aware); matching itself is local, no reads per keystroke.
+        viewModelScope.launch {
+            shopSearch.collect { q -> if (q.isNotBlank()) ensureSearchCatalogue() }
+        }
+        // Shops may finish loading after the customer started typing.
+        viewModelScope.launch {
+            shops.collect { if (shopSearch.value.isNotBlank()) ensureSearchCatalogue() }
         }
     }
 
@@ -197,11 +287,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     private fun hi(): Boolean = userSession.value.selectedLanguage == "hi"
 
-    /** Loads the shop list from Firestore into Room. Errors are surfaced, not swallowed. */
-    suspend fun refreshShops() {
-        shopsLoading.value = true
+    /**
+     * Loads the shop list from Firestore into Room. Errors are surfaced, not
+     * swallowed. Non-forced calls may be served from the Room cache inside
+     * the sync TTL (zero Firestore reads on a quick reopen); the cached list
+     * is already on screen, so only show the spinner when nothing is cached.
+     */
+    suspend fun refreshShops(force: Boolean = false) {
+        shopsLoading.value = shops.value.isEmpty()
         try {
-            repository.syncShopsFromCloud()
+            repository.syncShopsFromCloud(force)
             syncError.value = ""
         } catch (e: Exception) {
             // Last-good shops stay visible; this banner says they may be stale.
@@ -211,7 +306,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
     }
 
-    fun retrySync() = viewModelScope.launch { refreshShops() }
+    /** Manual retry/refresh: always reads the server, ignoring the TTL. */
+    fun retrySync() = viewModelScope.launch { refreshShops(force = true) }
     fun clearSyncError() { syncError.value = "" }
     fun clearChatError() { chatError.value = "" }
     fun clearOrderMessages() { orderError.value = ""; orderSuccess.value = "" }
@@ -443,14 +539,61 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         val product = pendingCartProduct.value ?: return
         pendingCartProduct.value = null
         if (!product.available || product.stock <= 0 || product.pricePaise <= 0) {
+            pendingCartShop = null
             cartMessage.value = if (hi()) "यह सामान अभी उपलब्ध नहीं है।" else "This item is not available right now."
             return
         }
+        // Search add: checkout needs the product's shop selected.
+        pendingCartShop?.let { _selectedShop.value = it }
+        pendingCartShop = null
         cart.value = Cart().add(product, 1)
     }
 
     fun dismissCartSwitch() {
         pendingCartProduct.value = null
+        pendingCartShop = null
+    }
+
+    /**
+     * Add straight from item-search results. The product's shop becomes the
+     * selected shop (checkout/fee/minimum all key off it) — but only once
+     * the add actually happens: if the cart holds another shop's items, the
+     * usual confirm dialog decides first.
+     */
+    fun addFromSearch(hit: ProductSearchHit) {
+        val product = hit.product
+        val shop = hit.shop
+        shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
+        if (!product.available || product.stock <= 0 || product.pricePaise <= 0) {
+            cartMessage.value = if (hi()) "यह सामान अभी उपलब्ध नहीं है।" else "This item is not available right now."
+            return
+        }
+        cartMessage.value = ""
+        val current = cart.value
+        if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
+            pendingCartProduct.value = product
+            pendingCartShop = shop
+            return
+        }
+        _selectedShop.value = shop
+        cart.value = current.add(product, 1)
+        rememberSearch(shopSearch.value)
+    }
+
+    /** Why a search result cannot be added right now, or null when it can. */
+    fun searchBlockReason(hit: ProductSearchHit): String? {
+        shopOrderBlockReason(hit.shop)?.let { return it }
+        val product = hit.product
+        val inCart = cart.value.items.find { it.product.productId == product.productId }?.qty ?: 0
+        return when {
+            !product.available || product.stock <= 0 ->
+                if (hi()) "स्टॉक में नहीं" else "Out of stock"
+            product.pricePaise <= 0 ->
+                if (hi()) "कीमत set नहीं" else "Price not set"
+            inCart >= minOf(product.stock, MAX_QTY_PER_PRODUCT) ->
+                if (hi()) "और नहीं जोड़ सकते" else "Cannot add more"
+            else -> null
+        }
     }
 
     fun setCartQty(productId: String, qty: Int) {
@@ -494,8 +637,12 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
         }
         // Re-validate the cart against the freshest catalogue: stock/price/
-        // availability may have changed since items were added.
-        val freshById = shopProducts.value.associateBy { it.productId }
+        // availability may have changed since items were added. Search adds
+        // may not have the shop catalogue in shopProducts yet, so fall back
+        // to the all-products cache for this shop.
+        val freshById = (shopProducts.value.ifEmpty {
+            allProducts.value.filter { it.shopId == cart.value.shopId }
+        }).associateBy { it.productId }
         var changed = false
         val revalidated = cart.value.items.mapNotNull { item ->
             val fresh = freshById[item.product.productId] ?: return@mapNotNull item
@@ -567,7 +714,13 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
         val location = deliveryLocation.value
         if (location == null && !shop.isDemoShop) {
-            orderError.value = "Delivery के लिए अपनी location share करें — ऊपर 'मेरी location' button दबाएँ।"
+            orderError.value = "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा। ऊपर 'मेरी location' button दबाएँ।"
+            return
+        }
+        // Current/live location only: a stale fix would send the rider to
+        // the wrong place on Maps. Demo shop is exempt (store review).
+        if (!shop.isDemoShop && location != null && !location.isFresh()) {
+            orderError.value = "आपकी location पुरानी है — 'बदलें / Refresh' दबाकर current location फिर से share करें, तभी ऑर्डर होगा।"
             return
         }
         val distance = orderDistanceKm(shop)
@@ -597,14 +750,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     customerAddress = address,
                     paymentMethod = paymentMethod.value,
                     customerLat = location?.lat,
-                    customerLng = location?.lng
+                    customerLng = location?.lng,
+                    customerLocationAccuracyMeters = location?.accuracyMeters,
+                    customerLocationCapturedAt = location?.fixTimeMs ?: 0L
                 )
                 cart.value = Cart()
                 checkoutOpen.value = false
                 _selectedShop.value = null
                 orderSuccess.value = "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(6)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।"
                 _screen.value = "orders"
-                refreshMyOrders()
+                refreshMyOrders(force = true)
             } catch (e: Exception) {
                 orderError.value = friendlyError(e, "ऑर्डर नहीं हो सका — फिर कोशिश करें।", "Order could not be placed — please retry.")
             } finally {
@@ -615,9 +770,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     // ---- My orders ----
 
-    fun refreshMyOrders() = viewModelScope.launch {
+    /** [force] = manual refresh / just-placed order: ignore the orders TTL. */
+    fun refreshMyOrders(force: Boolean = false) = viewModelScope.launch {
         try {
-            repository.syncMyOrdersFromCloud()
+            repository.syncMyOrdersFromCloud(force)
             syncError.value = ""
         } catch (e: Exception) {
             syncError.value = friendlyError(e, "ऑर्डर अपडेट नहीं हो सके — पुरानी सूची दिख रही है, फिर कोशिश करें।", "Orders could not update — showing the last list, please retry.")
