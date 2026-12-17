@@ -53,6 +53,27 @@ class AdminService(
     fun ordersStream(): Flow<StreamState<AdminOrder>> =
         collectionStream("orders") { documentToOrder(it) }
 
+    /** Blocked mobile numbers (doc id == phone, blocked == true). */
+    fun blockedPhonesStream(): Flow<StreamState<String>> = callbackFlow {
+        val registration = firestore.collection("blockedPhones")
+            .addSnapshotListener { snapshot, error ->
+                when {
+                    error != null ->
+                        trySend(StreamState(error = error.message, loaded = true))
+                    snapshot != null ->
+                        trySend(
+                            StreamState(
+                                items = snapshot.documents
+                                    .filter { it.getBoolean("blocked") == true }
+                                    .map { it.id },
+                                loaded = true
+                            )
+                        )
+                }
+            }
+        awaitClose { registration.remove() }
+    }
+
     /** Customer count (users collection size) — dashboard card only. */
     fun usersCountStream(): Flow<StreamState<Int>> = callbackFlow {
         val registration = firestore.collection("users")
@@ -104,6 +125,51 @@ class AdminService(
                 "updatedAt" to System.currentTimeMillis()
             )
         ).await()
+    }
+
+    /**
+     * Block/unblock a customer (nakli/mazaak order — Rohit ka niyam).
+     * Both flags are written in ONE batch: users/{uid}.blocked (this
+     * ID) and blockedPhones/{phone}.blocked (this mobile, so a new
+     * account with the same number still cannot order). The order doc
+     * is the saboot: it carries customerUid + customerPhone + location.
+     * Needs the round-5 rules deployed; until then PERMISSION_DENIED.
+     */
+    suspend fun setCustomerBlocked(order: AdminOrder, blocked: Boolean) {
+        val now = System.currentTimeMillis()
+        val batch = firestore.batch()
+        if (order.customerUid.isNotBlank()) {
+            batch.set(
+                firestore.collection("users").document(order.customerUid),
+                mapOf<String, Any>(
+                    "blocked" to blocked,
+                    "blockedAt" to now,
+                    "blockedBy" to (currentUid ?: ""),
+                    "updatedAt" to now
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        }
+        val phone = order.customerPhone.filter { it.isDigit() }.takeLast(10)
+        if (phone.length == 10) {
+            batch.set(
+                firestore.collection("blockedPhones").document(phone),
+                mapOf<String, Any>(
+                    "blocked" to blocked,
+                    "phone" to phone,
+                    "customerUid" to order.customerUid,
+                    "customerName" to order.customerName,
+                    "blockedAt" to now,
+                    "blockedBy" to (currentUid ?: ""),
+                    "updatedAt" to now
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        }
+        require(order.customerUid.isNotBlank() || phone.length == 10) {
+            "Customer ki ID/mobile order me nahi hai — block nahi ho sakta"
+        }
+        batch.commit().await()
     }
 
     /** Approve/reject a rider (writes only approved + updatedAt). */
