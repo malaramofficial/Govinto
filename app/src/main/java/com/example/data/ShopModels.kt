@@ -59,13 +59,12 @@ fun canonicalCategory(raw: String): String = when (raw.trim().lowercase()) {
 
 /**
  * Delivery fee — see [DeliveryPolicy] for the one source of truth.
- * Distance-based slabs: 0-3 km Rs 20, 3-5 km Rs 30, 5-8 km Rs 45;
- * free >= Rs 499 within 5 km, Rs 20 flat for 5-8 km at >= Rs 499.
- * The single-argument overload is the pre-location estimate (flat Rs 30 /
- * free >= Rs 499) used until the customer shares a location.
+ * Slabs: 0-3 km Rs 30, 3-5 km Rs 40, 5-8 km Rs 60; Rs 99 se chhota
+ * order +Rs 10; Rs 499+ delivery aadhi; Rs 699+ 5 km ke andar muft.
+ * Minimum order nahi hai.
  */
-const val DELIVERY_FEE_PAISE: Long = 3_000L // Rs 30 (pre-location estimate)
-const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // Rs 499
+const val DELIVERY_FEE_PAISE: Long = 4_000L // Rs 40 (pre-location estimate)
+const val FREE_DELIVERY_ABOVE_PAISE: Long = 69_900L // Rs 699
 
 fun deliveryFeeFor(subtotalPaise: Long, distanceKm: Double? = null): Long =
     DeliveryPolicy.deliveryFeePaise(subtotalPaise, distanceKm)

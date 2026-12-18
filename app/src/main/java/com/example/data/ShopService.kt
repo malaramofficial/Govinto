@@ -108,7 +108,7 @@ class ShopService {
      * Places an order from the cart in ONE Firestore transaction that re-reads
      * the shop and every product from the server: closed shop, missing shop
      * GPS, out-of-range, unavailable/out-of-stock item, price <= 0, qty
-     * outside 1..20 and below-minimum subtotal are all refused; stock is
+     * outside 1..20 are all refused; stock is
      * checked AND decremented; the price charged is the server price.
      * Payment is COD only. The customer app is the single OTP generator.
      */
@@ -182,7 +182,7 @@ class ShopService {
             // Service-area gate (server-side, inside the transaction).
             // The demo shop (console-set isDemoShop) bypasses GPS/distance so
             // a store reviewer anywhere can complete a test order; distance
-            // is treated as 0 km for fee/minimum. Real shops unchanged.
+            // is treated as 0 km for fee. Real shops unchanged.
             val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
                 shopSnap.getBoolean("isDemo") == true
             val distanceKm: Double = if (isDemoShop) {
@@ -240,11 +240,10 @@ class ShopService {
                     pricePaise = pricePaise
                 )
             }
-            val minimum = DeliveryPolicy.minimumOrderPaise(distanceKm)
-            require(subtotal >= minimum) {
-                "इस दूरी पर कम से कम ${PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
-            }
+            // Minimum order nahi hai (Rohit 2026-12-18) — chhota order
+            // bhi hoga, Rs 99 se neeche Rs 10 chhota-order charge lagega.
             val deliveryFee = DeliveryPolicy.deliveryFeePaise(subtotal, distanceKm)
+            val smallOrderFee = DeliveryPolicy.smallOrderFeePaise(subtotal)
             val pickupOtp = generateOtp()
             val deliveryOtp = generateOtp()
             val shopNameEn = shopSnap.getString("nameEn")?.takeIf { it.isNotBlank() } ?: shop.name
@@ -272,6 +271,7 @@ class ShopService {
                 },
                 "subtotalPaise" to subtotal,
                 "deliveryFeePaise" to deliveryFee,
+                "smallOrderFeePaise" to smallOrderFee,
                 "totalPaise" to (subtotal + deliveryFee),
                 "paymentMethod" to "COD",
                 "status" to OrderStatus.PLACED.name,
