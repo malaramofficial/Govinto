@@ -430,7 +430,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun orderDistanceKm(shop: Shop): Double? =
         if (shop.isDemoShop) 0.0 else distanceToShop(shop)
 
-    /** Fee / minimum / free-delivery quote for the current cart + selected shop. Null when no shop is open. */
+    /** Fee / free-delivery quote for the current cart + selected shop. Null when no shop is open. */
     fun deliveryQuote(): DeliveryQuote? {
         val shop = selectedShop.value ?: return null
         return DeliveryPolicy.quote(cart.value.subtotalPaise(), orderDistanceKm(shop), shop.deliveryRadiusKm)
@@ -659,7 +659,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     /**
      * Add straight from item-search results. The product's shop becomes the
-     * selected shop (checkout/fee/minimum all key off it) — but only once
+     * selected shop (checkout/fee all key off it) — but only once
      * the add actually happens: if the cart holds another shop's items, the
      * usual confirm dialog decides first.
      */
@@ -841,11 +841,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
             return
         }
-        val minimum = DeliveryPolicy.minimumOrderPaise(distance)
-        if (currentCart.subtotalPaise() < minimum) {
-            orderError.value = "इस दूरी पर कम से कम ${com.example.data.PriceFormat.formatPaise(minimum)} का ऑर्डर चाहिए।"
-            return
-        }
+        // Minimum order nahi hai — chhota order bhi chalega.
 
         placingOrder.value = true
         viewModelScope.launch {
