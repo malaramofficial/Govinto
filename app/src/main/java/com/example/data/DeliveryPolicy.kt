@@ -18,19 +18,20 @@ import kotlin.math.sqrt
 /**
  * Govinto service-area gate + delivery charges — ONE place for every number.
  *
- * Decided 2026-12-10 (no-loss model: petrol Rs 113/L, bike 60 kmpl, running
- * cost Rs 2.50/km ridden, rider pay Rs 25 base + Rs 8/extra km):
+ * Rate list Rohit 2026-12-18 (internet analysis ke baad, ghata na ho):
  *  - Service radius: 8 km from the shop's REGISTERED location (per shop, GPS
- *    distance). Round-3: 8 km is the hard effective cap — a shop doc asking
- *    for more (e.g. radius 100) is clamped by [effectiveRadiusKm].
- *  - Customer fee: 0-3 km Rs 20, 3-5 km Rs 30, 5-8 km Rs 45.
- *  - Free delivery: order >= Rs 499 AND distance <= 5 km -> Rs 0;
- *    order >= Rs 499 AND 5-8 km -> flat Rs 20.
- *  - Minimum order by distance: 0-3 km Rs 99, 3-5 km Rs 149, 5-8 km Rs 199.
- *    These minimums keep every slab at breakeven or better.
- *  - Vendor commission by category (Rohit 2026-12-17, launch me aadha):
+ *    distance). 8 km is the hard effective cap — a shop doc asking for more
+ *    (e.g. radius 100) is clamped by [effectiveRadiusKm].
+ *  - Customer delivery fee: 0-3 km Rs 30, 3-5 km Rs 40, 5-8 km Rs 60.
+ *  - Small order (subtotal < Rs 99): Rs 10 extra small-order charge,
+ *    checkout me alag line me dikhta hai.
+ *  - Minimum order NAHI hai — Rs 20 ka bhi order hoga.
+ *  - Order >= Rs 499: delivery aadhi (Rs 15 / 20 / 30).
+ *  - Order >= Rs 699: 5 km ke andar delivery muft, 5-8 km Rs 30.
+ *  - Vendor commission by category, POORI dar (launch aadha hata diya):
  *    Kirana 7%, Sabzi 8%, General Store 8%, Dawakhana 10%, Bakery 10%,
  *    Electronics 8%, Anya 8% — informational here; settled off-app.
+ *  - Rider pay (admin hisaab me): Rs 25 pehle 3 km + Rs 8/km baad me.
  *
  * Distance is the straight-line (Haversine) distance between the shop's
  * registered GPS point and the customer's delivery point. Road distance is
@@ -44,22 +45,25 @@ object DeliveryPolicy {
     fun effectiveRadiusKm(rawRadiusKm: Double?): Double =
         rawRadiusKm?.takeIf { it > 0.0 }?.coerceAtMost(MAX_SERVICE_RADIUS_KM) ?: SERVICE_RADIUS_KM
 
-    const val FEE_UPTO_3_KM_PAISE: Long = 2_000L // Rs 20
-    const val FEE_UPTO_5_KM_PAISE: Long = 3_000L // Rs 30
-    const val FEE_UPTO_8_KM_PAISE: Long = 4_500L // Rs 45
-    const val FEE_OVER_5_KM_FREE_ORDER_PAISE: Long = 2_000L // Rs 20 flat
+    const val FEE_UPTO_3_KM_PAISE: Long = 3_000L // Rs 30
+    const val FEE_UPTO_5_KM_PAISE: Long = 4_000L // Rs 40
+    const val FEE_UPTO_8_KM_PAISE: Long = 6_000L // Rs 60
 
-    const val FREE_DELIVERY_ABOVE_PAISE: Long = 49_900L // Rs 499
+    /** Rs 99 se chhota order: extra charge, checkout me alag line. */
+    const val SMALL_ORDER_BELOW_PAISE: Long = 9_900L // Rs 99
+    const val SMALL_ORDER_FEE_PAISE: Long = 1_000L // Rs 10
+
+    /** Rs 499+ par delivery aadhi. */
+    const val HALF_DELIVERY_ABOVE_PAISE: Long = 49_900L // Rs 499
+    /** Rs 699+ par 5 km ke andar muft, 5-8 km Rs 30. */
+    const val FREE_DELIVERY_ABOVE_PAISE: Long = 69_900L // Rs 699
     const val FREE_DELIVERY_WITHIN_KM: Double = 5.0
+    const val FEE_OVER_5_KM_FREE_ORDER_PAISE: Long = 3_000L // Rs 30 flat
 
-    const val MIN_ORDER_UPTO_3_KM_PAISE: Long = 9_900L // Rs 99
-    const val MIN_ORDER_UPTO_5_KM_PAISE: Long = 14_900L // Rs 149
-    const val MIN_ORDER_UPTO_8_KM_PAISE: Long = 19_900L // Rs 199
+    /** Launch aadha commission hata diya (Rohit 2026-12-18) — poori dar. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = false
 
-    /** Launch offer: commission aadha. Launch ke baad false karen. */
-    const val COMMISSION_LAUNCH_HALF: Boolean = true
-
-    /** Category ke hisaab se commission percent (launch me aadha). */
+    /** Category ke hisaab se commission percent (poori dar). */
     fun vendorCommissionPercent(category: String): Double {
         val base = when (canonicalCategory(category)) {
             "Grocery" -> 7.0
@@ -84,33 +88,38 @@ object DeliveryPolicy {
         return 2 * r * atan2(sqrt(a), sqrt(1 - a))
     }
 
-    /**
-     * Delivery fee for a subtotal at a distance. `distanceKm == null` means
-     * the distance is not known yet (no location shared) — the old flat
-     * Rs 30 / free >= Rs 499 estimate is used until the location is set.
-     */
-    fun deliveryFeePaise(subtotalPaise: Long, distanceKm: Double?): Long {
-        if (distanceKm == null) {
-            return if (subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE) 0L else FEE_UPTO_5_KM_PAISE
-        }
-        if (subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE) {
-            if (distanceKm <= FREE_DELIVERY_WITHIN_KM) return 0L
-            return FEE_OVER_5_KM_FREE_ORDER_PAISE
-        }
-        return when {
+    /** Base delivery fee slab (bina chhota-order charge ke). */
+    fun baseDeliveryFeePaise(subtotalPaise: Long, distanceKm: Double?): Long {
+        // Location na ho to beech wali slab (3-5 km) ka andaaz.
+        val slab = when {
+            distanceKm == null -> FEE_UPTO_5_KM_PAISE
             distanceKm <= 3.0 -> FEE_UPTO_3_KM_PAISE
             distanceKm <= 5.0 -> FEE_UPTO_5_KM_PAISE
             else -> FEE_UPTO_8_KM_PAISE
         }
+        return when {
+            subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE ->
+                if (distanceKm == null || distanceKm <= FREE_DELIVERY_WITHIN_KM) 0L
+                else FEE_OVER_5_KM_FREE_ORDER_PAISE
+            subtotalPaise >= HALF_DELIVERY_ABOVE_PAISE -> slab / 2
+            else -> slab
+        }
     }
 
-    /** Minimum order value for a distance (Rs 99 before the location is known). */
-    fun minimumOrderPaise(distanceKm: Double?): Long = when {
-        distanceKm == null -> MIN_ORDER_UPTO_3_KM_PAISE
-        distanceKm <= 3.0 -> MIN_ORDER_UPTO_3_KM_PAISE
-        distanceKm <= 5.0 -> MIN_ORDER_UPTO_5_KM_PAISE
-        else -> MIN_ORDER_UPTO_8_KM_PAISE
-    }
+    /** Rs 99 se chhote order par Rs 10 extra; bade order par 0. */
+    fun smallOrderFeePaise(subtotalPaise: Long): Long =
+        if (subtotalPaise in 1 until SMALL_ORDER_BELOW_PAISE) SMALL_ORDER_FEE_PAISE else 0L
+
+    /**
+     * Kul delivery charge jo customer dega = base fee + chhota-order charge.
+     * `distanceKm == null` matlab location abhi set nahi — beech wali slab
+     * ka andaaz lagta hai, location milte hi asal slab lag jati hai.
+     */
+    fun deliveryFeePaise(subtotalPaise: Long, distanceKm: Double?): Long =
+        baseDeliveryFeePaise(subtotalPaise, distanceKm) + smallOrderFeePaise(subtotalPaise)
+
+    /** Minimum order hata diya (Rohit 2026-12-18) — Rs 20 ka bhi order hoga. */
+    fun minimumOrderPaise(distanceKm: Double?): Long = 0L
 
     /** Paise still needed for free delivery (0 when already free or not applicable). */
     fun amountToFreeDeliveryPaise(subtotalPaise: Long, distanceKm: Double?): Long {
@@ -121,22 +130,22 @@ object DeliveryPolicy {
     /**
      * Full quote for a cart. [radiusKm] is the shop's own delivery radius.
      * `withinRange` is false when the distance is unknown (shop/customer GPS
-     * missing): ordering is blocked with a clear message, fee/minimum slabs
+     * missing): ordering is blocked with a clear message.
      * are never bypassed (round-3).
      */
     fun quote(subtotalPaise: Long, distanceKm: Double?, radiusKm: Double = SERVICE_RADIUS_KM): DeliveryQuote {
         val effectiveRadius = effectiveRadiusKm(radiusKm)
         val fee = deliveryFeePaise(subtotalPaise, distanceKm)
-        val minimum = minimumOrderPaise(distanceKm)
         return DeliveryQuote(
             distanceKm = distanceKm,
             deliveryFeePaise = fee,
+            baseDeliveryFeePaise = baseDeliveryFeePaise(subtotalPaise, distanceKm),
+            smallOrderFeePaise = smallOrderFeePaise(subtotalPaise),
             isFreeDelivery = fee == 0L && subtotalPaise >= FREE_DELIVERY_ABOVE_PAISE,
-            minimumOrderPaise = minimum,
+            minimumOrderPaise = 0L,
             amountToFreeDeliveryPaise = amountToFreeDeliveryPaise(subtotalPaise, distanceKm),
             // Unknown distance (shop/customer GPS missing) is NOT within
-            // range for ordering any more (round-3): such orders are blocked
-            // with a clear message instead of bypassing fee/minimum slabs.
+            // range for ordering: blocked with a clear message.
             withinRange = distanceKm != null && distanceKm <= effectiveRadius,
             radiusKm = effectiveRadius
         )
@@ -146,7 +155,10 @@ object DeliveryPolicy {
 /** One delivery quote: fee, free-delivery progress and whether the gate passes. */
 data class DeliveryQuote(
     val distanceKm: Double?,
+    /** Kul charge = baseDeliveryFeePaise + smallOrderFeePaise. */
     val deliveryFeePaise: Long,
+    val baseDeliveryFeePaise: Long = deliveryFeePaise,
+    val smallOrderFeePaise: Long = 0L,
     val isFreeDelivery: Boolean,
     val minimumOrderPaise: Long,
     val amountToFreeDeliveryPaise: Long,

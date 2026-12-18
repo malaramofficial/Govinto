@@ -20,19 +20,23 @@ class ShopOrderingTest {
 
     @Test
     fun cartTotalInPaise() {
-        // 2 x Rs 99.50 + 1 x Rs 250 = Rs 449 subtotal; delivery Rs 30 below Rs 499.
+        // 2 x Rs 99.50 + 1 x Rs 250 = Rs 449 subtotal; location na ho to
+        // beech wali slab Rs 40 andaaz.
         val cart = Cart().add(product("p1", 9_950L), 2).add(product("p2", 25_000L), 1)
         assertEquals(44_900L, cart.subtotalPaise())
-        assertEquals(3_000L, cart.deliveryFeePaise())
-        assertEquals(47_900L, cart.totalPaise())
+        assertEquals(4_000L, cart.deliveryFeePaise())
+        assertEquals(48_900L, cart.totalPaise())
     }
 
     @Test
-    fun freeDeliveryAtOrAbove499() {
-        assertEquals(0L, deliveryFeeFor(49_900L))
-        assertEquals(0L, deliveryFeeFor(60_000L))
-        assertEquals(3_000L, deliveryFeeFor(49_899L))
-        assertEquals(3_000L, deliveryFeeFor(0L))
+    fun halfAt499FreeAt699() {
+        // Location na ho to beech wali slab: 499+ aadhi Rs 20, 699+ muft.
+        assertEquals(2_000L, deliveryFeeFor(49_900L))
+        assertEquals(2_000L, deliveryFeeFor(60_000L))
+        assertEquals(0L, deliveryFeeFor(69_900L))
+        assertEquals(4_000L, deliveryFeeFor(49_899L))
+        assertEquals(4_000L, deliveryFeeFor(0L))
+        assertEquals(5_000L, deliveryFeeFor(2_000L)) // chhota order 40+10
     }
 
     @Test

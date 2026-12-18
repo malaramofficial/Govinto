@@ -63,6 +63,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -222,7 +223,7 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     // offer bina dikhe hi "aaj dikha diya" mark ho jayega.
     var permissionsSettled by remember { mutableStateOf(false) }
     StartupPermissionPrompts(vm, hi) { permissionsSettled = true }
-    // ₹499 free-delivery offer: smart popup 3 second baad, din me ek baar.
+    // ₹699 free-delivery offer: smart popup 3 second baad, din me ek baar.
     FreeDeliveryOfferPopup(hi, permissionsSettled)
     // MJ-2/R3-13: system back walks back one step (chat -> list, checkout ->
     // shop, shop -> home, other tabs -> home) instead of exiting the app.
@@ -461,7 +462,7 @@ private fun StartupPermissionPrompts(
 }
 
 /**
- * ₹499 free-delivery offer popup: permission popups khatm hone ke
+ * ₹699 free-delivery offer popup: permission popups khatm hone ke
  * 3 second baad aata hai (aam dinon me permission pehle se mili hoti
  * hai, isliye app khulne ke 3 second baad hi), din me sirf ek baar
  * (tareekh SharedPreferences me yaad rehti hai) taaki har baar tang
@@ -508,15 +509,15 @@ private fun FreeDeliveryOfferPopup(hi: Boolean, permissionsSettled: Boolean) {
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (hi) "₹499+ के ऑर्डर पर 5 km के अंदर डिलीवरी मुफ़्त"
-                    else "Free delivery on orders of ₹499+ within 5 km",
+                    if (hi) "₹699+ के ऑर्डर पर 5 km के अंदर डिलीवरी मुफ़्त"
+                    else "Free delivery on orders of ₹699+ within 5 km",
                     fontSize = 19.sp, fontWeight = FontWeight.Black, color = TrustBlue700,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (hi) "🛵 24 घंटे में डिलीवरी • नकद (COD)"
-                    else "🛵 Delivery within 24 hours • Cash on Delivery",
+                    if (hi) "₹499+ पर डिलीवरी आधी • 🛵 24 घंटे में डिलीवरी • नकद (COD)"
+                    else "Half delivery fee on ₹499+ • 🛵 Within 24 hours • Cash on Delivery",
                     fontSize = 13.sp, color = Slate600, fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
@@ -1125,7 +1126,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     val address by vm.checkoutAddress.collectAsState()
     val error by vm.orderError.collectAsState()
     val placing by vm.placingOrder.collectAsState()
-    // Service-area gate: distance-based fee/minimum for this shop + cart.
+    // Service-area gate: distance-based fee for this shop + cart.
     // Demo shop counts as 0 km and is never out of range (store review).
     val distanceKm = vm.orderDistanceKm(shop)
     val quote = vm.deliveryQuote()
@@ -1192,26 +1193,43 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                         Text(if (hi) "कार्ट खाली करें" else "Clear cart", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "सामान" else "Subtotal", color = Slate600); Text(PriceFormat.formatPaise(cart.subtotalPaise())) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (hi) "डिलीवरी शुल्क" else "Delivery fee", color = Slate600)
-                    Text(if (quote?.deliveryFeePaise == 0L) if (hi) "मुफ़्त" else "Free" else PriceFormat.formatPaise(cart.deliveryFeePaise(distanceKm)))
+                Spacer(Modifier.height(10.dp))
+                // Bill card — har charge saaf alag line me, professional.
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = TrustBlue100), border = BorderStroke(1.dp, Slate100)) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "सामान" else "Subtotal", color = Slate600); Text(PriceFormat.formatPaise(cart.subtotalPaise()), fontWeight = FontWeight.SemiBold) }
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (hi) "🛵 डिलीवरी शुल्क" else "🛵 Delivery fee", color = Slate600)
+                            Text(
+                                if (quote != null && quote.baseDeliveryFeePaise == 0L) if (hi) "मुफ़्त 🎉" else "Free 🎉"
+                                else PriceFormat.formatPaise(quote?.baseDeliveryFeePaise ?: cart.deliveryFeePaise(distanceKm)),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (quote != null && quote.smallOrderFeePaise > 0L) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (hi) "छोटा ऑर्डर शुल्क (₹99 से कम)" else "Small order fee (below ₹99)", color = Slate600, fontSize = 13.sp)
+                                Text(PriceFormat.formatPaise(quote.smallOrderFeePaise), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = Slate100)
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "कुल (नकद देना है)" else "Total (pay in cash)", fontWeight = FontWeight.Black, fontSize = 17.sp); Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), fontWeight = FontWeight.Black, fontSize = 17.sp, color = TrustBlue700) }
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "कुल" else "Total", fontWeight = FontWeight.Black, fontSize = 17.sp); Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), fontWeight = FontWeight.Black, fontSize = 17.sp, color = TrustBlue700) }
-                // Free-delivery progress + distance minimum (no-loss model).
-                if (quote != null && quote.amountToFreeDeliveryPaise > 0L) {
-                    Text(if (hi) "${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} और जोड़ें — डिलीवरी मुफ़्त (5 km के अंदर)" else "Add ${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} more for free delivery (within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                } else if (quote?.isFreeDelivery == true) {
-                    Text(if (hi) "डिलीवरी मुफ़्त है 🎉" else "Delivery is free 🎉", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                } else if (distanceKm == null) {
-                    Text(if (hi) "₹499 या ज़्यादा के ऑर्डर पर डिलीवरी मुफ़्त (5 km के अंदर)" else "Free delivery on orders of ₹499 or more (within 5 km)", color = Slate600, fontSize = 11.sp)
-                } else if (distanceKm > 5.0) {
-                    Text(if (hi) "₹499+ पर भी 5–8 km में ₹20 delivery लगेगा" else "Even above ₹499, 5–8 km delivery costs ₹20", color = Slate600, fontSize = 11.sp)
-                }
-                if (quote != null && cart.subtotalPaise() < quote.minimumOrderPaise) {
-                    Text(if (hi) "इस दूरी पर कम से कम ${PriceFormat.formatPaise(quote.minimumOrderPaise)} का ऑर्डर चाहिए" else "Minimum order at this distance is ${PriceFormat.formatPaise(quote.minimumOrderPaise)}", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                // Naye niyam ki saaf jaankari (Rohit 2026-12-18).
+                if (quote?.isFreeDelivery == true) {
+                    Text(if (hi) "डिलीवरी मुफ़्त है 🎉 (₹699+ ऑर्डर, 5 km के अंदर)" else "Delivery is free 🎉 (₹699+ order, within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                } else if (quote != null && quote.amountToFreeDeliveryPaise > 0L && cart.subtotalPaise() >= 49_900L) {
+                    Text(if (hi) "₹499+ पर डिलीवरी आधी लग रही है • ${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} और जोड़ें तो डिलीवरी मुफ़्त (5 km के अंदर)" else "Half delivery fee on ₹499+ • Add ${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} more for free delivery (within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                } else if (distanceKm != null && distanceKm > 5.0) {
+                    Text(if (hi) "₹499+ पर डिलीवरी आधी • ₹699+ पर भी 5–8 km में ₹30 delivery लगेगा" else "Half delivery fee on ₹499+ • Even above ₹699, 5–8 km delivery costs ₹30", color = Slate600, fontSize = 11.sp)
+                } else {
+                    Text(if (hi) "₹499+ पर डिलीवरी आधी • ₹699+ पर 5 km के अंदर मुफ़्त" else "Half delivery fee on ₹499+ • Free above ₹699 within 5 km", color = Slate600, fontSize = 11.sp)
                 }
             }
         }
@@ -1257,7 +1275,6 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             }
         }
         Spacer(Modifier.height(14.dp))
-        val belowMinimum = quote != null && distanceKm != null && cart.subtotalPaise() < quote.minimumOrderPaise
         if (blockReason != null) {
             Text(blockReason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
@@ -1276,7 +1293,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             Text(if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है — ऊपर अपना 10 अंकों का नंबर लिखें, तभी ऑर्डर होगा।" else "A correct mobile number is required to order — enter your 10-digit number above to place the order.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
         }
-        Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && !belowMinimum && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+        Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp)) {
             if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
             else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
         }
