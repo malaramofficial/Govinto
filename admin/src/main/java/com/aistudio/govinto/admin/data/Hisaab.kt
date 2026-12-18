@@ -10,23 +10,26 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * GoVinto profit model — decided 2026-12-10 ("profit, no loss").
+ * GoVinto profit model — rate list Rohit 2026-12-18 (ghata na ho).
  * ALL money constants live here so Rohit can adjust them in ONE place;
  * the हिसाब-किताब screen shows this basis to the owner.
  *
  * Per DELIVERED order:
  *   company profit = vendor commission + customer delivery fee − rider pay
- *   vendor commission by category (Rohit 2026-12-17, launch me aadha):
+ *   vendor commission by category, POORI dar (launch aadha hata diya):
  *   Kirana 7%, Sabzi 8%, General Store 8%, Dawakhana 10%, Bakery 10%,
  *   Electronics 8%, Anya 8% of subtotalPaise
+ *   customer delivery fee (customer app DeliveryPolicy): 0-3 km ₹30,
+ *   3-5 km ₹40, 5-8 km ₹60; ₹99 se chhota order +₹10; ₹499+ aadhi;
+ *   ₹699+ 5 km ke andar muft, 5-8 km ₹30. Minimum order nahi hai.
  *   rider pay = ₹25 base (covers first 3 km) + ₹8 per km beyond 3 km
- * Sanity (AOV ₹300): 2 km ≈ +₹25, 4 km ≈ +₹27, 5 km ≈ +₹19, 8 km ≈ +₹10.
+ * Sanity (₹300 kirana, 2 km): commission ₹21 + fee ₹30 − rider ₹25 = +₹26.
  */
 object ProfitModel {
-    /** Launch offer: commission aadha. Launch ke baad false karen. */
-    const val COMMISSION_LAUNCH_HALF: Boolean = true
+    /** Launch aadha commission hata diya (Rohit 2026-12-18) — poori dar. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = false
 
-    /** Category ke hisaab se commission percent (launch me aadha). */
+    /** Category ke hisaab se commission percent (poori dar). */
     fun commissionPercent(category: String?): Double {
         val base = when (category?.trim()?.lowercase()) {
             "grocery", "kirana" -> 7.0
@@ -40,7 +43,7 @@ object ProfitModel {
         return if (COMMISSION_LAUNCH_HALF) base / 2 else base
     }
 
-    /** Dar dikhane ke liye saaf text, jaise "3.5%" ya "7%". */
+    /** Dar dikhane ke liye saaf text, jaise "7%" ya "10%". */
     fun commissionPercentLabel(category: String?): String {
         val pct = commissionPercent(category)
         return if (pct % 1.0 == 0.0) "${pct.toLong()}%" else "$pct%"
