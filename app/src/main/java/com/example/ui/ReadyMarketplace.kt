@@ -43,13 +43,22 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -1519,41 +1528,459 @@ private fun displayTitle(item: Listing, hi: Boolean) = if (hi && item.titleHi.is
 }
 @Composable private fun EmptyChat(hi: Boolean) { Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Icon(Icons.Default.ChatBubbleOutline, null, Modifier.size(56.dp), tint = Slate600); Text(if (hi) "अभी कोई चैट नहीं" else "No chats yet", fontWeight = FontWeight.Bold) } }
 
+// ---- Profile page ke rang: halka background, safed card, brand neela,
+// hara = poori profile, laal = logout. Khula text kahin nahi — har
+// jaankari card me, har kaam button/row ke saath.
+private val ProfileBg = Color(0xFFF6F8FC)
+private val ProfileBorder = Color(0xFFE2E8F0)
+private val ProfileMuted = Color(0xFF64748B)
+private val ProfileGreen = Color(0xFF15803D)
+private val ProfileGreenBg = Color(0xFFDCFCE7)
+private val ProfileAmber = Color(0xFFB45309)
+private val ProfileAmberBg = Color(0xFFFEF3C7)
+private val ProfileRed = Color(0xFFDC2626)
+private val ProfileRedBg = Color(0xFFFEF2F2)
+private val ProfileBlueBg = Color(0xFFEFF6FF)
+
 @Composable private fun ReadyProfile(vm: ReadyMarketplaceViewModel, session: com.example.data.UserSession, hi: Boolean) {
     val orders by vm.myOrders.collectAsState()
     val syncError by vm.syncError.collectAsState()
+    val profile by vm.customerProfile.collectAsState()
+    var editing by remember(session.uid) { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val appVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: ""
+    }
     if (!session.isLoggedIn) {
-        Column(Modifier.fillMaxSize().padding(24.dp).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(Icons.Default.Person, null, Modifier.size(54.dp), tint = Slate600)
-            Spacer(Modifier.height(10.dp))
-            Text(if (hi) "आप लॉगिन नहीं हैं" else "You are not logged in", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(if (hi) "दुकानें और सामान बिना लॉगिन देख सकते हैं। ऑर्डर करने के लिए Google से लॉगिन करें।" else "Browse shops and items without logging in. Log in with Google to place an order.", color = Slate600, fontSize = 13.sp)
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { vm.requestLogin() }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(if (hi) "Google से लॉगिन करें" else "Log in with Google", fontWeight = FontWeight.Bold) }
+        Column(Modifier.fillMaxSize().background(ProfileBg).padding(20.dp).statusBarsPadding(), verticalArrangement = Arrangement.Center) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = TrueWhite),
+                border = BorderStroke(1.dp, ProfileBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier.size(72.dp).clip(CircleShape).background(ProfileBlueBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Person, null, Modifier.size(38.dp), tint = TrustBlue700)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(if (hi) "आप लॉगिन नहीं हैं" else "You are not logged in", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Slate900)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (hi) "दुकानें और सामान बिना लॉगिन देख सकते हैं। ऑर्डर करने के लिए Google से लॉगिन करें।"
+                        else "Browse shops and items without logging in. Log in with Google to place an order.",
+                        color = ProfileMuted, fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = { vm.requestLogin() },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text(if (hi) "Google से लॉगिन करें" else "Log in with Google", fontWeight = FontWeight.Bold) }
+                }
+            }
         }
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) { if (session.photoUrl.isNotBlank()) AsyncImage(model = session.photoUrl, contentDescription = "Profile photo", modifier = Modifier.size(64.dp).clip(CircleShape), contentScale = ContentScale.Crop) else Box(Modifier.size(64.dp).clip(CircleShape).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(session.displayName.take(1).uppercase(), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TrustBlue700) }; Spacer(Modifier.width(14.dp)); Column { Text(session.displayName, fontSize = 21.sp, fontWeight = FontWeight.Bold); if (session.email.isNotBlank()) Text(session.email, color = Slate600, fontSize = 12.sp) } }
+    Column(
+        Modifier.fillMaxSize().background(ProfileBg).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).statusBarsPadding()
+    ) {
+        Spacer(Modifier.height(14.dp))
+        Text(if (hi) "मेरा अकाउंट" else "My account", fontSize = 23.sp, fontWeight = FontWeight.Black, color = Slate900)
+        Spacer(Modifier.height(14.dp))
+
+        // Upar wala bada card: photo, naam, mobile, email, edit button.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = TrueWhite),
+            border = BorderStroke(1.dp, ProfileBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        if (session.photoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = session.photoUrl, contentDescription = "Profile photo",
+                                modifier = Modifier.size(72.dp).clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(
+                                Modifier.size(72.dp).clip(CircleShape).background(TrustBlue100),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    session.displayName.take(1).uppercase(),
+                                    fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TrustBlue700
+                                )
+                            }
+                        }
+                        if (profile.isComplete) {
+                            Box(
+                                Modifier.size(24.dp).clip(CircleShape).background(TrustBlue700)
+                                    .align(Alignment.BottomEnd),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(15.dp), tint = TrueWhite)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            profile.name.ifBlank { session.displayName },
+                            fontSize = 20.sp, fontWeight = FontWeight.Black, color = Slate900,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        if (profile.phone.isNotBlank()) {
+                            Spacer(Modifier.height(3.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Phone, null, Modifier.size(14.dp), tint = ProfileMuted)
+                                Spacer(Modifier.width(5.dp))
+                                Text(profile.phone, color = ProfileMuted, fontSize = 13.sp)
+                            }
+                        }
+                        if (session.email.isNotBlank()) {
+                            Spacer(Modifier.height(3.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Email, null, Modifier.size(14.dp), tint = ProfileMuted)
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    session.email, color = ProfileMuted, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { vm.clearProfileMessage(); editing = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ProfileBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Edit, null, Modifier.size(15.dp), tint = Slate900)
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (hi) "एडिट" else "Edit", color = Slate900, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (profile.isComplete) ProfileGreenBg else ProfileAmberBg
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (profile.isComplete) Icons.Default.CheckCircle else Icons.Default.Info,
+                            null, Modifier.size(15.dp),
+                            tint = if (profile.isComplete) ProfileGreen else ProfileAmber
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (profile.isComplete)
+                                if (hi) "प्रोफ़ाइल पूरी है" else "Profile complete"
+                            else
+                                if (hi) "प्रोफ़ाइल अधूरी है — मोबाइल नंबर ज़रूरी है" else "Profile incomplete — mobile number required",
+                            color = if (profile.isComplete) ProfileGreen else ProfileAmber,
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // Teen chhote card: kul order, sahja pata, madad.
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ProfileMiniCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.ShoppingBag,
+                value = "${orders.size}",
+                label = if (hi) "कुल ऑर्डर" else "Total orders",
+                link = if (hi) "सभी देखें" else "View all",
+                onClick = { vm.setScreen("orders") }
+            )
+            ProfileMiniCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.LocationOn,
+                value = if (profile.address.isNotBlank()) (if (hi) "घर" else "Home") else (if (hi) "पता" else "Address"),
+                label = profile.address.ifBlank { if (hi) "पता सहेजें" else "Save address" },
+                link = if (profile.address.isNotBlank()) (if (hi) "1 पता" else "1 address") else (if (hi) "जोड़ें" else "Add"),
+                onClick = { vm.clearProfileMessage(); editing = true }
+            )
+            ProfileMiniCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.HelpOutline,
+                value = if (hi) "मदद" else "Help",
+                label = if (hi) "टीम से संपर्क" else "Contact team",
+                link = if (hi) "मदद" else "Help",
+                onClick = { dialog = "help" }
+            )
+        }
+
+        if (syncError.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = ProfileRedBg),
+                border = BorderStroke(1.dp, ProfileBorder)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = ProfileRed)
+                    Spacer(Modifier.width(8.dp))
+                    Text(syncError, color = ProfileRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         Spacer(Modifier.height(20.dp))
+
         // Saved profile: save ke baad form minimize — sirf saaf summary
         // card aur "Badlen" button. Badalne par hi form khulta hai, taaki
         // page bikhra hua na lage, ek ke baad ek feed jaisa saaf kram rahe.
-        SavedProfileSection(vm, session, hi)
-        Spacer(Modifier.height(24.dp))
-        Text(if (hi) "मेरे ऑर्डर" else "My orders", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(if (orders.isEmpty()) if (hi) "आपने अभी कोई ऑर्डर नहीं किया है।" else "You have no orders yet." else if (hi) "कुल ${orders.size} ऑर्डर" else "${orders.size} orders in total", color = Slate600)
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = { vm.setScreen("orders") }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.ShoppingBag, null); Spacer(Modifier.width(6.dp)); Text(if (hi) "ऑर्डर देखें" else "View orders") }
-        if (syncError.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(syncError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.height(18.dp))
-        OutlinedButton(onClick = { vm.chooseLanguage(if (hi) "en" else "hi") }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (hi) "Switch to English" else "हिंदी में देखें", fontWeight = FontWeight.Bold)
+        SavedProfileSection(vm, session, hi, editing) { editing = it }
+        Spacer(Modifier.height(22.dp))
+
+        ProfileSectionTitle(if (hi) "ऑर्डर और जानकारी" else "Orders and details")
+        ProfileMenuCard {
+            ProfileMenuRow(
+                icon = Icons.Default.ShoppingBag,
+                title = if (hi) "मेरे ऑर्डर" else "My orders",
+                subtitle = if (orders.isEmpty())
+                    if (hi) "अभी कोई ऑर्डर नहीं है" else "No orders yet"
+                else
+                    if (hi) "${orders.size} ऑर्डर की हिस्ट्री और ट्रैकिंग" else "${orders.size} orders — history and tracking",
+                onClick = { vm.setScreen("orders") }
+            )
+            HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 56.dp))
+            ProfileMenuRow(
+                icon = Icons.Default.Person,
+                title = if (hi) "प्रोफ़ाइल विवरण" else "Profile details",
+                subtitle = if (hi) "नाम, नंबर, ईमेल बदलें" else "Change name, number, email",
+                onClick = { vm.clearProfileMessage(); editing = true }
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = { vm.signOut() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(6.dp)); Text(if (hi) "लॉग आउट" else "Sign out") }
+        Spacer(Modifier.height(20.dp))
+
+        ProfileSectionTitle(if (hi) "पते और सेटिंग्स" else "Address and settings")
+        ProfileMenuCard {
+            ProfileMenuRow(
+                icon = Icons.Default.LocationOn,
+                title = if (hi) "सहेजा गया पता" else "Saved address",
+                subtitle = profile.address.ifBlank { if (hi) "पता जोड़ें — हर ऑर्डर पर भरा मिलेगा" else "Add address — pre-filled on every order" },
+                onClick = { vm.clearProfileMessage(); editing = true }
+            )
+            HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 56.dp))
+            ProfileMenuRow(
+                icon = Icons.Default.Language,
+                title = if (hi) "ऐप की भाषा (Language)" else "App language",
+                subtitle = if (hi) "हिंदी (Hindi) • English — बदलने के लिए दबाएँ" else "English • हिंदी (Hindi) — tap to change",
+                onClick = { vm.chooseLanguage(if (hi) "en" else "hi") }
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+
+        ProfileSectionTitle(if (hi) "मदद और कानूनी" else "Help and legal")
+        ProfileMenuCard {
+            ProfileMenuRow(
+                icon = Icons.Default.HelpOutline,
+                title = if (hi) "सहायता केंद्र / हेल्प" else "Help centre",
+                subtitle = if (hi) "ऑर्डर या डिलीवरी की समस्या" else "Order or delivery problem",
+                onClick = { dialog = "help" }
+            )
+            HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 56.dp))
+            ProfileMenuRow(
+                icon = Icons.Default.Description,
+                title = if (hi) "नियम और गोपनीयता" else "Rules and privacy",
+                subtitle = if (hi) "नियम, शर्तें और प्राइवेसी पॉलिसी" else "Rules, terms and privacy policy",
+                onClick = { dialog = "rules" }
+            )
+            HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 56.dp))
+            ProfileMenuRow(
+                icon = Icons.Default.Info,
+                title = if (hi) "ऐप के बारे में" else "About the app",
+                subtitle = if (appVersion.isNotBlank())
+                    if (hi) "वर्ज़न $appVersion" else "Version $appVersion"
+                else
+                    "GoVinto — Local Shopping",
+                onClick = { dialog = "about" }
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+
+        // Logout: laal button card me.
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { vm.signOut() },
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = TrueWhite),
+            border = BorderStroke(1.dp, ProfileBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Logout, null, Modifier.size(20.dp), tint = ProfileRed)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (hi) "लॉग आउट करें" else "Sign out",
+                    color = ProfileRed, fontWeight = FontWeight.Bold, fontSize = 16.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
     }
+
+    when (dialog) {
+        "help" -> ProfileInfoDialog(
+            title = if (hi) "सहायता केंद्र" else "Help centre",
+            body = if (hi)
+                "ऑर्डर की जानकारी और स्थिति \"ऑर्डर\" tab में मिलेगी।\n\nसामान पहुँचने पर डिलीवरी OTP rider को बताएँ, तभी ऑर्डर पूरा होगा।\n\nकोई समस्या हो तो GoVinto team से संपर्क करें:\nmalaramofficial@gmail.com"
+            else
+                "Your order details and status are in the Orders tab.\n\nWhen your items arrive, tell the delivery OTP to the rider to complete the order.\n\nFor any problem, contact the GoVinto team:\nmalaramofficial@gmail.com",
+            hi = hi
+        ) { dialog = null }
+        "rules" -> ProfileInfoDialog(
+            title = if (hi) "नियम और गोपनीयता" else "Rules and privacy",
+            body = if (hi)
+                "• भुगतान सिर्फ़ Cash on Delivery (नकद) है।\n" +
+                "• डिलीवरी शुल्क: 0–3 km ₹30, 3–5 km ₹40, 5–8 km ₹60।\n" +
+                "• ₹99 से छोटे ऑर्डर पर ₹10 छोटा-ऑर्डर शुल्क अलग से लगेगा। Minimum ऑर्डर नहीं है।\n" +
+                "• ₹499+ के ऑर्डर पर डिलीवरी आधी, ₹699+ पर 5 km के अंदर मुफ़्त।\n" +
+                "• ऑर्डर दुकान से 8 km के दायरे में ही होगा।\n" +
+                "• डिलीवरी 24 घंटे / अगले दिन तक होती है। Rider के सामान उठाने के बाद 30 मिनट का समय दिखता है।\n" +
+                "• ऑर्डर के लिए आपकी current location और सही मोबाइल नंबर ज़रूरी है।\n\n" +
+                "गोपनीयता: आपका नाम, मोबाइल, पता और location सिर्फ़ ऑर्डर और डिलीवरी के लिए इस्तेमाल होता है। डिलीवरी के लिए यही जानकारी rider को मिलती है।"
+            else
+                "• Payment is Cash on Delivery only.\n" +
+                "• Delivery fee: 0–3 km ₹30, 3–5 km ₹40, 5–8 km ₹60.\n" +
+                "• Orders below ₹99 carry a ₹10 small-order fee. There is no minimum order.\n" +
+                "• Delivery is half on orders of ₹499+, free within 5 km on ₹699+.\n" +
+                "• Orders are accepted within 8 km of the shop.\n" +
+                "• Delivery takes up to 24 hours / next day. A 30-minute timer shows after the rider picks up your order.\n" +
+                "• Your current location and a correct mobile number are required to order.\n\n" +
+                "Privacy: your name, mobile, address and location are used only for your order and delivery. The rider receives these details for delivery.",
+            hi = hi
+        ) { dialog = null }
+        "about" -> ProfileInfoDialog(
+            title = if (hi) "ऐप के बारे में" else "About the app",
+            body = "GoVinto — Local Shopping" +
+                (if (appVersion.isNotBlank()) "\n" + (if (hi) "वर्ज़न $appVersion" else "Version $appVersion") else "") +
+                "\n\n" + (if (hi)
+                    "अपनी गली-मोहल्ले की दुकान से ऑर्डर करें, घर पर डिलीवरी, Cash on Delivery।"
+                else
+                    "Order from your neighbourhood shop, home delivery, Cash on Delivery."),
+            hi = hi
+        ) { dialog = null }
+    }
+}
+
+@Composable
+private fun ProfileMiniCard(
+    modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    link: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = TrueWhite),
+        border = BorderStroke(1.dp, ProfileBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Icon(icon, null, Modifier.size(22.dp), tint = Slate900)
+            Spacer(Modifier.height(8.dp))
+            Text(value, fontSize = 19.sp, fontWeight = FontWeight.Black, color = Slate900, maxLines = 1)
+            Text(label, color = ProfileMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(link, color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Icon(Icons.Default.KeyboardArrowRight, null, Modifier.size(15.dp), tint = TrustBlue700)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileSectionTitle(text: String) {
+    Text(text, fontSize = 17.sp, fontWeight = FontWeight.Black, color = Slate900)
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+private fun ProfileMenuCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = TrueWhite),
+        border = BorderStroke(1.dp, ProfileBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column { content() }
+    }
+}
+
+@Composable
+private fun ProfileMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(24.dp), tint = Slate900)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = ProfileMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Default.KeyboardArrowRight, null, Modifier.size(22.dp), tint = ProfileMuted)
+    }
+}
+
+@Composable
+private fun ProfileInfoDialog(title: String, body: String, hi: Boolean, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = TrueWhite,
+        title = { Text(title, fontWeight = FontWeight.Black, color = Slate900) },
+        text = {
+            Text(
+                body, color = Slate900, fontSize = 14.sp,
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+                Text(if (hi) "ठीक है" else "OK", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 /**
@@ -1568,13 +1995,14 @@ private fun displayTitle(item: Listing, hi: Boolean) = if (hi && item.titleHi.is
 private fun SavedProfileSection(
     vm: ReadyMarketplaceViewModel,
     session: com.example.data.UserSession,
-    hi: Boolean
+    hi: Boolean,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit
 ) {
     val profile by vm.customerProfile.collectAsState()
     val message by vm.profileMessage.collectAsState()
     val deliveryLocation by vm.deliveryLocation.collectAsState()
     // Form tabhi khula jab profile adhuri ho ya customer "Badlen" dabaye.
-    var editing by remember(session.uid) { mutableStateOf(false) }
     val showForm = editing || !profile.isComplete
     var name by remember(profile.name, session.uid) {
         mutableStateOf(profile.name.ifBlank { session.displayName })
@@ -1582,136 +2010,204 @@ private fun SavedProfileSection(
     var phone by remember(profile.phone, session.uid) { mutableStateOf(profile.phone) }
     var address by remember(profile.address, session.uid) { mutableStateOf(profile.address) }
 
-    Text(
-        if (hi) "मेरी जानकारी" else "My details",
-        fontSize = 18.sp, fontWeight = FontWeight.Bold
-    )
-    Spacer(Modifier.height(4.dp))
-    Text(
-        if (hi) "एक बार save कर लें — फिर हर ऑर्डर पर नाम, मोबाइल और पता भरा हुआ मिलेगा, बार-बार नहीं माँगा जाएगा।"
-        else "Save once — name, mobile and address will be filled in on every order, never asked again.",
-        color = Slate600, fontSize = 12.sp
-    )
-    Spacer(Modifier.height(12.dp))
+    ProfileSectionTitle(if (hi) "मेरी जानकारी" else "My details")
 
     if (!showForm) {
         // Summary card: save ke baad sirf ye dikhta hai.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = TrueWhite),
-            border = BorderStroke(1.dp, Slate100)
+            border = BorderStroke(1.dp, ProfileBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = TrustBlue700)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (hi) "Profile save है" else "Profile saved",
-                        fontWeight = FontWeight.Black, color = TrustBlue700
-                    )
+                    Box(
+                        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(ProfileGreenBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Check, null, Modifier.size(19.dp), tint = ProfileGreen)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            if (hi) "Profile save है" else "Profile saved",
+                            fontWeight = FontWeight.Black, color = Slate900, fontSize = 16.sp
+                        )
+                        Text(
+                            if (hi) "हर ऑर्डर पर यही जानकारी भरी मिलेगी" else "This comes pre-filled on every order",
+                            color = ProfileMuted, fontSize = 12.sp
+                        )
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(profile.name, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(2.dp))
-                Text("📱 ${profile.phone}", color = Slate600, fontSize = 13.sp)
-                Spacer(Modifier.height(2.dp))
-                Text("🏠 ${profile.address}", color = Slate600, fontSize = 13.sp)
-                Spacer(Modifier.height(2.dp))
-                Text(
+                Spacer(Modifier.height(14.dp))
+                ProfileSummaryRow(Icons.Default.Person, profile.name)
+                HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 38.dp, top = 10.dp, bottom = 10.dp))
+                ProfileSummaryRow(Icons.Default.Phone, profile.phone)
+                HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 38.dp, top = 10.dp, bottom = 10.dp))
+                ProfileSummaryRow(Icons.Default.Home, profile.address)
+                HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(start = 38.dp, top = 10.dp, bottom = 10.dp))
+                ProfileSummaryRow(
+                    Icons.Default.LocationOn,
                     if (deliveryLocation != null)
-                        if (hi) "📍 Location set है — ऑर्डर पर यही जाएगी" else "📍 Location set — it goes with your order"
+                        if (hi) "Location set है — ऑर्डर पर यही जाएगी" else "Location set — it goes with your order"
                     else
-                        if (hi) "📍 Location अभी set नहीं है" else "📍 Location not set yet",
-                    color = Slate600, fontSize = 13.sp
+                        if (hi) "Location अभी set नहीं है" else "Location not set yet"
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
                 OutlinedButton(
-                    onClick = { vm.clearProfileMessage(); editing = true },
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = { vm.clearProfileMessage(); onEditingChange(true) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, TrustBlue700)
                 ) {
-                    Text(if (hi) "बदलें" else "Edit", fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Edit, null, Modifier.size(17.dp), tint = TrustBlue700)
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (hi) "बदलें" else "Edit", fontWeight = FontWeight.Bold, color = TrustBlue700)
                 }
             }
         }
     } else {
         // Form: adhuri profile par khula, ya "Badlen" dabane par.
-        if (!profile.isComplete) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-            ) {
-                Text(
-                    if (hi) "Profile अधूरी है — मोबाइल नंबर ज़रूरी है। बिना मोबाइल नंबर profile पूरी नहीं होगी।"
-                    else "Profile incomplete — mobile number is required. Without it the profile cannot be completed.",
-                    modifier = Modifier.padding(14.dp),
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        OutlinedTextField(
-            value = name, onValueChange = { name = it },
+        Card(
             modifier = Modifier.fillMaxWidth(),
-            label = { Text(if (hi) "आपका नाम" else "Your name") },
-            singleLine = true
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(12) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(if (hi) "मोबाइल नंबर (10 अंक) *" else "Mobile number (10 digits) *") },
-            supportingText = {
-                Text(
-                    if (hi) "ज़रूरी है — rider इसी नंबर पर संपर्क करेगा"
-                    else "Required — the rider will contact you on this number"
-                )
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            singleLine = true
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = address, onValueChange = { address = it },
-            modifier = Modifier.fillMaxWidth().height(110.dp),
-            label = { Text(if (hi) "पूरा पता" else "Full delivery address") },
-            maxLines = 4
-        )
-        Spacer(Modifier.height(6.dp))
-        // Location ek baar set ho to yaad rehti hai; yahan se badal bhi sakte hain.
-        LocationCaptureButton(vm, hi)
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = {
-                // Save safal ho to form minimize — summary card wapas.
-                if (vm.saveProfile(name, phone, address)) editing = false
-            },
-            modifier = Modifier.fillMaxWidth().height(50.dp)
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = TrueWhite),
+            border = BorderStroke(1.dp, ProfileBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
-            Text(if (hi) "Profile save करें" else "Save profile", fontWeight = FontWeight.Bold)
-        }
-        if (profile.isComplete) {
-            Spacer(Modifier.height(8.dp))
-            TextButton(
-                onClick = {
-                    // Bina save kiye wapas summary par; likha hua purana hi rahe.
-                    name = profile.name; phone = profile.phone; address = profile.address
-                    vm.clearProfileMessage(); editing = false
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (hi) "रद्द करें" else "Cancel", fontWeight = FontWeight.Bold)
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    if (hi) "एक बार save कर लें — फिर हर ऑर्डर पर नाम, मोबाइल और पता भरा हुआ मिलेगा, बार-बार नहीं माँगा जाएगा।"
+                    else "Save once — name, mobile and address will be filled in on every order, never asked again.",
+                    color = ProfileMuted, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(14.dp))
+                if (!profile.isComplete) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = ProfileAmberBg),
+                        border = BorderStroke(1.dp, ProfileBorder)
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Info, null, Modifier.size(19.dp), tint = ProfileAmber)
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                if (hi) "Profile अधूरी है — मोबाइल नंबर ज़रूरी है। बिना मोबाइल नंबर profile पूरी नहीं होगी।"
+                                else "Profile incomplete — mobile number is required. Without it the profile cannot be completed.",
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hi) "आपका नाम" else "Your name") },
+                    leadingIcon = { Icon(Icons.Default.Person, null, tint = ProfileMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(12) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hi) "मोबाइल नंबर (10 अंक) *" else "Mobile number (10 digits) *") },
+                    leadingIcon = { Icon(Icons.Default.Phone, null, tint = ProfileMuted) },
+                    supportingText = {
+                        Text(
+                            if (hi) "ज़रूरी है — rider इसी नंबर पर संपर्क करेगा"
+                            else "Required — the rider will contact you on this number"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = address, onValueChange = { address = it },
+                    modifier = Modifier.fillMaxWidth().height(110.dp),
+                    label = { Text(if (hi) "पूरा पता" else "Full delivery address") },
+                    leadingIcon = { Icon(Icons.Default.Home, null, tint = ProfileMuted) },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                // Location ek baar set ho to yaad rehti hai; yahan se badal bhi sakte hain.
+                LocationCaptureButton(vm, hi)
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        // Save safal ho to form minimize — summary card wapas.
+                        if (vm.saveProfile(name, phone, address)) onEditingChange(false)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Check, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (hi) "Profile save करें" else "Save profile", fontWeight = FontWeight.Bold)
+                }
+                if (profile.isComplete) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = {
+                            // Bina save kiye wapas summary par; likha hua purana hi rahe.
+                            name = profile.name; phone = profile.phone; address = profile.address
+                            vm.clearProfileMessage(); onEditingChange(false)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (hi) "रद्द करें" else "Cancel", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }
     if (message.isNotBlank()) {
-        Spacer(Modifier.height(8.dp))
-        Text(
-            message,
-            color = if (profile.isComplete && !showForm) TrustBlue700 else MaterialTheme.colorScheme.error,
-            fontSize = 12.sp, fontWeight = FontWeight.Bold
-        )
+        val ok = profile.isComplete && !showForm
+        Spacer(Modifier.height(12.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = if (ok) ProfileGreenBg else ProfileRedBg),
+            border = BorderStroke(1.dp, ProfileBorder)
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (ok) Icons.Default.CheckCircle else Icons.Default.Info,
+                    null, Modifier.size(18.dp),
+                    tint = if (ok) ProfileGreen else ProfileRed
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    message,
+                    color = if (ok) ProfileGreen else ProfileRed,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileSummaryRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(ProfileBlueBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(16.dp), tint = TrustBlue700)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = Slate900, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
