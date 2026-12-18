@@ -13,44 +13,64 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Round-3 tests: delivery slabs/minimums/free-delivery boundaries, the
- * 8 km radius cap, cart qty cap (20, matching firestore.rules) and Indian
- * mobile validation.
+ * Delivery rate list (Rohit 2026-12-18): slabs 30/40/60, chhota order
+ * +Rs 10, minimum nahi, Rs 499+ aadhi, Rs 699+ 5 km andar muft.
+ * Saath me 8 km radius cap, cart qty cap aur mobile validation.
  */
 class Round3CustomerTest {
 
-    // ---- Delivery fee slabs: 0-3 km Rs20, 3-5 km Rs30, 5-8 km Rs45 ----
+    // ---- Delivery slabs: 0-3 km Rs30, 3-5 km Rs40, 5-8 km Rs60 ----
 
     @Test
     fun feeSlabBoundaries() {
-        val subtotal = 20_000L // Rs 200, below free-delivery threshold
-        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 0.0))
-        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 3.0))
-        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 3.01))
-        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 5.0))
-        assertEquals(4_500L, DeliveryPolicy.deliveryFeePaise(subtotal, 5.01))
-        assertEquals(4_500L, DeliveryPolicy.deliveryFeePaise(subtotal, 8.0))
+        val subtotal = 20_000L // Rs 200
+        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 0.0))
+        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 3.0))
+        assertEquals(4_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 3.01))
+        assertEquals(4_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 5.0))
+        assertEquals(6_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 5.01))
+        assertEquals(6_000L, DeliveryPolicy.deliveryFeePaise(subtotal, 8.0))
     }
 
     @Test
-    fun freeDeliveryBoundaries() {
-        // >= Rs 499 within 5 km: free. 5-8 km: flat Rs 20. Below Rs 499: slab fee.
-        assertEquals(0L, DeliveryPolicy.deliveryFeePaise(49_900L, 5.0))
-        assertEquals(0L, DeliveryPolicy.deliveryFeePaise(49_900L, 2.0))
-        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(49_900L, 5.01))
-        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(60_000L, 8.0))
-        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(49_899L, 4.0))
-        assertEquals(4_500L, DeliveryPolicy.deliveryFeePaise(49_899L, 6.0))
+    fun smallOrderCharge() {
+        // Rs 99 se chhota: +Rs 10. Rs 20 ka order bhi hoga (minimum nahi).
+        assertEquals(1_000L, DeliveryPolicy.smallOrderFeePaise(2_000L))
+        assertEquals(1_000L, DeliveryPolicy.smallOrderFeePaise(9_899L))
+        assertEquals(0L, DeliveryPolicy.smallOrderFeePaise(9_900L))
+        assertEquals(0L, DeliveryPolicy.smallOrderFeePaise(0L))
+        assertEquals(4_000L, DeliveryPolicy.deliveryFeePaise(2_000L, 2.0)) // 30+10
+        assertEquals(7_000L, DeliveryPolicy.deliveryFeePaise(2_000L, 7.0)) // 60+10
     }
 
     @Test
-    fun minimumOrderBoundaries() {
-        assertEquals(9_900L, DeliveryPolicy.minimumOrderPaise(0.0))
-        assertEquals(9_900L, DeliveryPolicy.minimumOrderPaise(3.0))
-        assertEquals(14_900L, DeliveryPolicy.minimumOrderPaise(3.01))
-        assertEquals(14_900L, DeliveryPolicy.minimumOrderPaise(5.0))
-        assertEquals(19_900L, DeliveryPolicy.minimumOrderPaise(5.01))
-        assertEquals(19_900L, DeliveryPolicy.minimumOrderPaise(8.0))
+    fun halfAndFreeDeliveryBoundaries() {
+        // Rs 499+: aadhi (15/20/30). Rs 699+: 5 km andar muft, 5-8 km Rs 30.
+        assertEquals(1_500L, DeliveryPolicy.deliveryFeePaise(49_900L, 2.0))
+        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(49_900L, 4.0))
+        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(49_900L, 7.0))
+        assertEquals(4_000L, DeliveryPolicy.deliveryFeePaise(49_899L, 4.0))
+        assertEquals(0L, DeliveryPolicy.deliveryFeePaise(69_900L, 5.0))
+        assertEquals(0L, DeliveryPolicy.deliveryFeePaise(69_900L, 2.0))
+        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(69_900L, 5.01))
+        assertEquals(3_000L, DeliveryPolicy.deliveryFeePaise(100_000L, 8.0))
+        assertEquals(2_000L, DeliveryPolicy.deliveryFeePaise(69_899L, 4.0))
+    }
+
+    @Test
+    fun noMinimumOrder() {
+        assertEquals(0L, DeliveryPolicy.minimumOrderPaise(0.0))
+        assertEquals(0L, DeliveryPolicy.minimumOrderPaise(8.0))
+        assertEquals(0L, DeliveryPolicy.minimumOrderPaise(null))
+    }
+
+    @Test
+    fun commissionFullRateNoLaunchHalf() {
+        assertEquals(7.0, DeliveryPolicy.vendorCommissionPercent("Grocery"), 0.0)
+        assertEquals(8.0, DeliveryPolicy.vendorCommissionPercent("Vegetables"), 0.0)
+        assertEquals(10.0, DeliveryPolicy.vendorCommissionPercent("Pharmacy"), 0.0)
+        assertEquals(10.0, DeliveryPolicy.vendorCommissionPercent("Bakery"), 0.0)
+        assertEquals(8.0, DeliveryPolicy.vendorCommissionPercent("Electronics"), 0.0)
     }
 
     @Test
