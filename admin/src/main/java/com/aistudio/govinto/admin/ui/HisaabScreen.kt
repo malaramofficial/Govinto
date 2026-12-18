@@ -49,8 +49,8 @@ import com.aistudio.govinto.admin.ui.theme.SwooshOrange
 
 /**
  * हिसाब-किताब — live company accounts. Only DELIVERED orders count.
- * Profit basis (ProfitModel): category-wise vendor commission (launch aadha) + customer delivery
- * fee − rider pay (₹25 base up to 3 km, +₹8/km beyond).
+ * Profit basis (ProfitModel): category-wise vendor commission (poori dar) + customer delivery
+ * fee (30/40/60, chhota order +10, 499+ aadhi, 699+ muft) − rider pay (₹25 + ₹8/km).
  */
 @Composable
 fun HisaabScreen(
@@ -267,7 +267,8 @@ fun HisaabScreen(
             // Basis note
             DetailCard(title = "हिसाब का आधार", icon = Icons.Filled.Info) {
             Text(
-                "हिसाब का आधार: कमीशन category के हिसाब से (किराना 7%, सब्ज़ी/जनरल/इलेक्ट्रॉनिक्स/अन्य 8%, दवाखाना/बेकरी 10%, launch में आधा), " +
+                "हिसाब का आधार: कमीशन category के हिसाब से पूरी दर (किराना 7%, सब्ज़ी/जनरल/इलेक्ट्रॉनिक्स/अन्य 8%, दवाखाना/बेकरी 10%)। " +
+                    "Delivery charge customer से: 0–3 km ₹30, 3–5 km ₹40, 5–8 km ₹60, ₹99 से छोटा order +₹10, ₹499+ पर आधी, ₹699+ पर 5 km के अंदर मुफ़्त। " +
                     "राइडर को ₹25 (${ProfitModel.RIDER_BASE_COVERS_KM.toInt()} km तक) + " +
                     "₹8/अतिरिक्त km। फायदा = कमीशन + डिलीवरी फीस − राइडर की कमाई। " +
                     "कैंसल ऑर्डर नहीं गिने जाते।",
