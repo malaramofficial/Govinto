@@ -131,12 +131,12 @@ object ShopLogic {
         else -> "Other"
     }
 
-    /** Launch offer: commission aadha. Launch ke baad false karen. */
-    const val COMMISSION_LAUNCH_HALF: Boolean = true
+    /** Launch aadha commission hata diya (Rohit 2026-12-18) — poori dar. */
+    const val COMMISSION_LAUNCH_HALF: Boolean = false
 
-    /** Category ke hisaab se commission percent (Rohit 2026-12-17,
-     *  launch me aadha): Kirana 7, Sabzi 8, General Store 8,
-     *  Dawakhana 10, Bakery 10, Electronics 8, Anya 8. */
+    /** Category ke hisaab se commission percent, poori dar:
+     *  Kirana 7, Sabzi 8, General Store 8, Dawakhana 10, Bakery 10,
+     *  Electronics 8, Anya 8. */
     fun commissionPercent(category: String): Double {
         val base = when (canonicalCategory(category)) {
             "Grocery" -> 7.0
@@ -150,7 +150,7 @@ object ShopLogic {
         return if (COMMISSION_LAUNCH_HALF) base / 2 else base
     }
 
-    /** Dar dikhane ke liye saaf text, jaise "3.5%" ya "7%". */
+    /** Dar dikhane ke liye saaf text, jaise "7%" ya "10%". */
     fun commissionPercentLabel(category: String): String {
         val pct = commissionPercent(category)
         return if (pct % 1.0 == 0.0) "${pct.toLong()}%" else "$pct%"

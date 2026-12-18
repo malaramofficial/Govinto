@@ -616,7 +616,7 @@ private fun ShopProfileView(
                         if (ShopLogic.COMMISSION_LAUNCH_HALF)
                             "Launch offer: असली दर ${ShopLogic.commissionBasePercentLabel(shop.category)} की जगह अभी आधी। हर order की बिक्री पर यही कटेगा, बाकी आपका।"
                         else
-                            "हर order की बिक्री पर यही कटेगा, बाकी आपका।",
+                            "हर order की बिक्री पर यही दर कटेगी, बाकी आपका। Delivery charge customer देता है, उससे आपका कोई लेना-देना नहीं।",
                         style = MaterialTheme.typography.bodySmall,
                         color = DarkNavy
                     )
