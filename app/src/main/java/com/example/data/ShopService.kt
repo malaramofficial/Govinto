@@ -280,6 +280,7 @@ class ShopService {
                 // Round-3 talmel: rider pool query + poller freshness + rider map pin.
                 "riderId" to "",
                 "riderName" to "",
+                "riderPhone" to "",
                 "createdAt" to createdAt,
                 "updatedAt" to createdAt
             )
@@ -326,6 +327,7 @@ class ShopService {
             pickupOtp = placed.pickupOtp,
             deliveryOtp = placed.deliveryOtp,
             riderName = "",
+            riderPhone = "",
             createdAt = createdAt
         )
     }
@@ -462,6 +464,8 @@ class ShopService {
             pickupOtp = doc.getString("pickupOtp").orEmpty(),
             deliveryOtp = doc.getString("deliveryOtp").orEmpty(),
             riderName = doc.getString("riderName").orEmpty(),
+            riderPhone = doc.getString("riderPhone")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("riderMobile").orEmpty(),
             // Pickup moment for the customer 30-minute countdown. Accept the
             // epoch-ms number the rider app should write, a Firestore
             // Timestamp, or the older alias names — 0 when absent, and the

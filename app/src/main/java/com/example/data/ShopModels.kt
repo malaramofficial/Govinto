@@ -228,6 +228,12 @@ data class CustomerOrder(
     /** Assigned rider's display name (written by rider accept); blank until then. */
     val riderName: String = "",
     /**
+     * Assigned rider's mobile number, when the rider side writes it on the
+     * order as `riderPhone`. Blank until then — the customer UI shows the
+     * call button only for a real number, never a dead/fake button.
+     */
+    val riderPhone: String = "",
+    /**
      * Epoch-ms when the rider picked the order up from the shop (pickup OTP
      * entered in the rider app), 0 = not picked up / not recorded. The
      * customer countdown (30 minutes) runs from this moment only; without

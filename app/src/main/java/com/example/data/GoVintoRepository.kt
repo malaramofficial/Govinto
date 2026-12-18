@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 
@@ -135,6 +136,10 @@ class GoVintoRepository(
         if (uid.isBlank()) flowOf(emptyList()) else dao.getOrdersForUser(uid)
 
     fun getProductsForShop(shopId: String): Flow<List<ShopProduct>> = dao.getProductsForShop(shopId)
+
+    /** One-shot Room catalogue read (reorder checks fresh stock/price after a sync). */
+    suspend fun productsForShopOnce(shopId: String): List<ShopProduct> =
+        dao.getProductsForShop(shopId).first()
 
     /** All Room-cached products for cross-shop item search. */
     val allProducts: Flow<List<ShopProduct>> = dao.getAllProducts()
