@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.speech.RecognizerIntent
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -59,16 +61,21 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,8 +107,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -989,6 +998,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     val products by vm.shopProducts.collectAsState()
     val cart by vm.cart.collectAsState()
     val cartMessage by vm.cartMessage.collectAsState()
+    val reorderMessage by vm.reorderMessage.collectAsState()
     val syncError by vm.syncError.collectAsState()
     val deliveryLocation by vm.deliveryLocation.collectAsState()
     val cartQtyByProduct = cart.items.associate { it.product.productId to it.qty }
@@ -1031,6 +1041,21 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
         if (cartMessage.isNotBlank()) {
             Text(cartMessage, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+        if (reorderMessage.isNotBlank()) {
+            Surface(
+                color = TrustBlue100,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    reorderMessage,
+                    color = TrustBlue700,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
         }
         var shopQuery by remember(shop.shopId) { mutableStateOf("") }
         val visibleProducts = if (shopQuery.isBlank()) products else products.filter {
@@ -1312,54 +1337,356 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
 
 // ---- My orders ----
 
+private enum class OrderFilter { ALL, ACTIVE, COMPLETED }
+
 private fun orderStatusLabel(status: OrderStatus, hi: Boolean) = when (status) {
     OrderStatus.PLACED -> if (hi) "ऑर्डर मिला" else "Placed"
     OrderStatus.ACCEPTED -> if (hi) "स्वीकार हुआ" else "Accepted"
     OrderStatus.PACKED -> if (hi) "पैक हो गया" else "Packed"
-    OrderStatus.OUT_FOR_DELIVERY -> if (hi) "निकल गया" else "Out for delivery"
-    OrderStatus.DELIVERED -> if (hi) "पहुँच गया" else "Delivered"
+    OrderStatus.OUT_FOR_DELIVERY -> if (hi) "रास्ते में है" else "Out for delivery"
+    OrderStatus.DELIVERED -> if (hi) "डिलीवर हो गया" else "Delivered"
     OrderStatus.CANCELLED -> if (hi) "रद्द हुआ" else "Cancelled"
 }
 
-private val ORDER_STEPS = listOf(OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.PACKED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
+private fun orderStepLabel(status: OrderStatus, hi: Boolean) = when (status) {
+    OrderStatus.PLACED -> if (hi) "ऑर्डर मिला" else "Placed"
+    OrderStatus.ACCEPTED -> if (hi) "स्वीकार हुआ" else "Accepted"
+    OrderStatus.PACKED -> if (hi) "पैक हो गया" else "Packed"
+    OrderStatus.OUT_FOR_DELIVERY -> if (hi) "रास्ते में" else "On the way"
+    OrderStatus.DELIVERED -> if (hi) "पहुँचेगा" else "Delivered"
+    OrderStatus.CANCELLED -> if (hi) "रद्द हुआ" else "Cancelled"
+}
+
+private val ORDER_STEPS = listOf(
+    OrderStatus.PLACED,
+    OrderStatus.ACCEPTED,
+    OrderStatus.PACKED,
+    OrderStatus.OUT_FOR_DELIVERY,
+    OrderStatus.DELIVERED
+)
 
 private fun formatOrderTime(createdAt: Long): String =
     SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN")).format(Date(createdAt))
 
 @Composable
+private fun OrderFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(50.dp),
+        color = if (selected) TrustBlue700 else TrueWhite,
+        border = BorderStroke(1.dp, if (selected) TrustBlue700 else ProfileBorder),
+        shadowElevation = if (selected) 3.dp else 0.dp
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else Slate900,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun OrderMessageBanner(text: String, isError: Boolean) {
+    Surface(
+        color = if (isError) ProfileRedBg else ProfileBlueBg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (isError) Color(0xFFFECACA) else TrustBlue100),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (isError) Icons.Default.Info else Icons.Default.CheckCircle,
+                null,
+                Modifier.size(18.dp),
+                tint = if (isError) ProfileRed else TrustBlue700
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text,
+                color = if (isError) ProfileRed else TrustBlue700,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: Boolean = true) {
     val orders by vm.myOrders.collectAsState()
+    val cart by vm.cart.collectAsState()
+    val allProducts by vm.allProducts.collectAsState()
+    val reorderLoadingOrderId by vm.reorderLoadingOrderId.collectAsState()
     val syncError by vm.syncError.collectAsState()
     val orderError by vm.orderError.collectAsState()
     val orderSuccess by vm.orderSuccess.collectAsState()
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (hi) "मेरे ऑर्डर" else "My orders", fontSize = 26.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
-            IconButton(onClick = { vm.refreshMyOrders(force = true) }) { Icon(Icons.Default.Refresh, null, tint = TrustBlue700) }
+    var filter by remember { mutableStateOf(OrderFilter.ALL) }
+    var pendingReorder by remember { mutableStateOf<CustomerOrder?>(null) }
+
+    val activeOrders = orders.filter { !it.statusEnum.isTerminal }
+    val completedOrders = orders.filter { it.statusEnum.isTerminal }
+    val visibleOrders = when (filter) {
+        OrderFilter.ALL -> orders
+        OrderFilter.ACTIVE -> activeOrders
+        OrderFilter.COMPLETED -> completedOrders
+    }
+    val productImages = remember(allProducts) {
+        allProducts
+            .filter { it.imageUrl.isNotBlank() }
+            .associate { "${it.shopId}/${it.productId}" to it.imageUrl }
+    }
+
+    if (pendingReorder != null) {
+        val order = pendingReorder!!
+        AlertDialog(
+            onDismissRequest = { pendingReorder = null },
+            title = { Text(if (hi) "कार्ट बदलें?" else "Replace cart?") },
+            text = {
+                Text(
+                    if (hi) "कार्ट में दूसरी दुकान का सामान है। दोबारा मँगाने पर वह हट जाएगा और ${order.shopName} का सामान आ जाएगा।"
+                    else "Your cart has items from another shop. Reordering will replace them with items from ${order.shopName}."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingReorder = null
+                    vm.reorder(order, replaceCart = true)
+                }) { Text(if (hi) "हाँ, बदलें" else "Yes, replace") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingReorder = null }) {
+                    Text(if (hi) "रद्द करें" else "Cancel")
+                }
+            }
+        )
+    }
+
+    Column(Modifier.fillMaxSize().background(ProfileBg).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (hi) "मेरे ऑर्डर" else "My orders",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Slate900
+                )
+                if (isLoggedIn && orders.isNotEmpty()) {
+                    Text(
+                        if (hi) "${activeOrders.size} चल रहे • ${completedOrders.size} पूरे हुए"
+                        else "${activeOrders.size} active • ${completedOrders.size} completed",
+                        color = ProfileMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = TrueWhite,
+                border = BorderStroke(1.dp, ProfileBorder),
+                shadowElevation = 1.dp
+            ) {
+                IconButton(onClick = { vm.refreshMyOrders(force = true) }) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = if (hi) "ऑर्डर refresh करें" else "Refresh orders",
+                        tint = TrustBlue700
+                    )
+                }
+            }
         }
-        if (orderSuccess.isNotBlank()) Text(orderSuccess, color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
-        if (orderError.isNotBlank()) Text(orderError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
-        if (syncError.isNotBlank()) Text(syncError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
+
+        if (orderSuccess.isNotBlank()) OrderMessageBanner(orderSuccess, isError = false)
+        if (orderError.isNotBlank()) OrderMessageBanner(orderError, isError = true)
+        if (syncError.isNotBlank()) OrderMessageBanner(syncError, isError = true)
+
         if (!isLoggedIn) {
-            Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(Icons.Default.ShoppingBag, null, Modifier.size(54.dp), tint = Slate600)
-                Spacer(Modifier.height(10.dp))
-                Text(if (hi) "ऑर्डर देखने के लिए लॉगिन करें" else "Log in to see your orders", fontWeight = FontWeight.Bold)
-                Text(if (hi) "दुकानें बिना लॉगिन देख सकते हैं — लॉगिन सिर्फ़ ऑर्डर के लिए चाहिए।" else "You can browse shops without logging in — login is only needed to order.", color = Slate600, fontSize = 13.sp)
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = { vm.requestLogin() }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(if (hi) "Google से लॉगिन करें" else "Log in with Google", fontWeight = FontWeight.Bold) }
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = TrueWhite),
+                    border = BorderStroke(1.dp, ProfileBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.size(72.dp).clip(CircleShape).background(ProfileBlueBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.ShoppingBag, null, Modifier.size(36.dp), tint = TrustBlue700)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            if (hi) "ऑर्डर देखने के लिए लॉगिन करें" else "Log in to see your orders",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Slate900,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (hi) "दुकानें बिना लॉगिन देख सकते हैं — लॉगिन सिर्फ़ ऑर्डर के लिए चाहिए।"
+                            else "You can browse shops without logging in — login is only needed to order.",
+                            color = ProfileMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Button(
+                            onClick = { vm.requestLogin() },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                if (hi) "Google से लॉगिन करें" else "Log in with Google",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         } else if (orders.isEmpty()) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(Icons.Default.ShoppingBag, null, Modifier.size(54.dp), tint = Slate600)
-                Spacer(Modifier.height(10.dp))
-                Text(if (hi) "अभी कोई ऑर्डर नहीं" else "No orders yet", fontWeight = FontWeight.Bold)
-                Text(if (hi) "दुकान से सामान चुनकर पहला ऑर्डर करें" else "Pick items from a shop to place your first order", color = Slate600, fontSize = 13.sp)
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = TrueWhite),
+                    border = BorderStroke(1.dp, ProfileBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.size(72.dp).clip(CircleShape).background(ProfileBlueBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.ShoppingBag, null, Modifier.size(36.dp), tint = TrustBlue700)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            if (hi) "अभी कोई ऑर्डर नहीं" else "No orders yet",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Slate900
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (hi) "दुकान से सामान चुनकर पहला ऑर्डर करें"
+                            else "Pick items from a shop to place your first order",
+                            color = ProfileMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Button(
+                            onClick = { vm.setScreen("home") },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Storefront, null, Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (hi) "दुकानें देखें" else "Browse shops", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(orders) { order ->
-                    ReadyOrderCard(order, hi, onCancel = { vm.cancelOrder(order) })
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    OrderFilterChip(
+                        label = if (hi) "सभी (${orders.size})" else "All (${orders.size})",
+                        selected = filter == OrderFilter.ALL,
+                        onClick = { filter = OrderFilter.ALL }
+                    )
+                }
+                item {
+                    OrderFilterChip(
+                        label = if (hi) "चल रहे (${activeOrders.size})" else "Active (${activeOrders.size})",
+                        selected = filter == OrderFilter.ACTIVE,
+                        onClick = { filter = OrderFilter.ACTIVE }
+                    )
+                }
+                item {
+                    OrderFilterChip(
+                        label = if (hi) "पूरे हुए (${completedOrders.size})" else "Completed (${completedOrders.size})",
+                        selected = filter == OrderFilter.COMPLETED,
+                        onClick = { filter = OrderFilter.COMPLETED }
+                    )
+                }
+            }
+
+            if (visibleOrders.isEmpty()) {
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = TrueWhite),
+                        border = BorderStroke(1.dp, ProfileBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Default.ShoppingBag, null, Modifier.size(38.dp), tint = ProfileMuted)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                when (filter) {
+                                    OrderFilter.ACTIVE -> if (hi) "अभी कोई चल रहा ऑर्डर नहीं" else "No active orders"
+                                    OrderFilter.COMPLETED -> if (hi) "अभी कोई पूरा हुआ ऑर्डर नहीं" else "No completed orders"
+                                    OrderFilter.ALL -> if (hi) "अभी कोई ऑर्डर नहीं" else "No orders yet"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                color = Slate900
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(visibleOrders, key = { it.orderId }) { order ->
+                        ReadyOrderCard(
+                            order = order,
+                            hi = hi,
+                            productImages = productImages,
+                            reorderLoading = reorderLoadingOrderId == order.orderId,
+                            onCancel = { vm.cancelOrder(order) },
+                            onReorder = {
+                                if (!cart.isEmpty && cart.shopId.isNotBlank() && cart.shopId != order.shopId) {
+                                    pendingReorder = order
+                                } else {
+                                    vm.reorder(order)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -1381,109 +1708,762 @@ private fun PickupCountdown(pickedUpAt: Long, hi: Boolean) {
         }
     }
     val remainingMs = pickedUpAt + 30L * 60L * 1000L - now
-    if (remainingMs > 0L) {
-        val totalSeconds = (remainingMs / 1000L).toInt()
-        val mm = totalSeconds / 60
-        val ss = totalSeconds % 60
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(TrueWhite),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.DeliveryDining, null, Modifier.size(24.dp), tint = TrustBlue700)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            if (remainingMs > 0L) {
+                val totalSeconds = (remainingMs / 1000L).toInt()
+                val mm = totalSeconds / 60
+                val ss = totalSeconds % 60
+                Text(
+                    if (hi) "राइडर रास्ते में है" else "Rider is on the way",
+                    color = Slate900,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (hi) "Pickup के बाद 30 मिनट का समय चल रहा है"
+                    else "The 30-minute time after pickup is running",
+                    color = ProfileMuted,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "%02d:%02d".format(mm, ss),
+                    color = TrustBlue700,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace
+                )
+            } else {
+                Text(
+                    if (hi) "राइडर पहुँचने ही वाला है" else "The rider should be arriving",
+                    color = Slate900,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (hi) "डिलीवरी OTP और नकद तैयार रखें।"
+                    else "Keep the delivery OTP and cash ready.",
+                    color = ProfileMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderStatusChip(status: OrderStatus, hi: Boolean) {
+    val (bg, fg) = when (status) {
+        OrderStatus.DELIVERED -> ProfileGreenBg to ProfileGreen
+        OrderStatus.CANCELLED -> ProfileRedBg to ProfileRed
+        OrderStatus.OUT_FOR_DELIVERY -> ProfileAmberBg to ProfileAmber
+        OrderStatus.PACKED -> Color(0xFFFFEDD5) to Color(0xFFC2410C)
+        OrderStatus.PLACED, OrderStatus.ACCEPTED -> ProfileBlueBg to TrustBlue700
+    }
+    Surface(shape = RoundedCornerShape(50.dp), color = bg) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                when (status) {
+                    OrderStatus.DELIVERED -> Icons.Default.CheckCircle
+                    OrderStatus.CANCELLED -> Icons.Default.Close
+                    OrderStatus.OUT_FOR_DELIVERY -> Icons.Default.DeliveryDining
+                    OrderStatus.PACKED -> Icons.Default.ShoppingBag
+                    OrderStatus.PLACED, OrderStatus.ACCEPTED -> Icons.Default.Schedule
+                },
+                null,
+                Modifier.size(15.dp),
+                tint = fg
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                orderStatusLabel(status, hi),
+                color = fg,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrderProgress(status: OrderStatus, hi: Boolean) {
+    val currentIndex = ORDER_STEPS.indexOf(status).coerceAtLeast(0)
+    Row(Modifier.fillMaxWidth()) {
+        ORDER_STEPS.forEachIndexed { index, step ->
+            val done = status == OrderStatus.DELIVERED || index < currentIndex
+            val current = status != OrderStatus.DELIVERED && index == currentIndex
+            val circleColor = when {
+                done -> ProfileGreen
+                current -> TrustBlue700
+                else -> TrueWhite
+            }
+            val lineColor = if (index <= currentIndex || status == OrderStatus.DELIVERED) {
+                ProfileGreen
+            } else {
+                ProfileBorder
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().height(32.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.weight(1f).height(3.dp)
+                            .background(if (index == 0) Color.Transparent else lineColor)
+                    )
+                    Box(
+                        Modifier.size(30.dp).clip(CircleShape).background(circleColor)
+                            .then(
+                                if (!done && !current) {
+                                    Modifier.background(TrueWhite)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            done -> Icon(
+                                Icons.Default.Check,
+                                null,
+                                Modifier.size(17.dp),
+                                tint = Color.White
+                            )
+                            current && step == OrderStatus.OUT_FOR_DELIVERY -> Icon(
+                                Icons.Default.DeliveryDining,
+                                null,
+                                Modifier.size(17.dp),
+                                tint = Color.White
+                            )
+                            current -> Box(
+                                Modifier.size(10.dp).clip(CircleShape).background(Color.White)
+                            )
+                            else -> Box(
+                                Modifier.size(9.dp).clip(CircleShape).background(ProfileBorder)
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.weight(1f).height(3.dp)
+                            .background(
+                                if (index == ORDER_STEPS.lastIndex) Color.Transparent
+                                else if (index < currentIndex || status == OrderStatus.DELIVERED) ProfileGreen
+                                else ProfileBorder
+                            )
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    orderStepLabel(step, hi),
+                    color = when {
+                        current -> TrustBlue700
+                        done -> ProfileGreen
+                        else -> ProfileMuted
+                    },
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = if (current || done) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderBillRow(label: String, value: String, bold: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
-            if (hi) "🛵 आधे घंटे के अंदर डिलीवरी होगी — ${"%02d:%02d".format(mm, ss)} बचे हैं"
-            else "🛵 Delivery within half an hour — ${"%02d:%02d".format(mm, ss)} left",
-            color = TrustBlue700, fontSize = 14.sp, fontWeight = FontWeight.Black
+            label,
+            color = if (bold) Slate900 else ProfileMuted,
+            fontSize = 13.sp,
+            fontWeight = if (bold) FontWeight.Black else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
-    } else {
+        Spacer(Modifier.width(12.dp))
         Text(
-            if (hi) "🛵 राइडर पहुँचने ही वाला है — डिलीवरी OTP और नकद तैयार रखें।"
-            else "🛵 The rider should be arriving — keep the delivery OTP and cash ready.",
-            color = TrustBlue700, fontSize = 13.sp, fontWeight = FontWeight.Bold
+            value,
+            color = if (bold) TrustBlue700 else Slate900,
+            fontSize = if (bold) 16.sp else 13.sp,
+            fontWeight = if (bold) FontWeight.Black else FontWeight.Bold
         )
     }
 }
 
-@Composable private fun ReadyOrderCard(order: CustomerOrder, hi: Boolean, onCancel: () -> Unit) {
+@Composable
+private fun ReadyOrderCard(
+    order: CustomerOrder,
+    hi: Boolean,
+    productImages: Map<String, String>,
+    reorderLoading: Boolean,
+    onCancel: () -> Unit,
+    onReorder: () -> Unit
+) {
     val status = order.statusEnum
-    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
-        Column(Modifier.padding(14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(order.shopName, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(PriceFormat.formatPaise(order.totalPaise), fontWeight = FontWeight.Black, color = TrustBlue700, fontSize = 16.sp)
-            }
-            Text("#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)} • ${if (order.paymentMethod == "UPI") "UPI" else if (hi) "नकद (COD)" else "Cash (COD)"}", color = Slate600, fontSize = 11.sp)
-            if (order.riderName.isNotBlank() && !status.isTerminal) {
-                Text(if (hi) "🛵 राइडर: ${order.riderName}" else "🛵 Rider: ${order.riderName}", color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(8.dp))
-            order.items.forEach { item ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${item.name} × ${item.qty}", modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(PriceFormat.formatPaise(item.lineTotalPaise), fontSize = 13.sp)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            // Status steps: placed -> accepted -> packed -> out_for_delivery -> delivered
-            if (status == OrderStatus.CANCELLED) {
-                Text("✕ ${orderStatusLabel(status, hi)}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            } else {
-                val currentIndex = ORDER_STEPS.indexOf(status)
-                ORDER_STEPS.forEachIndexed { index, step ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (index <= currentIndex) "✓" else "○",
-                            color = if (index <= currentIndex) TrustBlue700 else Slate600,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            orderStatusLabel(step, hi),
-                            fontWeight = if (index == currentIndex) FontWeight.Bold else FontWeight.Normal,
-                            color = if (index == currentIndex) TrustBlue700 else Slate600,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
-            if (!status.isTerminal) {
-                Spacer(Modifier.height(10.dp))
-                // Pickup timing: before pickup no time is shown at all. The
-                // 30-minute countdown runs only from the real pickup moment
-                // (pickedUpAt, written when the rider enters the pickup OTP
-                // at the shop). No recorded pickup time = no countdown,
-                // never a guessed ETA.
-                if (status == OrderStatus.OUT_FOR_DELIVERY) {
-                    if (order.pickedUpAt > 0L) {
-                        PickupCountdown(order.pickedUpAt, hi)
-                    } else {
-                        Text(
-                            if (hi) "🛵 राइडर दुकान से निकल गया है — जल्द पहुँचेगा।"
-                            else "🛵 The rider has left the shop — arriving soon.",
-                            color = TrustBlue700, fontSize = 13.sp, fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                } else {
+    val context = LocalContext.current
+    var showBill by remember(order.orderId) { mutableStateOf(false) }
+    var showHelpFallback by remember(order.orderId) { mutableStateOf(false) }
+    val riderDigits = order.riderPhone.filter { it.isDigit() }
+    val canCallRider = !status.isTerminal && riderDigits.length >= 10
+
+    if (showBill) {
+        AlertDialog(
+            onDismissRequest = { showBill = false },
+            title = {
+                Text(
+                    if (hi) "बिल / विवरण" else "Bill / details",
+                    fontWeight = FontWeight.Black,
+                    color = Slate900
+                )
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(order.shopName, fontWeight = FontWeight.Bold, color = Slate900)
                     Text(
-                        if (hi) "डिलीवरी 24 घंटे के अंदर होगी। राइडर के दुकान से निकलते ही यहाँ समय दिखेगा।"
-                        else "Delivery within 24 hours. Timing will appear here once the rider leaves the shop.",
-                        color = Slate600, fontSize = 11.sp
+                        "#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)}",
+                        color = ProfileMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    order.items.forEach { item ->
+                        val itemName = if (hi && item.nameHi.isNotBlank()) item.nameHi else item.name
+                        OrderBillRow(
+                            label = "$itemName × ${item.qty}" +
+                                if (item.unit.isNotBlank()) " (${item.unit})" else "",
+                            value = PriceFormat.formatPaise(item.lineTotalPaise)
+                        )
+                    }
+                    HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(vertical = 8.dp))
+                    OrderBillRow(
+                        label = if (hi) "सामान का कुल" else "Items total",
+                        value = PriceFormat.formatPaise(order.subtotalPaise)
+                    )
+                    OrderBillRow(
+                        label = if (hi) "डिलीवरी शुल्क" else "Delivery fee",
+                        value = if (order.deliveryFeePaise == 0L) {
+                            if (hi) "मुफ़्त" else "Free"
+                        } else {
+                            PriceFormat.formatPaise(order.deliveryFeePaise)
+                        }
+                    )
+                    HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(vertical = 8.dp))
+                    OrderBillRow(
+                        label = if (hi) "कुल (नकद COD)" else "Total (Cash COD)",
+                        value = PriceFormat.formatPaise(order.totalPaise),
+                        bold = true
                     )
                     Spacer(Modifier.height(8.dp))
+                    OrderStatusChip(status, hi)
                 }
+            },
+            confirmButton = {
+                Button(onClick = { showBill = false }) {
+                    Text(if (hi) "ठीक है" else "OK")
+                }
+            }
+        )
+    }
+
+    if (showHelpFallback) {
+        AlertDialog(
+            onDismissRequest = { showHelpFallback = false },
+            title = { Text(if (hi) "मदद / सहायता" else "Help / support") },
+            text = {
+                Text(
+                    if (hi) "ऑर्डर #${order.orderId.take(8)} के लिए GoVinto team से संपर्क करें:\n\nmalaramofficial@gmail.com"
+                    else "For order #${order.orderId.take(8)}, contact the GoVinto team:\n\nmalaramofficial@gmail.com"
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showHelpFallback = false }) {
+                    Text(if (hi) "ठीक है" else "OK")
+                }
+            }
+        )
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = TrueWhite),
+        border = BorderStroke(1.dp, ProfileBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        order.shopName.ifBlank { if (hi) "दुकान" else "Shop" },
+                        fontWeight = FontWeight.Black,
+                        fontSize = 18.sp,
+                        color = Slate900,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)} • " +
+                            if (hi) "नकद (COD)" else "Cash (COD)",
+                        color = ProfileMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        PriceFormat.formatPaise(order.totalPaise),
+                        fontWeight = FontWeight.Black,
+                        color = if (status == OrderStatus.DELIVERED) ProfileGreen else TrustBlue700,
+                        fontSize = 18.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    OrderStatusChip(status, hi)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                color = ProfileBg,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ProfileBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    order.items.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                color = ProfileBorder,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                        val itemName = if (hi && item.nameHi.isNotBlank()) item.nameHi else item.name
+                        val imageUrl = productImages["${order.shopId}/${item.productId}"].orEmpty()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(42.dp).clip(RoundedCornerShape(11.dp))
+                                    .background(TrueWhite),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (imageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = imageUrl,
+                                        contentDescription = itemName,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.ShoppingBag,
+                                        null,
+                                        Modifier.size(21.dp),
+                                        tint = TrustBlue700
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "$itemName × ${item.qty}",
+                                    color = Slate900,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.unit.isNotBlank()) {
+                                    Text(item.unit, color = ProfileMuted, fontSize = 11.sp)
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                PriceFormat.formatPaise(item.lineTotalPaise),
+                                color = Slate900,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = ProfileBorder,
+                        modifier = Modifier.padding(vertical = 9.dp)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.DeliveryDining,
+                            null,
+                            Modifier.size(18.dp),
+                            tint = ProfileMuted
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            if (hi) "डिलीवरी शुल्क" else "Delivery fee",
+                            color = ProfileMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            if (order.deliveryFeePaise == 0L) {
+                                if (hi) "मुफ़्त" else "Free"
+                            } else {
+                                PriceFormat.formatPaise(order.deliveryFeePaise)
+                            },
+                            color = if (order.deliveryFeePaise == 0L) ProfileGreen else Slate900,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (!status.isTerminal && (order.riderName.isNotBlank() || canCallRider)) {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(TrustBlue100),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            order.riderName.trim().take(1).uppercase().ifBlank { "G" },
+                            color = TrustBlue700,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            order.riderName.ifBlank { "GoVinto Rider" },
+                            color = Slate900,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (hi) "आपका rider" else "Your rider",
+                            color = ProfileMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    if (canCallRider) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderDigits"))
+                                    )
+                                }
+                            },
+                            modifier = Modifier.height(42.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, TrustBlue700),
+                            contentPadding = PaddingValues(horizontal = 13.dp)
+                        ) {
+                            Icon(Icons.Default.Phone, null, Modifier.size(17.dp), tint = TrustBlue700)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (hi) "कॉल करें" else "Call",
+                                color = TrustBlue700,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            if (status == OrderStatus.CANCELLED) {
+                Surface(
+                    color = ProfileRedBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Close, null, Modifier.size(19.dp), tint = ProfileRed)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (hi) "यह ऑर्डर रद्द हो गया है।" else "This order was cancelled.",
+                            color = ProfileRed,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                OrderProgress(status, hi)
+            }
+
+            if (!status.isTerminal) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    color = ProfileBlueBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, TrustBlue100),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(Modifier.padding(13.dp)) {
+                        when {
+                            status == OrderStatus.OUT_FOR_DELIVERY && order.pickedUpAt > 0L ->
+                                PickupCountdown(order.pickedUpAt, hi)
+                            status == OrderStatus.OUT_FOR_DELIVERY -> Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.size(42.dp).clip(CircleShape).background(TrueWhite),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.DeliveryDining,
+                                        null,
+                                        Modifier.size(24.dp),
+                                        tint = TrustBlue700
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (hi) "राइडर दुकान से निकल गया है" else "Rider has left the shop",
+                                        color = Slate900,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        if (hi) "डिलीवरी OTP और नकद तैयार रखें।"
+                                        else "Keep the delivery OTP and cash ready.",
+                                        color = ProfileMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(42.dp).clip(CircleShape).background(TrueWhite),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Schedule,
+                                        null,
+                                        Modifier.size(23.dp),
+                                        tint = TrustBlue700
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (hi) "डिलीवरी 24 घंटे के अंदर होगी"
+                                        else "Delivery within 24 hours",
+                                        color = Slate900,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        if (hi) "राइडर के दुकान से निकलते ही यहाँ समय दिखेगा।"
+                                        else "Timing will appear here once the rider leaves the shop.",
+                                        color = ProfileMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
                 // Customer sees ONLY the delivery OTP. The pickup OTP belongs
                 // to the shop/rider side and is never shown here.
-                Surface(color = TrustBlue100, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(if (hi) "डिलीवरी OTP — राइडर को यही बताएँ" else "Delivery OTP — tell this to the rider", color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(order.deliveryOtp.ifBlank { "—" }, fontWeight = FontWeight.Black, fontSize = 24.sp, letterSpacing = 6.sp, color = TrustBlue700)
+                Surface(
+                    color = ProfileGreenBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFFBBF7D0)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(13.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            if (hi) "डिलीवरी OTP — राइडर को यही बताएँ"
+                            else "Delivery OTP — tell this to the rider",
+                            color = ProfileGreen,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(9.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            order.deliveryOtp.ifBlank { "----" }.take(4).padEnd(4, '-').forEach { digit ->
+                                Surface(
+                                    color = TrueWhite,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                                    shadowElevation = 1.dp
+                                ) {
+                                    Box(
+                                        Modifier.size(width = 46.dp, height = 54.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            digit.toString(),
+                                            color = Slate900,
+                                            fontSize = 27.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(9.dp))
                         Text(
                             if (hi) "💵 ${PriceFormat.formatPaise(order.totalPaise)} नकद तैयार रखें"
                             else "💵 Keep ${PriceFormat.formatPaise(order.totalPaise)} cash ready",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            color = Slate900,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
-            if (status == OrderStatus.PLACED || status == OrderStatus.ACCEPTED) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text(if (hi) "ऑर्डर रद्द करें" else "Cancel order") }
+
+            Spacer(Modifier.height(14.dp))
+            if (status.isTerminal) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { showBill = true },
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ProfileBorder)
+                    ) {
+                        Icon(Icons.Default.ReceiptLong, null, Modifier.size(18.dp), tint = Slate900)
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            if (hi) "बिल / विवरण" else "Bill / details",
+                            color = Slate900,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = onReorder,
+                        enabled = !reorderLoading,
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TrustBlue700)
+                    ) {
+                        if (reorderLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(19.dp),
+                                strokeWidth = 2.2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (hi) "जोड़ रहे हैं…" else "Adding…",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(Icons.Default.Replay, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (hi) "दोबारा मँगाएँ" else "Reorder",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val subject = Uri.encode("GoVinto order ${order.orderId.take(8)} help")
+                            val opened = runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_SENDTO,
+                                        Uri.parse("mailto:malaramofficial@gmail.com?subject=$subject")
+                                    )
+                                )
+                            }.isSuccess
+                            if (!opened) showHelpFallback = true
+                        },
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ProfileBorder)
+                    ) {
+                        Icon(Icons.Default.SupportAgent, null, Modifier.size(18.dp), tint = Slate900)
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            if (hi) "मदद / सहायता" else "Help / support",
+                            color = Slate900,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    if (status == OrderStatus.PLACED || status == OrderStatus.ACCEPTED) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFECACA))
+                        ) {
+                            Icon(Icons.Default.Close, null, Modifier.size(18.dp), tint = ProfileRed)
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (hi) "ऑर्डर रद्द करें" else "Cancel order",
+                                color = ProfileRed,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showBill = true },
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ProfileBorder)
+                        ) {
+                            Icon(Icons.Default.ReceiptLong, null, Modifier.size(18.dp), tint = Slate900)
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (hi) "बिल / विवरण" else "Bill / details",
+                                color = Slate900,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }

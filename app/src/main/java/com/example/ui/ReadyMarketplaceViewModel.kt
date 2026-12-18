@@ -204,6 +204,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val orderError = MutableStateFlow("")
     val orderSuccess = MutableStateFlow("")
     val placingOrder = MutableStateFlow(false)
+    /** Order id whose “dobara mangao” cart is being prepared; "" = none. */
+    val reorderLoadingOrderId = MutableStateFlow("")
+    /** Reorder result shown on the shop page (items added / skipped / price changed). */
+    val reorderMessage = MutableStateFlow("")
 
     // ---- Service-area gate (per-shop radius from the shop's registered GPS point) ----
     /** True when the selected shop is provably out of range — checkout explains and blocks. */
@@ -539,6 +543,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         checkoutAddress.value = ""
         orderError.value = ""
         orderSuccess.value = ""
+        reorderLoadingOrderId.value = ""
+        reorderMessage.value = ""
         cartMessage.value = ""
         syncError.value = ""
         chatError.value = ""
@@ -587,6 +593,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun openShop(shop: Shop) {
         _selectedShop.value = shop
+        reorderMessage.value = ""
         clearOrderMessages()
         viewModelScope.launch {
             try {
@@ -729,6 +736,139 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun clearCart() {
         cart.value = Cart()
+    }
+
+    /**
+     * “Dobara mangao”: purane order ka saaman aaj ke fresh catalogue se
+     * cart me bharta hai. Stock/price dobara check hota hai; jo saaman ab
+     * nahi milta wo chhod diya jata hai aur saaf bataya jata hai. Dusri
+     * dukaan ka cart bina [replaceCart] confirmation ke kabhi nahi hatta.
+     */
+    fun reorder(order: CustomerOrder, replaceCart: Boolean = false) {
+        if (reorderLoadingOrderId.value.isNotBlank()) return
+        clearOrderMessages()
+        reorderMessage.value = ""
+        reorderLoadingOrderId.value = order.orderId
+        viewModelScope.launch {
+            try {
+                if (shops.value.none { it.shopId == order.shopId }) {
+                    runCatching { repository.syncShopsFromCloud() }
+                }
+                val shop = shops.value.find { it.shopId == order.shopId }
+                if (shop == null) {
+                    orderError.value = if (hi()) "यह दुकान अब सूची में नहीं है, इसलिए दोबारा ऑर्डर नहीं हो सकता।"
+                    else "This shop is no longer listed, so this order cannot be repeated."
+                    return@launch
+                }
+                val blockReason = when {
+                    !shop.isApproved ->
+                        if (hi()) "यह दुकान अभी ऑर्डर के लिए उपलब्ध नहीं है।" else "This shop is not available for ordering right now."
+                    !shop.isOpen ->
+                        if (hi()) "दुकान अभी बंद है — खुलने पर दोबारा मँगाएँ।" else "This shop is closed — reorder when it opens."
+                    !shop.isDemoShop && !shopHasGps(shop) ->
+                        if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।"
+                        else "This shop has not set its location yet, so ordering is not possible right now."
+                    isShopOutOfRange(shop) -> shopOrderBlockReason(shop)
+                    else -> null
+                }
+                if (blockReason != null) {
+                    orderError.value = blockReason
+                    return@launch
+                }
+                if (!cart.value.isEmpty && cart.value.shopId.isNotBlank() &&
+                    cart.value.shopId != order.shopId && !replaceCart
+                ) {
+                    orderError.value = if (hi()) "कार्ट में दूसरी दुकान का सामान है — पहले उसे हटाएँ या बदलने की पुष्टि करें।"
+                    else "Your cart has items from another shop — clear it or confirm replacing it first."
+                    return@launch
+                }
+                // Fresh catalogue first; offline par Room cache se kaam chalega.
+                runCatching { repository.syncProductsFromCloud(shop.shopId, force = true) }
+                val catalogue = repository.productsForShopOnce(shop.shopId)
+                if (catalogue.isEmpty()) {
+                    orderError.value = if (hi()) "दुकान का सामान अभी लोड नहीं हो सका — फिर कोशिश करें।"
+                    else "This shop's items could not be loaded — please retry."
+                    return@launch
+                }
+                val byId = catalogue.associateBy { it.productId }
+                val wanted = linkedMapOf<String, Int>()
+                order.items.forEach { item ->
+                    val key = item.productId.ifBlank { "name:${item.nameEn}|${item.nameHi}" }
+                    wanted[key] = (wanted[key] ?: 0) + item.qty.coerceAtLeast(0)
+                }
+
+                var nextCart = if (cart.value.shopId == order.shopId) cart.value else Cart()
+                var addedKinds = 0
+                var skippedKinds = 0
+                var reducedKinds = 0
+                var priceChanged = false
+                order.items.distinctBy {
+                    it.productId.ifBlank { "name:${it.nameEn}|${it.nameHi}" }
+                }.forEach { oldItem ->
+                    val key = oldItem.productId.ifBlank { "name:${oldItem.nameEn}|${oldItem.nameHi}" }
+                    val qtyWanted = wanted[key] ?: 0
+                    val product = byId[oldItem.productId] ?: catalogue.find {
+                        (oldItem.nameEn.isNotBlank() && it.nameEn.equals(oldItem.nameEn, true)) ||
+                            (oldItem.nameHi.isNotBlank() && it.nameHi.equals(oldItem.nameHi, true))
+                    }
+                    if (qtyWanted <= 0 || product == null || !product.available ||
+                        product.stock <= 0 || product.pricePaise <= 0
+                    ) {
+                        skippedKinds++
+                        return@forEach
+                    }
+                    val alreadyInCart = nextCart.items.find { it.product.productId == product.productId }?.qty ?: 0
+                    val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+                    val qtyToAdd = minOf(qtyWanted, (cap - alreadyInCart).coerceAtLeast(0))
+                    if (qtyToAdd <= 0) {
+                        skippedKinds++
+                        return@forEach
+                    }
+                    if (qtyToAdd < qtyWanted) reducedKinds++
+                    if (product.pricePaise != oldItem.pricePaise) priceChanged = true
+                    nextCart = nextCart.add(product, qtyToAdd)
+                    addedKinds++
+                }
+
+                if (addedKinds == 0) {
+                    orderError.value = if (hi()) "इस ऑर्डर का कोई सामान अभी उपलब्ध नहीं है।"
+                    else "None of the items from this order are available right now."
+                    return@launch
+                }
+
+                cart.value = nextCart
+                cartMessage.value = ""
+                _selectedShop.value = shop
+                checkoutOpen.value = false
+                _screen.value = "home"
+                reorderMessage.value = buildString {
+                    append(
+                        if (hi()) "✓ पुराने ऑर्डर का सामान कार्ट में डाल दिया है।"
+                        else "✓ Items from your old order are in the cart."
+                    )
+                    if (skippedKinds > 0) append(
+                        if (hi()) " $skippedKinds सामान अब उपलब्ध नहीं है, इसलिए नहीं जोड़ा।"
+                        else " $skippedKinds item(s) are no longer available and were skipped."
+                    )
+                    if (reducedKinds > 0) append(
+                        if (hi()) " कुछ सामान की quantity stock के हिसाब से कम रखी है।"
+                        else " Some quantities were reduced to match stock."
+                    )
+                    if (priceChanged) append(
+                        if (hi()) " कुछ कीमतें बदल गई हैं — कार्ट में नई कीमत दिखेगी।"
+                        else " Some prices have changed — the cart shows the new prices."
+                    )
+                }
+            } catch (e: Exception) {
+                orderError.value = friendlyError(
+                    e,
+                    "दोबारा ऑर्डर का सामान नहीं जुड़ सका — फिर कोशिश करें।",
+                    "Could not add this order's items again — please retry."
+                )
+            } finally {
+                reorderLoadingOrderId.value = ""
+            }
+        }
     }
 
     fun openCheckout() {
