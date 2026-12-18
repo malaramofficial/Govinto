@@ -124,7 +124,10 @@ class ShopService {
         customerLocationAccuracyMeters: Float? = null,
         customerLocationCapturedAt: Long = 0L
     ): CustomerOrder {
-        val user = auth.currentUser ?: error("पहले Google से लॉगिन करें।")
+        // Anonymous guest sirf dukaanen dekhne ke liye hai — order ke
+        // liye asal Google login hi lagega.
+        val user = auth.currentUser?.takeIf { !it.isAnonymous }
+            ?: error("पहले Google से लॉगिन करें।")
         require(cart.items.isNotEmpty()) { "कार्ट खाली है। पहले सामान चुनें।" }
         require(cart.shopId == shop.shopId) { "कार्ट किसी दूसरी दुकान का है।" }
         require(paymentMethod == "COD") { "अभी सिर्फ़ नकद (COD) उपलब्ध है।" }

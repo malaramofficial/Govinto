@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 /** One row in the Messages tab: a Firestore chat room plus its listing (when known). */
 data class ChatConversation(
@@ -247,6 +248,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             // mile; local adhuri ho to cloud (users/{uid}) se lane ki
             // koshish — naye phone par bhi profile wapas mil jaye.
             loadSavedProfile(userSession.value.uid)
+            ensureGuestAuth()
             refreshShops()
         }
         // Live order updates (M-4): watch every non-terminal order of this
@@ -294,6 +296,24 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 CustomerFcm.refreshAndSaveToken()
             }
         }
+    }
+
+    /**
+     * Guest browsing fix (wasmdroid test, 2026-12-18): bina login ke
+     * dukaanen khaali dikhti thi, login karte hi demo dukaan aa gayi.
+     * Shops/products rules me public-read hain, lekin asal deployed
+     * rules ya network par guest read ruk sakta hai — isliye guest ko
+     * chup-chaap anonymous sign-in kar do, taaki dukaanen/saaman bina
+     * Google login ke dikhen. Login sirf order/checkout par lagega
+     * (placeOrder ab bhi asal Google user maangta hai — anonymous
+     * user se order nahi hoga, dekho ShopService). Anonymous fail ho
+     * jaye to bhi aage badho: public-read rules par dukaanen phir bhi
+     * aa sakti hain, aur sync error banner sach bata dega.
+     */
+    private suspend fun ensureGuestAuth() {
+        val auth = FirebaseAuth.getInstance()
+        if (auth.currentUser != null) return
+        runCatching { auth.signInAnonymously().await() }
     }
 
     /** Localised, user-safe error text — never raw Firebase English (R3-13). */
@@ -571,6 +591,9 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         runCatching { repository.clearAccountData() }
         // Keep the chosen language: signing out must not force language selection again.
         repository.saveUserSession(UserSession(selectedLanguage = userSession.value.selectedLanguage))
+        // Logout ke baad bhi guest browsing chalti rahe.
+        ensureGuestAuth()
+        refreshShops()
     }
 
     fun setScreen(value: String) {
