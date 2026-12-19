@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -187,7 +190,7 @@ fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int 
     // (themes.xml) usi rang/logo se judta hai, jhatka nahi lagta.
     var splashDone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(1_500)
+        delay(2_000)
         splashDone = true
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -224,11 +227,11 @@ private fun GoVintoSplash(hi: Boolean) {
                 }
             }
             Spacer(Modifier.height(22.dp))
-            GoVintoWordmark(40.sp)
+            GoVintoWordmark(44.sp)
             Spacer(Modifier.height(6.dp))
             Text(
                 if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
-                color = Slate600, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                color = Slate600, fontSize = 16.sp, fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(34.dp))
             CircularProgressIndicator(color = TrustBlue700, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
@@ -445,10 +448,10 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, onClick: (
         color = if (selected) TrustBlue700 else TrueWhite,
         border = BorderStroke(1.dp, if (selected) TrustBlue700 else Slate100),
         shadowElevation = if (selected) 4.dp else 1.dp,
-        modifier = Modifier.size(width = 76.dp, height = 84.dp).clickable { onClick() }
+        modifier = Modifier.size(width = 92.dp, height = 88.dp).clickable { onClick() }
     ) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -465,7 +468,7 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, onClick: (
             Spacer(Modifier.height(5.dp))
             Text(
                 shopCategoryLabel(cat, hi),
-                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
                 color = if (selected) Color.White else Slate900,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -827,7 +830,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(26.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp))); Spacer(Modifier.width(10.dp)); Column { GoVintoWordmark(26.sp); Text(if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life", fontSize = 12.sp, color = Slate600) } }
         // Item search: "charger" / "चार्जर" finds the item in every open
         // shop, with suggestions while typing (Hindi, Roman, wrong spelling).
         // Mic: bolkar khojna — system speech recognizer, koi alag permission
@@ -948,7 +951,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                     OutlinedButton(onClick = { vm.shopSearch.value = "" }) { Text(if (hi) "सभी दुकानें देखें" else "See all shops", fontWeight = FontWeight.Bold) }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                LazyColumn(contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                     if (searchResults.isNotEmpty()) {
                         item { Text(if (hi) "सामान (${searchResults.size})" else "Items (${searchResults.size})", fontWeight = FontWeight.Black, fontSize = 16.sp, color = TrustBlue700) }
                         items(searchResults) { hit ->
@@ -976,12 +979,12 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             // scroll hote hain — pehla card bottom nav ke peeche aadha
             // chhupa nahi rehta, poora card hamesha pahunch me hai.
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                         items(vm.shopCategories) { cat ->
                             CategoryTile(cat = cat, hi = hi, selected = category == cat) { vm.shopCategory.value = cat }
                         }
@@ -1098,7 +1101,7 @@ private fun ReadySearchResultCard(
             // Saaf category illustration: halke rang par professional
             // vector icon gol ghare me (emoji nahi).
             Box(
-                Modifier.size(width = 84.dp, height = 84.dp).clip(RoundedCornerShape(16.dp))
+                Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(16.dp))
                     .background(shopCategoryColor(shop.category)),
                 contentAlignment = Alignment.Center
             ) {
@@ -1128,8 +1131,13 @@ private fun ReadySearchResultCard(
                         .filter { it.isNotBlank() }.joinToString(" • "),
                     color = Slate600, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                // Address naam jaisa hi ho to do baar naam nahi dikhega.
-                if (shop.address.isNotBlank() && !shop.address.equals(shop.name, ignoreCase = true))
+                // Address me dukaan ka naam ghusa ho (jaise "GoVinto
+                // Demo Store, Demo") to naam do baar nahi dikhega —
+                // sirf barabar hona nahi, andar hona bhi pakda jata hai.
+                val normName = shop.name.lowercase().filter { it.isLetterOrDigit() }
+                val normAddress = shop.address.lowercase().filter { it.isLetterOrDigit() }
+                if (shop.address.isNotBlank() && normName.isNotBlank() &&
+                    !normAddress.contains(normName) && !normName.contains(normAddress))
                     Text(shop.address, color = Slate600, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -1281,10 +1289,15 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 singleLine = true, shape = RoundedCornerShape(18.dp)
             )
         }
+        // Cart bar list ke upar overlay hai: Add dabane par list ka
+        // size nahi badalta, isliye list khud scroll nahi hoti aur
+        // neeche ki row bar/nav ke peeche nahi chhupati (bottom
+        // padding bar ki unchai se zyada rakha hai).
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         if (products.isEmpty() && (productsLoading || productsLoadedFor != shop.shopId)) {
             // Saaman load ho raha hai — skeleton rows, "saaman nahi
             // hai" galat sandesh kabhi nahi (loadedFor gate race-proof).
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = TrustBlue700, modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(10.dp))
@@ -1308,7 +1321,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 }
             }
         } else if (products.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Default.Storefront, null, Modifier.size(54.dp), tint = Slate600)
                 Spacer(Modifier.height(10.dp))
                 Text(if (hi) "इस दुकान में अभी सामान नहीं है" else "No products in this shop yet", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -1321,15 +1334,20 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 Text(if (hi) "दूसरी spelling आज़माएँ या खोज साफ़ करें।" else "Try another spelling or clear the search.", color = Slate600, fontSize = 13.sp)
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                items(visibleProducts) { product ->
+            val shopListState = rememberLazyListState()
+            LazyColumn(
+                state = shopListState,
+                contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(visibleProducts, key = { it.productId }) { product ->
                     val qty = cartQtyByProduct[product.productId] ?: 0
                     ReadyProductRow(product, qty, hi, blockReason = vm.productBlockReason(product), displayReason = vm.productBlockReason(product, includeShopReason = false),
                         onAdd = { vm.addToCart(product) },
                         onMore = { vm.setCartQty(product.productId, qty + 1) },
                         onLess = { vm.setCartQty(product.productId, qty - 1) })
                 }
-                item { Spacer(Modifier.height(24.dp)) }
             }
         }
         if (!cart.isEmpty) {
@@ -1337,7 +1355,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             // dukaan ke naam se hi khulega (galat naam kabhi nahi).
             val cartOfThisShop = cart.shopId == shop.shopId
             val cartShopName = vm.cartShop()?.name.orEmpty()
-            Surface(color = TrustBlue700, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+            Surface(color = TrustBlue700, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -1356,6 +1374,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1423,7 +1442,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     // isliye yahan upar rakha hai (andar rakha to footer me unresolved).
     val locationMissing = !shop.isDemoShop && deliveryLocation == null
     val locationStale = !shop.isDemoShop && deliveryLocation != null && !deliveryLocation!!.isFresh()
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeCheckout() }) { Icon(Icons.Default.ArrowBack, null) }
@@ -1454,7 +1473,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         } else if (!shop.isDemoShop && (shop.shopLat == null || shop.shopLng == null)) {
             Text(if (hi) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
             Column(Modifier.padding(14.dp)) {
                 cart.items.forEach { item ->
@@ -1518,7 +1537,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = name, onValueChange = { vm.checkoutName.value = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "आपका नाम" else "Your name") }, singleLine = true, enabled = !placing)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = phone, onValueChange = { vm.checkoutPhone.value = it.filter { ch -> ch.isDigit() }.take(12) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (hi) "मोबाइल नंबर (10 अंक) *" else "Mobile number (10 digits) *") }, supportingText = { Text(if (phoneValid) if (hi) "✓ मोबाइल नंबर सही है" else "✓ Mobile number looks correct" else if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू, 10 अंक; +91 भी चलेगा)" else "A correct mobile number is required to order (10 digits starting 6-9; +91 is fine)") }, isError = !phoneValid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, enabled = !placing)
@@ -1531,7 +1550,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(72.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         Text(if (hi) "भुगतान" else "Payment", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         // MJ-1: COD only. The UPI chip was removed — it collected no payment
@@ -1548,7 +1567,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         if (error.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         // Service-area gate: out-of-range orders are blocked, never taken.
         if (outOfRange || serviceUnavailable) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(if (hi) "Govinto अभी आपके area में नहीं है" else "Govinto does not serve your area yet", fontWeight = FontWeight.Black, fontSize = 16.sp)
@@ -1559,7 +1578,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         if (blockReason != null) {
             Text(blockReason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
@@ -1576,14 +1595,14 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             Text(if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है — ऊपर अपना 10 अंकों का नंबर लिखें, तभी ऑर्डर होगा।" else "A correct mobile number is required to order — enter your 10-digit number above to place the order.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(40.dp))
     }
     // Sticky footer: bill ka kul + order button hamesha dikhta hai,
     // bottom nav se takrata nahi (Scaffold padding ke andar hai).
     Surface(color = TrueWhite, shadowElevation = 8.dp) {
         // Compact footer: kul rakam bayein, button dayein — bill/form
         // ko dhakta nahi, khaali jagah bhi kam.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column {
                 Text(if (hi) "कुल (नकद)" else "Total (cash)", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = TrustBlue700, fontSize = 20.sp, fontWeight = FontWeight.Black)
@@ -1697,10 +1716,25 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
     var filter by remember { mutableStateOf(OrderFilter.ALL) }
     var pendingReorder by remember { mutableStateOf<CustomerOrder?>(null) }
 
-    val activeOrders = orders.filter { !it.statusEnum.isTerminal }
-    val completedOrders = orders.filter { it.statusEnum.isTerminal }
+    // Naya order hamesha sabse upar — DAO sorting ke upar UI me bhi
+    // pakki sorting, taaki purana data kisi bhi kram me aaye to
+    // naya order neeche na dab jaye.
+    val sortedOrders = remember(orders) {
+        orders.sortedWith(
+            compareByDescending<CustomerOrder> { it.createdAt }
+                .thenByDescending { it.orderId }
+        )
+    }
+    LaunchedEffect(Unit) { vm.refreshMyOrders() }
+    val ordersListState = rememberLazyListState()
+    val newestOrderId = sortedOrders.firstOrNull()?.orderId
+    LaunchedEffect(newestOrderId, filter) {
+        if (newestOrderId != null) ordersListState.scrollToItem(0)
+    }
+    val activeOrders = sortedOrders.filter { !it.statusEnum.isTerminal }
+    val completedOrders = sortedOrders.filter { it.statusEnum.isTerminal }
     val visibleOrders = when (filter) {
-        OrderFilter.ALL -> orders
+        OrderFilter.ALL -> sortedOrders
         OrderFilter.ACTIVE -> activeOrders
         OrderFilter.COMPLETED -> completedOrders
     }
@@ -1934,7 +1968,8 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                    state = ordersListState,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -2035,9 +2070,9 @@ private fun OrderStatusChip(status: OrderStatus, hi: Boolean) {
         OrderStatus.PACKED -> Color(0xFFFFEDD5) to Color(0xFFC2410C)
         OrderStatus.PLACED, OrderStatus.ACCEPTED -> ProfileBlueBg to TrustBlue700
     }
-    Surface(shape = RoundedCornerShape(50.dp), color = bg, border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))) {
+    Surface(shape = RoundedCornerShape(50.dp), color = bg, border = BorderStroke(1.dp, fg.copy(alpha = 0.5f))) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -2049,14 +2084,14 @@ private fun OrderStatusChip(status: OrderStatus, hi: Boolean) {
                     OrderStatus.PLACED, OrderStatus.ACCEPTED -> Icons.Default.Schedule
                 },
                 null,
-                Modifier.size(15.dp),
+                Modifier.size(17.dp),
                 tint = fg
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 orderStatusLabel(status, hi),
                 color = fg,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1
             )
@@ -2897,7 +2932,7 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
     }
     Column(
         Modifier.fillMaxSize().background(ProfileBg).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).statusBarsPadding()
+            .padding(horizontal = 16.dp).statusBarsPadding().imePadding()
     ) {
         Spacer(Modifier.height(14.dp))
         Text(if (hi) "मेरा अकाउंट" else "My account", fontSize = 23.sp, fontWeight = FontWeight.Black, color = Slate900)
@@ -2915,14 +2950,18 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box {
                         if (session.photoUrl.isNotBlank()) {
+                            // Photo par theme ke rang ka ghaira — avatar
+                            // app ke neele theme se juda dikhta hai.
                             AsyncImage(
                                 model = session.photoUrl, contentDescription = "Profile photo",
-                                modifier = Modifier.size(72.dp).clip(CircleShape),
+                                modifier = Modifier.size(72.dp).clip(CircleShape)
+                                    .border(2.dp, TrustBlue700, CircleShape),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
                             Box(
-                                Modifier.size(72.dp).clip(CircleShape).background(TrustBlue100),
+                                Modifier.size(72.dp).clip(CircleShape).background(TrustBlue100)
+                                    .border(2.dp, TrustBlue700, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -2956,18 +2995,6 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
                                 Text(profile.phone, color = ProfileMuted, fontSize = 13.sp)
                             }
                         }
-                        if (session.email.isNotBlank()) {
-                            Spacer(Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Email, null, Modifier.size(14.dp), tint = ProfileMuted)
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    session.email, color = ProfileMuted, fontSize = 12.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            }
-                        }
                     }
                     // Edit sirf icon — naam/email ko poori jagah mile,
                     // text kate nahi.
@@ -2978,6 +3005,20 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.Edit, contentDescription = if (hi) "एडिट" else "Edit", Modifier.size(19.dp), tint = TrustBlue700)
                         }
+                    }
+                }
+                if (session.email.isNotBlank()) {
+                    // Email poori chaudai me ek line me — ".com" alag
+                    // line par kabhi nahi girega.
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Email, null, Modifier.size(15.dp), tint = ProfileMuted)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            session.email, color = ProfileMuted, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -3148,7 +3189,7 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
                 )
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(56.dp))
     }
 
     when (dialog) {

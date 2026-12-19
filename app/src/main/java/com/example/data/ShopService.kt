@@ -494,7 +494,15 @@ class ShopService {
                 ?: doc.numberField("pickupAt")?.toLong()
                 ?: doc.numberField("outForDeliveryAt")?.toLong()
                 ?: 0L,
-            createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
+            // createdAt number (ms ya seconds) ya Firestore Timestamp —
+            // teeno samjho. Pehle sirf number padha jata tha, isliye
+            // Timestamp wala purana order har sync par "abhi ka"
+            // bankar naye order se upar aa jata tha.
+            createdAt = doc.numberField("createdAt")?.toLong()?.let {
+                if (it in 1 until 100_000_000_000L) it * 1_000L else it
+            } ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                ?: doc.numberField("updatedAt")?.toLong()
+                ?: System.currentTimeMillis()
         )
     }
 }
