@@ -1,3 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GoVintoVendor" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <!-- Hamesha light brand look, phone dark mode me bhi: halka
+         background, status bar par gehre icon saaf dikhen. -->
+    <style name="Theme.GoVintoVendor" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F8FE</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <!-- System splash: logo + halka background, in-app splash se pehle
+             bhi GoVinto dikhe (Android 12+). -->
+        <item name="android:windowSplashScreenBackground">#F5F8FE</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/govinto_logo</item>
+    </style>
 </resources>

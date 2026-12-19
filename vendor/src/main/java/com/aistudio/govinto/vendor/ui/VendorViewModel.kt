@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -404,31 +405,43 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
      * the form open with the typed edits intact.
      */
     fun saveShop(shop: Shop, onResult: (Boolean) -> Unit = {}) {
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
-            // Area haath se nahi likha jata: GPS point se naam nikalo,
-            // address khaali. Geocoder fail ho to area khaali rahega,
-            // galat naam nahi jayega (Rohit, 2026-12-17).
-            val lat = shop.shopLat
-            val lng = shop.shopLng
-            val derivedArea = if (lat != null && lng != null) {
-                ShopLocationHelper.areaNameFromGps(getApplication(), lat, lng)
-            } else ""
-            val toSave = shop.copy(area = derivedArea, address = "")
-            runCatching { repository.saveShop(toSave) }
-                .onSuccess {
-                    _shop.value = it
-                    _message.value = VendorStrings.s("shopSaved", _lang.value)
-                    _screen.value = VendorScreen.SHOP
-                    startProductsAndOrders(it.cloudId)
-                    refreshFcmToken()
-                    onResult(true)
-                }
-                .onFailure {
-                    _message.value = friendlyError(it)
-                    onResult(false)
-                }
-            _busy.value = false
+            try {
+                // Poora save 25s me khatm hona chahiye — Geocoder ya
+                // Firestore (offline par server ack ka intezaar) atke to
+                // Loading hamesha ke liye nahi ghumega, saaf error aayega.
+                val saved = withTimeoutOrNull(25_000) {
+                    // Area haath se nahi likha jata: GPS point se naam
+                    // nikalo, address khaali. Geocoder fail ho to area
+                    // khaali rahega, galat naam nahi jayega (Rohit,
+                    // 2026-12-17).
+                    val lat = shop.shopLat
+                    val lng = shop.shopLng
+                    val derivedArea = if (lat != null && lng != null) {
+                        ShopLocationHelper.areaNameFromGps(getApplication(), lat, lng)
+                    } else ""
+                    repository.saveShop(shop.copy(area = derivedArea, address = ""))
+                } ?: throw IllegalStateException(
+                    if (_lang.value == "hi")
+                        "Dukaan save nahi ho payi — internet check karke phir Save dabayein"
+                    else
+                        "Shop could not be saved — check your internet and tap Save again"
+                )
+                _shop.value = saved
+                _message.value = VendorStrings.s("shopSaved", _lang.value)
+                _screen.value = VendorScreen.SHOP
+                startProductsAndOrders(saved.cloudId)
+                refreshFcmToken()
+                onResult(true)
+            } catch (e: Exception) {
+                Log.w(TAG, "Save shop failed", e)
+                _message.value = friendlyError(e)
+                onResult(false)
+            } finally {
+                _busy.value = false
+            }
         }
     }
 

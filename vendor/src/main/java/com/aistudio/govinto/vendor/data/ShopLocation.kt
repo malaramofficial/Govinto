@@ -10,6 +10,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import androidx.core.content.ContextCompat
 
@@ -57,12 +58,27 @@ object ShopLocationHelper {
         if (!Geocoder.isPresent()) return ""
         val geocoder = Geocoder(context, locale)
         val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            suspendCancellableCoroutine { cont ->
-                geocoder.getFromLocation(lat, lng, 1) { list -> cont.resume(list) }
-            }
+            // Jad (2026-12-20): sirf onGeocode wala lambda tha — Geocoder
+            // backend na ho (emulator) ya error aaye to onError chalta hai,
+            // resume kabhi nahi hota tha, aur Save shop hamesha Loading par
+            // atka rehta tha. Ab onError bhi resume karta hai + 5s timeout.
+            withTimeoutOrNull(5_000) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(list: MutableList<android.location.Address>) {
+                            if (cont.isActive) cont.resume(list)
+                        }
+                        override fun onError(errorMessage: String?) {
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                    })
+                }
+            }.orEmpty()
         } else {
             @Suppress("DEPRECATION")
-            withContext(Dispatchers.IO) { geocoder.getFromLocation(lat, lng, 1) }
+            withTimeoutOrNull(5_000) {
+                withContext(Dispatchers.IO) { geocoder.getFromLocation(lat, lng, 1) }
+            }.orEmpty()
         }
         val a = addresses?.firstOrNull() ?: return ""
         val candidates = listOf(a.subLocality, a.featureName, a.locality, a.subAdminArea)

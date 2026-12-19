@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -152,7 +153,7 @@ fun VendorApp(
     var showSplash by remember { mutableStateOf(!openOrders && notificationOrderId == null) }
     LaunchedEffect(Unit) {
         if (showSplash) {
-            delay(1500)
+            delay(2500)
             showSplash = false
         }
     }
@@ -180,7 +181,7 @@ fun VendorApp(
                 },
                 lang = lang,
                 onToggleLang = { viewModel.setLanguage(if (lang == "hi") "en" else "hi") },
-                showSignOut = user != null,
+                showSignOut = user != null && screen != VendorScreen.LOGIN,
                 onSignOut = { viewModel.signOut() }
             )
         },
@@ -197,7 +198,7 @@ fun VendorApp(
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
             // Listener failure: user-facing error + retry, never a crash
             // or a silently blank screen.
             syncError?.let { errorText ->
@@ -549,7 +550,7 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (shop == null) {
@@ -704,7 +705,7 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 }
                 Text(s("saveShop"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(40.dp))
         }
     }
 }
@@ -971,7 +972,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(
@@ -1405,7 +1406,7 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
         pricePaise != null && stockQty != null && stockQty >= 0
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("productNameEn")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
