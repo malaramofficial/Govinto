@@ -495,19 +495,19 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: 
             verticalArrangement = Arrangement.Center
         ) {
             Box(
-                Modifier.size(30.dp).clip(CircleShape)
+                Modifier.size(26.dp).clip(CircleShape)
                     .background(if (selected) Color.White.copy(alpha = 0.18f) else shopCategoryColor(cat)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    shopCategoryIcon(cat), null, Modifier.size(17.dp),
+                    shopCategoryIcon(cat), null, Modifier.size(15.dp),
                     tint = if (selected) Color.White else shopCategoryInk(cat)
                 )
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 label,
-                fontSize = labelSize, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                fontSize = labelSize, lineHeight = 12.sp, fontWeight = FontWeight.Bold,
                 color = if (selected) Color.White else Slate900,
                 maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -824,11 +824,11 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Patli patti (mockup jaisi): bayein location/area, dayein
         // Hindi/EN toggle aur cart badge ke saath. Jagah kam khati hai.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 0.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                GoVintoWordmark(20.sp)
+                GoVintoWordmark(18.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.LocationOn, null, Modifier.size(14.dp), tint = TrustBlue700)
                     Spacer(Modifier.width(3.dp))
@@ -854,7 +854,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             )
             Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.size(42.dp).clip(CircleShape).background(TrustBlue100)
+                Modifier.size(38.dp).clip(CircleShape).background(TrustBlue100)
                     .clickable {
                         if (cart.isEmpty) {
                             vm.cartMessage.value = if (hi) "कार्ट खाली है — पहले सामान जोड़ें।" else "Cart is empty — add items first."
@@ -898,7 +898,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         }
         OutlinedTextField(
             value = search, onValueChange = { vm.shopSearch.value = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).heightIn(min = 50.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).heightIn(min = 46.dp),
             placeholder = { Text(if (hi) "सामान खोजें — चार्जर, चावल" else "Search items — charger, rice", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
@@ -951,7 +951,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             // Ek hi patli patti: label, chips aur clear saath-saath —
             // pehla dukaan card pehli nazar me pura dikhe isliye jagah bachaai.
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -960,7 +960,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
                 items(recentSearches) { recent ->
                     Surface(shape = RoundedCornerShape(16.dp), color = Slate100, modifier = Modifier.clickable { vm.shopSearch.value = recent }) {
-                        Text(recent, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                        Text(recent, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
                     }
                 }
                 item {
@@ -1033,23 +1033,22 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             // scroll hote hain — pehla card bottom nav ke peeche aadha
             // chhupa nahi rehta, poora card hamesha pahunch me hai.
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, top = 2.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 0.dp, end = 20.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 item {
                     // Saari 8 categories 4x2 grid me ek saath — koi
                     // tile screen se bahar scroll me chhupa nahi.
                     Column(
-                        Modifier.padding(vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         vm.shopCategories.chunked(4).forEach { rowCats ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowCats.forEach { cat ->
                                     CategoryTile(
                                         cat = cat, hi = hi, selected = category == cat,
-                                        modifier = Modifier.weight(1f).height(72.dp)
+                                        modifier = Modifier.weight(1f).height(64.dp)
                                     ) { vm.shopCategory.value = cat }
                                 }
                                 repeat(4 - rowCats.size) { Spacer(Modifier.weight(1f)) }
@@ -1060,7 +1059,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 item {
                     Text(
                         if (hi) "आस-पास की दुकानें" else "Shops near you",
-                        fontSize = 16.sp, fontWeight = FontWeight.Black, color = Slate900
+                        fontSize = 15.sp, fontWeight = FontWeight.Black, color = Slate900
                     )
                 }
                 if (items.isEmpty() && shopsLoading) {
@@ -1114,7 +1113,7 @@ private fun ReadySearchResultCard(
     val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
     val atCap = qty >= cap && cap > 0
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
             else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(shopCategoryColor(shop.category)), contentAlignment = Alignment.Center) { Icon(productIcon(product), null, Modifier.size(30.dp), tint = shopCategoryInk(shop.category)) }
             Spacer(Modifier.width(12.dp))
@@ -1168,33 +1167,35 @@ private fun ReadySearchResultCard(
     // hidden) but is badged so the customer knows delivery is not available.
     val outOfRange = !shop.isDemoShop && distanceKm != null && distanceKm > DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             // Saaf category illustration: halke rang par professional
             // vector icon gol ghare me (emoji nahi).
             Box(
-                Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(16.dp))
+                Modifier.size(width = 64.dp, height = 64.dp).clip(RoundedCornerShape(14.dp))
                     .background(shopCategoryColor(shop.category)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    Modifier.size(52.dp).clip(CircleShape).background(TrueWhite),
+                    Modifier.size(44.dp).clip(CircleShape).background(TrueWhite),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(shopCategoryIcon(shop.category), null, Modifier.size(28.dp), tint = shopCategoryInk(shop.category))
+                    Icon(shopCategoryIcon(shop.category), null, Modifier.size(24.dp), tint = shopCategoryInk(shop.category))
                 }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(shop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (shop.isDemoShop) {
-                    Spacer(Modifier.height(3.dp))
-                    Surface(shape = RoundedCornerShape(50.dp), color = TrustBlue100) {
-                        Text(
-                            if (hi) "डेमो दुकान" else "Demo shop",
-                            color = TrustBlue700, fontSize = 10.sp, fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(shop.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (shop.isDemoShop) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(shape = RoundedCornerShape(50.dp), color = TrustBlue100) {
+                            Text(
+                                if (hi) "डेमो दुकान" else "Demo shop",
+                                color = TrustBlue700, fontSize = 10.sp, fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
                 Text(
@@ -1210,7 +1211,7 @@ private fun ReadySearchResultCard(
                 if (shop.address.isNotBlank() && normName.isNotBlank() &&
                     !normAddress.contains(normName) && !normName.contains(normAddress))
                     Text(shop.address, color = Slate600, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     if (shop.isOpen) if (hi) "● खुली है" else "● Open now" else if (hi) "● अभी बंद है" else "● Closed now",
                     color = if (shop.isOpen) Color(0xFF2E7D32) else Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold
