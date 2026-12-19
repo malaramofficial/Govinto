@@ -404,17 +404,19 @@ private fun BrandHeader(
                     Text(
                         "Namaste, ${profile?.name?.ifBlank { "Rider" } ?: "Rider"}",
                         color = Color.White,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         if (profile?.isOnline == true) "Aap Online hain — naye order aayenge"
                         else "Aap Offline hain — notification nahi aayenge",
                         color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -423,7 +425,7 @@ private fun BrandHeader(
                     color = Color.White.copy(alpha = 0.16f)
                 ) {
                     Row(
-                        Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -682,17 +684,26 @@ private fun StatCard(
         border = BorderStroke(1.dp, CardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = BrandBlue,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
                 Text(
                     label,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.heightIn(min = 26.dp)
                 )
             }
             Spacer(Modifier.height(3.dp))
@@ -1393,11 +1404,12 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
                     Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (packed) "Dukaan ko call" else "Customer ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (packed) "Dukaan ko call" else "Customer ko call", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = {
@@ -1419,11 +1431,12 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                         .weight(1f)
                         .height(52.dp),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
                 ) {
                     Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!packed && RiderOrderLogic.customerDirectionsUrl(order) == null) {
@@ -1877,11 +1890,12 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dukaan ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Dukaan ko call", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1894,11 +1908,12 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dukaan ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Dukaan ka rasta", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1932,11 +1947,12 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Customer ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Customer ko call", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { openCustomerDirections(context, order) },
@@ -1946,11 +1962,12 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Customer ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Customer ka rasta", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         if (RiderOrderLogic.customerDirectionsUrl(order) == null) {
