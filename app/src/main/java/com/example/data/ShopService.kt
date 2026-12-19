@@ -227,12 +227,25 @@ class ShopService {
                 // Number-coerced: a Double pricePaise must not become Rs 0.
                 val pricePaise = snap.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L
                 require(pricePaise > 0) { "$displayName की कीमत set नहीं है — ऑर्डर नहीं हो सकता।" }
-                tx.update(
-                    productRef, mapOf(
-                        "stockQty" to stock - cartItem.qty,
-                        "updatedAt" to createdAt
+                // Stock ghataana sirf tab jab product doc me stockQty
+                // field asal me ho. Demo dukaan ke products console se
+                // bane hain (sirf "stock" field, stockQty nahi) aur
+                // firestore.rules ka stock-decrement niyam stockQty
+                // maangta hai — bina field ke tx.update poori
+                // transaction ko PERMISSION_DENIED kar deta tha, isliye
+                // demo order lag hi nahi raha tha (wasmdroid test
+                // 2026-12-19). Demo stock ghataana bhi nahi hai, warna
+                // reviewer ke test order se demo saaman khatm ho jayega.
+                // Legacy product (sirf "stock") par bhi order rukna
+                // nahi chahiye — stock check upar ho chuka hai.
+                if (!isDemoShop && snap.get("stockQty") is Number) {
+                    tx.update(
+                        productRef, mapOf(
+                            "stockQty" to stock - cartItem.qty,
+                            "updatedAt" to createdAt
+                        )
                     )
-                )
+                }
                 subtotal += pricePaise * cartItem.qty
                 OrderItem(
                     productId = cartItem.product.productId,

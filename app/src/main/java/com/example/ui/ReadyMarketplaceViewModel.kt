@@ -894,14 +894,25 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
     }
 
+    /** Cart jis dukaan ka hai wahi dukaan — selectedShop se alag ho sakti hai. */
+    fun cartShop(): Shop? = shops.value.find { it.shopId == cart.value.shopId }
+
     fun openCheckout() {
         if (cart.value.isEmpty) return
         // Guest browsing ends here: ordering needs a Google account.
         if (!userSession.value.isLoggedIn) { requestLogin(); return }
-        val shop = _selectedShop.value
-        if (shop != null) {
-            shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
+        // Checkout hamesha CART wali dukaan ka khulega. Pehle selectedShop
+        // use hota tha: Electro ka cart lekar Demo dukaan kholne par
+        // checkout "GoVinto Demo Store" ke naam se Electro ke saaman ke
+        // saath khul gaya tha (wasmdroid test 2026-12-19).
+        val shop = cartShop() ?: _selectedShop.value?.takeIf { it.shopId == cart.value.shopId }
+        if (shop == null) {
+            cartMessage.value = if (hi()) "कार्ट वाली दुकान अब नहीं मिली — कार्ट खाली करके फिर सामान चुनें।"
+                else "The cart's shop is no longer available — clear the cart and pick items again."
+            return
         }
+        _selectedShop.value = shop
+        shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
         // Re-validate the cart against the freshest catalogue: stock/price/
         // availability may have changed since items were added. Search adds
         // may not have the shop catalogue in shopProducts yet, so fall back
@@ -952,28 +963,34 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         val shop = selectedShop.value
         val currentCart = cart.value
         if (shop == null || currentCart.isEmpty) {
-            orderError.value = "कार्ट खाली है। पहले सामान चुनें।"
+            orderError.value = if (hi()) "कार्ट खाली है। पहले सामान चुनें।" else "Cart is empty. Pick items first."
+            return
+        }
+        if (shop.shopId != currentCart.shopId) {
+            // Checkout galat dukaan ke naam se kabhi na khule.
+            orderError.value = if (hi()) "कार्ट किसी दूसरी दुकान का है — कार्ट वाली दुकान से ही ऑर्डर होगा।"
+                else "This cart belongs to another shop — order from that shop instead."
             return
         }
         val name = checkoutName.value.trim()
         val address = checkoutAddress.value.trim()
-        if (name.length < 2) { orderError.value = "कृपया सही नाम लिखें।"; return }
+        if (name.length < 2) { orderError.value = if (hi()) "कृपया सही नाम लिखें।" else "Please enter your correct name."; return }
         // Rohit ka niyam: sahi mobile bina order nahi, demo dukaan par bhi.
         // Button band hona hi kaafi nahi — yahan dobara pakka check hai.
         val phone = PhoneValidation.normalize(checkoutPhone.value)
         if (phone == null) {
-            orderError.value = "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू होने वाला 10 अंकों का नंबर लिखें)।"
+            orderError.value = if (hi()) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू होने वाला 10 अंकों का नंबर लिखें)।" else "A valid mobile number is required to order (10 digits starting with 6-9)."
             return
         }
         checkoutPhone.value = phone
-        if (address.length < 10) { orderError.value = "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।"; return }
+        if (address.length < 10) { orderError.value = if (hi()) "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" else "Please write your full address (at least 10 characters)."; return }
         // Re-validate cart impossibility at checkout (shop may have closed,
         // stock/price may have changed since the cart was built).
         shopOrderBlockReason(shop)?.let { orderError.value = it; return }
         val freshById = shopProducts.value.associateBy { it.productId }
         for (item in currentCart.items) {
             if (item.qty !in 1..MAX_QTY_PER_PRODUCT) {
-                orderError.value = "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।"
+                orderError.value = if (hi()) "एक सामान ज़्यादा से ज़्यादा $MAX_QTY_PER_PRODUCT ही ऑर्डर हो सकता है।" else "At most $MAX_QTY_PER_PRODUCT of one item per order."
                 return
             }
             val fresh = freshById[item.product.productId]
@@ -985,23 +1002,24 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
         val location = deliveryLocation.value
         if (location == null && !shop.isDemoShop) {
-            orderError.value = "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा। ऊपर 'मेरी location' button दबाएँ।"
+            orderError.value = if (hi()) "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा। ऊपर 'मेरी location' button दबाएँ।" else "Share your current location for delivery — ordering needs it. Tap 'My location' above."
             return
         }
         // Current/live location only: a stale fix would send the rider to
         // the wrong place on Maps. Demo shop is exempt (store review).
         if (!shop.isDemoShop && location != null && !location.isFresh()) {
-            orderError.value = "आपकी location पुरानी है — 'बदलें / Refresh' दबाकर current location फिर से share करें, तभी ऑर्डर होगा।"
+            orderError.value = if (hi()) "आपकी location पुरानी है — 'बदलें / Refresh' दबाकर current location फिर से share करें, तभी ऑर्डर होगा।" else "Your location is old — tap 'Change / Refresh' to share your current location, then order."
             return
         }
         val distance = orderDistanceKm(shop)
         if (distance == null) {
-            orderError.value = "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।"
+            orderError.value = if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now."
             return
         }
         if (!shop.isDemoShop && distance > effectiveRadiusKm(shop)) {
             serviceUnavailable.value = true
-            orderError.value = "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
+            orderError.value = if (hi()) "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
+                else "GoVinto is not in your area yet — the shop is ${"%.1f".format(distance)} km away (limit ${effectiveRadiusKm(shop).toInt()} km)."
             return
         }
         // Minimum order nahi hai — chhota order bhi chalega.
@@ -1034,7 +1052,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 cart.value = Cart()
                 checkoutOpen.value = false
                 _selectedShop.value = null
-                orderSuccess.value = "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(6)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।"
+                orderSuccess.value = if (hi()) "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(6)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।" else "Order placed! Order #${order.orderId.take(6)} — status will show here once the shop accepts."
                 _screen.value = "orders"
                 refreshMyOrders(force = true)
             } catch (e: Exception) {
@@ -1099,7 +1117,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun cancelOrder(order: CustomerOrder) = viewModelScope.launch {
         try {
             repository.cancelOrder(order)
-            orderSuccess.value = "ऑर्डर रद्द कर दिया गया।"
+            orderSuccess.value = if (hi()) "ऑर्डर रद्द कर दिया गया।" else "Order cancelled."
         } catch (e: Exception) {
             orderError.value = friendlyError(e, "ऑर्डर रद्द नहीं हो सका — फिर कोशिश करें।", "Order could not be cancelled — please retry.")
         }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -534,8 +535,8 @@ private fun FreeDeliveryOfferPopup(hi: Boolean, permissionsSettled: Boolean) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (hi) "₹499+ पर डिलीवरी आधी • 🛵 24 घंटे में डिलीवरी • नकद (COD)"
-                    else "Half delivery fee on ₹499+ • 🛵 Within 24 hours • Cash on Delivery",
+                    if (hi) "₹499+ पर डिलीवरी आधी • ₹699 से कम पर delivery charge लगेगा • 🛵 24 घंटे में डिलीवरी • नकद (COD)"
+                    else "Half delivery fee on ₹499+ • Delivery charge applies below ₹699 • 🛵 Within 24 hours • Cash on Delivery",
                     fontSize = 13.sp, color = Slate600, fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
@@ -661,7 +662,9 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "📍 " + when {
-                    areaName.isNotBlank() -> areaName
+                    // Area ka naam dukaan ke data me Hindi me hota hai;
+                    // English mode me Hindi naam ki jagah saaf label.
+                    areaName.isNotBlank() && (hi || areaName.none { it in '\u0900'..'\u097F' }) -> areaName
                     deliveryLocation != null -> if (hi) "मेरी location" else "My location"
                     else -> if (hi) "Location set नहीं है" else "Location not set"
                 },
@@ -677,7 +680,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             )
             Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.size(38.dp).clip(CircleShape).background(TrustBlue100)
+                Modifier.size(48.dp).clip(CircleShape).background(TrustBlue100)
                     .clickable {
                         if (cart.isEmpty) {
                             vm.cartMessage.value = if (hi) "कार्ट खाली है — पहले सामान जोड़ें।" else "Cart is empty — add items first."
@@ -853,7 +856,9 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             Text(
                 if (hi) "आस-पास की दुकानें" else "Shops near you",
                 fontSize = 18.sp, fontWeight = FontWeight.Black, color = Slate900,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)
+                modifier = Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
             )
             if (items.isEmpty() && shopsLoading) {
                 Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -870,12 +875,13 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         }
         // Cart bar on Home too: items added from search must be checkout-able
         // without first opening the shop.
-        if (!cart.isEmpty && selectedShop != null) {
-            val distanceKm = vm.orderDistanceKm(selectedShop!!)
+        val cartShop = allShops.find { it.shopId == cart.shopId }
+        if (!cart.isEmpty && cartShop != null) {
+            val distanceKm = vm.orderDistanceKm(cartShop)
             Surface(color = TrustBlue700, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
-                        Text("${selectedShop!!.name} • ${cart.totalQty} ${if (hi) "सामान" else "items"}", color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${cartShop.name} • ${cart.totalQty} ${if (hi) "सामान" else "items"}", color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
                     }
                     Button(onClick = { vm.openCheckout() }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = TrustBlue700)) {
@@ -918,7 +924,7 @@ private fun ReadySearchResultCard(
                         if (shop.area.isNotBlank()) append(" • ${shop.area}")
                     },
                     color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable { onOpenShop() }.padding(vertical = 2.dp)
                 )
                 if (blockReason != null && qty == 0) {
@@ -1097,11 +1103,20 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             }
         }
         if (!cart.isEmpty) {
+            // Cart dusri dukaan ka ho to saaf batao — checkout cart wali
+            // dukaan ke naam se hi khulega (galat naam kabhi nahi).
+            val cartOfThisShop = cart.shopId == shop.shopId
+            val cartShopName = vm.cartShop()?.name.orEmpty()
             Surface(color = TrustBlue700, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("${cart.totalQty} ${if (hi) "सामान" else "items"}", color = Color.White, fontSize = 12.sp)
-                        Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (cartOfThisShop) "${cart.totalQty} ${if (hi) "सामान" else "items"}"
+                            else if (hi) "कार्ट में $cartShopName का सामान है"
+                            else "Cart has items from $cartShopName",
+                            color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(PriceFormat.formatPaise(cart.totalPaise(if (cartOfThisShop) distanceKm else vm.cartShop()?.let { vm.orderDistanceKm(it) })), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
                     }
                     Button(onClick = { vm.openCheckout() }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = TrustBlue700)) {
                         Icon(Icons.Default.ShoppingCart, null, Modifier.size(18.dp))
@@ -1597,12 +1612,13 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
                         Spacer(Modifier.height(18.dp))
                         Button(
                             onClick = { vm.setScreen("home") },
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(14.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                         ) {
                             Icon(Icons.Default.Storefront, null, Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (hi) "दुकानें देखें" else "Browse shops", fontWeight = FontWeight.Bold)
+                            Text(if (hi) "दुकानें देखें" else "Browse shops", fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
