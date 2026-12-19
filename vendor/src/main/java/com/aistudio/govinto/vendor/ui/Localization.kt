@@ -25,6 +25,7 @@ object VendorStrings {
         "shopSaved" to ("दुकान सेव हो गई" to "Shop saved"),
         "orders" to ("ऑर्डर" to "Orders"),
         "newOrder" to ("नया ऑर्डर!" to "New order!"),
+        "orderCancelledPopup" to ("ऑर्डर रद्द हो गया" to "Order cancelled"),
         "newOrdersCount" to ("नए ऑर्डर" to "new orders"),
         "products" to ("सामान" to "Products"),
         "addProduct" to ("सामान जोड़ें" to "Add product"),

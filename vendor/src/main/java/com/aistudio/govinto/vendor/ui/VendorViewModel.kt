@@ -66,6 +66,10 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private val _newOrderArrived = MutableStateFlow(false)
     val newOrderArrived: StateFlow<Boolean> = _newOrderArrived.asStateFlow()
 
+    /** Upar se slide hone wala popup (naya order / cancel). Null = koi popup nahi. */
+    private val _orderPopup = MutableStateFlow<OrderPopupEvent?>(null)
+    val orderPopup: StateFlow<OrderPopupEvent?> = _orderPopup.asStateFlow()
+
     private val _selectedOrder = MutableStateFlow<VendorOrder?>(null)
     val selectedOrder: StateFlow<VendorOrder?> = _selectedOrder.asStateFlow()
 
@@ -86,7 +90,19 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     private val _shopToggleBusy = MutableStateFlow(false)
     val shopToggleBusy: StateFlow<Boolean> = _shopToggleBusy.asStateFlow()
 
-    private var previousNewIds: Set<String> = emptySet()
+    /**
+     * Popup detection ka baseline: orderId -> last dekha status.
+     * Null = pehla load abhi baki hai; pehli list sirf baseline banti hai,
+     * us par koi popup nahi (app khulte hi purane orders par popup na aaye).
+     */
+    private var knownOrderStatuses: Map<String, OrderStatus>? = null
+    /** Jin orders par popup ho chuka (kind:id) — ek order par dobara nahi. */
+    private val popupShownKeys = mutableSetOf<String>()
+    /** Dukaan-daar ne khud cancel kiye orders — un par cancel popup nahi. */
+    private val selfCancelledIds = mutableSetOf<String>()
+    /** Ek popup dikh raha ho to baaki line me (zyada se zyada 5). */
+    private val orderPopupQueue = ArrayDeque<OrderPopupEvent>()
+    private var orderPopupSeq = 0L
     private var syncStarted = false
     private var currentUid: String? = null
     /** The exact token last confirmed saved; a rotated token differs and re-saves. */
@@ -146,7 +162,11 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         syncStarted = false
         fcmTokenSavedFor = null
         fcmTokenInFlight = false
-        previousNewIds = emptySet()
+        knownOrderStatuses = null
+        popupShownKeys.clear()
+        selfCancelledIds.clear()
+        orderPopupQueue.clear()
+        _orderPopup.value = null
         restockAttemptedIds.clear()
         areaRefreshAttempted.clear()
         pendingNotificationOrderId = null
@@ -208,6 +228,9 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         productsJob?.cancel(); productsJob = null
         shopJob?.cancel(); shopJob = null
         syncStarted = false
+        // Dobara connect par pehli list phir baseline banegi (purane par popup nahi);
+        // popupShownKeys rehta hai taaki dikh chuka popup dobara na aaye.
+        knownOrderStatuses = null
         viewModelScope.launch { startShopSync() }
     }
 
@@ -263,14 +286,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     .collect { list ->
                         runCatching {
-                            val newIds = list.filter { it.orderStatus == OrderStatus.PLACED }
-                                .map { it.cloudId }.toSet()
-                            // A NEW order that was not there before, while the app was
-                            // already open, is a fresh arrival — flash the banner.
-                            if (previousNewIds.isNotEmpty() && (newIds - previousNewIds).isNotEmpty()) {
-                                _newOrderArrived.value = true
-                            }
-                            previousNewIds = newIds
+                            detectOrderPopups(list)
                             _orders.value = list
                             // Keep the open detail screen in sync with live updates.
                             _selectedOrder.value?.let { selected ->
@@ -514,7 +530,11 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun acceptOrder(order: VendorOrder) = updateOrder({ repository.acceptOrder(it) }, order)
     fun packOrder(order: VendorOrder) = updateOrder({ repository.packOrder(it) }, order)
-    fun cancelOrder(order: VendorOrder) = updateOrder({ repository.cancelOrder(it) }, order)
+    fun cancelOrder(order: VendorOrder) {
+        // Khud cancel kiya hai — dukaan-daar ko pata hai, cancel popup nahi chahiye.
+        if (order.cloudId.isNotBlank()) selfCancelledIds.add(order.cloudId)
+        updateOrder({ repository.cancelOrder(it) }, order)
+    }
 
     // No vendor mark-delivered: the rider delivers and marks DELIVERED.
 
@@ -552,6 +572,60 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun goTo(screen: VendorScreen) {
         _screen.value = screen
+    }
+
+    /**
+     * Naya order aur cancel detect karke popup line me lagata hai.
+     * Pehli list (app khulna / dobara connect) sirf baseline hai — popup nahi.
+     * Uske baad: pehli baar dikha PLACED order = naya order popup;
+     * pehle se maujood order ka status CANCELLED ho jaye = cancel popup
+     * (khud cancel kiya ho to nahi). Ek order par ek hi baar popup.
+     */
+    private fun detectOrderPopups(list: List<VendorOrder>) {
+        val current = list.filter { it.cloudId.isNotBlank() }
+            .associate { it.cloudId to it.orderStatus }
+        val known = knownOrderStatuses
+        knownOrderStatuses = current
+        if (known == null) return // baseline — purane orders par popup nahi
+        for (order in list) {
+            if (order.cloudId.isBlank()) continue
+            val previous = known[order.cloudId]
+            val kind = when {
+                previous == null && order.orderStatus == OrderStatus.PLACED ->
+                    OrderPopupKind.NEW_ORDER
+                previous != null && previous != OrderStatus.CANCELLED &&
+                    order.orderStatus == OrderStatus.CANCELLED &&
+                    order.cloudId !in selfCancelledIds ->
+                    OrderPopupKind.ORDER_CANCELLED
+                else -> null
+            } ?: continue
+            if (!popupShownKeys.add("${kind.name}:${order.cloudId}")) continue
+            if (kind == OrderPopupKind.NEW_ORDER) _newOrderArrived.value = true
+            val event = OrderPopupEvent(
+                seq = ++orderPopupSeq,
+                kind = kind,
+                orderId = order.cloudId,
+                totalPaise = order.totalPaise,
+                itemCount = order.items.sumOf { it.quantity }
+            )
+            if (_orderPopup.value == null) {
+                _orderPopup.value = event
+            } else if (orderPopupQueue.size < 5) {
+                orderPopupQueue.addLast(event)
+            }
+        }
+    }
+
+    /** Popup band (auto/tap/X) — line me agla ho to wo dikhao. Purana seq ignore. */
+    fun dismissOrderPopup(seq: Long) {
+        if (_orderPopup.value?.seq != seq) return
+        _orderPopup.value = orderPopupQueue.removeFirstOrNull()
+    }
+
+    /** Popup tap: wo order kholo, phir popup band karke agla dikhao. */
+    fun openPopupOrder(event: OrderPopupEvent) {
+        _orders.value.firstOrNull { it.cloudId == event.orderId }?.let { openOrderDetail(it) }
+        dismissOrderPopup(event.seq)
     }
 
     fun dismissNewOrderBanner() {

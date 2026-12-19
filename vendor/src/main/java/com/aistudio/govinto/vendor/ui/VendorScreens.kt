@@ -128,6 +128,7 @@ fun VendorApp(
     val shop by viewModel.shop.collectAsState()
     val message by viewModel.message.collectAsState()
     val newArrived by viewModel.newOrderArrived.collectAsState()
+    val orderPopup by viewModel.orderPopup.collectAsState()
     val newCount by viewModel.newOrderCount.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val syncError by viewModel.syncError.collectAsState()
@@ -162,6 +163,9 @@ fun VendorApp(
         return
     }
 
+    // Popup overlay ke liye poori screen ka Box; popup sirf apne card
+    // jitni jagah leta hai, neeche ka content/button block nahi hota.
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -245,6 +249,18 @@ fun VendorApp(
             }
             }
         }
+    }
+
+    // Naya order / cancel popup — upar se slide, sound ke saath.
+    orderPopup?.let { event ->
+        OrderPopupOverlay(
+            event = event,
+            lang = lang,
+            modifier = Modifier.align(Alignment.TopCenter),
+            onDismiss = { viewModel.dismissOrderPopup(event.seq) },
+            onTap = { viewModel.openPopupOrder(event) }
+        )
+    }
     }
 
     message?.let { text ->
