@@ -125,6 +125,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -175,6 +176,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int = 0) {
@@ -473,7 +475,7 @@ private fun shopCategoryColor(c: String): Color = when (canonicalCategory(c)) {
 
 /** Chaukor category tile (design photo jaisa): icon upar, naam neeche. */
 @Composable
-private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: Modifier = Modifier.size(width = 92.dp, height = 94.dp), onClick: () -> Unit) {
+private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: Modifier = Modifier.size(width = 92.dp, height = 72.dp), onClick: () -> Unit) {
     // "General Store" / "जनरल स्टोर" do line ka naam hai: tile ki
     // unchai aur akshar ka size aisa rakha hai ki dono line poori
     // dikhen, dusri line kate ya ellipsis me na jaye. Lambe ek-shabd
@@ -488,21 +490,21 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: 
         modifier = modifier.clickable { onClick() }
     ) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp),
+            Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape)
+                Modifier.size(30.dp).clip(CircleShape)
                     .background(if (selected) Color.White.copy(alpha = 0.18f) else shopCategoryColor(cat)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    shopCategoryIcon(cat), null, Modifier.size(20.dp),
+                    shopCategoryIcon(cat), null, Modifier.size(17.dp),
                     tint = if (selected) Color.White else shopCategoryInk(cat)
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 label,
                 fontSize = labelSize, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
@@ -822,11 +824,11 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Patli patti (mockup jaisi): bayein location/area, dayein
         // Hindi/EN toggle aur cart badge ke saath. Jagah kam khati hai.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.govinto_logo), contentDescription = "GoVinto", modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                GoVintoWordmark(22.sp)
+                GoVintoWordmark(20.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.LocationOn, null, Modifier.size(14.dp), tint = TrustBlue700)
                     Spacer(Modifier.width(3.dp))
@@ -852,7 +854,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             )
             Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.size(48.dp).clip(CircleShape).background(TrustBlue100)
+                Modifier.size(42.dp).clip(CircleShape).background(TrustBlue100)
                     .clickable {
                         if (cart.isEmpty) {
                             vm.cartMessage.value = if (hi) "कार्ट खाली है — पहले सामान जोड़ें।" else "Cart is empty — add items first."
@@ -896,7 +898,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         }
         OutlinedTextField(
             value = search, onValueChange = { vm.shopSearch.value = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).heightIn(min = 50.dp),
             placeholder = { Text(if (hi) "सामान खोजें — चार्जर, चावल" else "Search items — charger, rice", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
@@ -946,15 +948,23 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             }
         }
         if (!searching && recentSearches.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (hi) "हाल की खोज" else "Recent searches", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate600)
-                Text(if (hi) "साफ़ करें" else "Clear", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrustBlue700, modifier = Modifier.clickable { vm.clearRecentSearches() }.padding(4.dp))
-            }
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Ek hi patli patti: label, chips aur clear saath-saath —
+            // pehla dukaan card pehli nazar me pura dikhe isliye jagah bachaai.
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text(if (hi) "हाल की खोज" else "Recent", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                }
                 items(recentSearches) { recent ->
                     Surface(shape = RoundedCornerShape(16.dp), color = Slate100, modifier = Modifier.clickable { vm.shopSearch.value = recent }) {
-                        Text(recent, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                        Text(recent, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
                     }
+                }
+                item {
+                    Text(if (hi) "साफ़ करें" else "Clear", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrustBlue700, modifier = Modifier.clickable { vm.clearRecentSearches() }.padding(4.dp))
                 }
             }
         }
@@ -1023,23 +1033,23 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             // scroll hote hain — pehla card bottom nav ke peeche aadha
             // chhupa nahi rehta, poora card hamesha pahunch me hai.
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 2.dp, end = 20.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 item {
                     // Saari 8 categories 4x2 grid me ek saath — koi
                     // tile screen se bahar scroll me chhupa nahi.
                     Column(
-                        Modifier.padding(vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Modifier.padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         vm.shopCategories.chunked(4).forEach { rowCats ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowCats.forEach { cat ->
                                     CategoryTile(
                                         cat = cat, hi = hi, selected = category == cat,
-                                        modifier = Modifier.weight(1f).height(94.dp)
+                                        modifier = Modifier.weight(1f).height(72.dp)
                                     ) { vm.shopCategory.value = cat }
                                 }
                                 repeat(4 - rowCats.size) { Spacer(Modifier.weight(1f)) }
@@ -1050,7 +1060,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 item {
                     Text(
                         if (hi) "आस-पास की दुकानें" else "Shops near you",
-                        fontSize = 18.sp, fontWeight = FontWeight.Black, color = Slate900
+                        fontSize = 16.sp, fontWeight = FontWeight.Black, color = Slate900
                     )
                 }
                 if (items.isEmpty() && shopsLoading) {
@@ -1514,14 +1524,42 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     // isliye yahan upar rakha hai (andar rakha to footer me unresolved).
     val locationMissing = !shop.isDemoShop && deliveryLocation == null
     val locationStale = !shop.isDemoShop && deliveryLocation != null && !deliveryLocation!!.isFresh()
+    val checkoutScroll = rememberScrollState()
+    val checkoutScope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(checkoutScroll).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeCheckout() }) { Icon(Icons.Default.ArrowBack, null) }
             Text(if (hi) "ऑर्डर करें" else "Checkout", fontSize = 26.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
         }
         Text(shop.name, color = Slate600, fontWeight = FontWeight.Bold)
         if (shop.isDemoShop) Text(if (hi) "डेमो दुकान — यह टेस्ट ऑर्डर है" else "Demo shop — this is a test order", color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(TrustBlue100), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Home, null, Modifier.size(20.dp), tint = TrustBlue700)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (hi) "डिलीवरी का पता" else "Delivery address", fontWeight = FontWeight.Black, fontSize = 15.sp, color = Slate900)
+                    if (name.isNotBlank() || phone.isNotBlank()) {
+                        Text(listOf(name.trim(), phone.trim()).filter { it.isNotBlank() }.joinToString(" • "), color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        address.ifBlank { if (hi) "पता अभी नहीं लिखा है — नीचे पूरा पता लिखें, तभी ऑर्डर होगा।" else "No address yet — write your full address below to order." },
+                        color = if (address.isBlank()) MaterialTheme.colorScheme.error else Slate900,
+                        fontSize = 13.sp, fontWeight = if (address.isBlank()) FontWeight.Bold else FontWeight.SemiBold
+                    )
+                    if (profile.address.isNotBlank() && address.trim() == profile.address.trim()) {
+                        Text(if (hi) "सहेजा गया पता लग रहा है" else "Using your saved address", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                TextButton(onClick = { checkoutScope.launch { checkoutScroll.animateScrollTo(checkoutScroll.maxValue) } }) {
+                    Text(if (address.isBlank()) if (hi) "लिखें" else "Add" else if (hi) "बदलें" else "Change", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         if (!shop.isDemoShop) {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = if (deliveryLocation != null) TrustBlue100 else MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(14.dp)) {
@@ -1621,7 +1659,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             }
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(72.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
+        OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(72.dp), label = { Text(if (hi) "डिलीवरी का पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
         Spacer(Modifier.height(10.dp))
         Text(if (hi) "भुगतान" else "Payment", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))

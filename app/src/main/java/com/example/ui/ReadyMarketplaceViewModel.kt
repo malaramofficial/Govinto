@@ -1068,7 +1068,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 cart.value = Cart()
                 checkoutOpen.value = false
                 _selectedShop.value = null
-                orderSuccess.value = if (hi()) "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(6)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।" else "Order placed! Order #${order.orderId.take(6)} — status will show here once the shop accepts."
+                // Order ID banner aur order card dono me ek jaisi (8 akshar).
+                orderSuccess.value = if (hi()) "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(8)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।" else "Order placed! Order #${order.orderId.take(8)} — status will show here once the shop accepts."
                 _screen.value = "orders"
                 refreshMyOrders(force = true)
             } catch (e: Exception) {
