@@ -323,7 +323,7 @@ class ShopService {
             }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             tx.set(doc, data)
-            PlacedOrder(items, subtotal, deliveryFee, pickupOtp, deliveryOtp, shopNameEn)
+            PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn)
         }.await()
 
         return CustomerOrder(
@@ -337,6 +337,7 @@ class ShopService {
             itemsJson = placed.items.toItemsJson(),
             subtotalPaise = placed.subtotal,
             deliveryFeePaise = placed.deliveryFee,
+            smallOrderFeePaise = placed.smallOrderFee,
             totalPaise = placed.subtotal + placed.deliveryFee,
             paymentMethod = "COD",
             status = OrderStatus.PLACED.name,
@@ -353,6 +354,7 @@ class ShopService {
         val items: List<OrderItem>,
         val subtotal: Long,
         val deliveryFee: Long,
+        val smallOrderFee: Long,
         val pickupOtp: String,
         val deliveryOtp: String,
         val shopName: String
@@ -474,6 +476,7 @@ class ShopService {
             itemsJson = items.toItemsJson(),
             subtotalPaise = doc.numberField("subtotalPaise")?.toDouble()?.roundToLong() ?: 0L,
             deliveryFeePaise = doc.numberField("deliveryFeePaise")?.toDouble()?.roundToLong() ?: 0L,
+            smallOrderFeePaise = doc.numberField("smallOrderFeePaise")?.toDouble()?.roundToLong() ?: 0L,
             totalPaise = doc.numberField("totalPaise")?.toDouble()?.roundToLong() ?: 0L,
             paymentMethod = doc.getString("paymentMethod") ?: "COD",
             status = doc.getString("status") ?: OrderStatus.PLACED.name,

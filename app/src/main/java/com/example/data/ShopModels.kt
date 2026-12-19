@@ -217,6 +217,9 @@ data class CustomerOrder(
     val itemsJson: String = "[]",
     val subtotalPaise: Long = 0,
     val deliveryFeePaise: Long = 0,
+    /** Chhota-order shulk alag se (checkout jaisa breakup order card par
+     *  bhi). Purane order me 0 — UI tab niyam se nikaal leta hai. */
+    val smallOrderFeePaise: Long = 0,
     val totalPaise: Long = 0,
     /** "COD" only — UPI was removed (MJ-1): it collected no payment. */
     val paymentMethod: String = "COD",

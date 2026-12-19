@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShopProduct::class,
         CustomerOrder::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -216,6 +216,18 @@ abstract class AppDatabase : RoomDatabase() {
          * assigned rider ka mobile, jab rider side order par likhe. Blank
          * matlab call button nahi dikhega.
          */
+        // (MIGRATION_9_10 neeche hai; v10 -> v11 usse pehle rakha hai
+        // taaki naya migration upar dikhe.)
+        /**
+         * v10 -> v11: customer_orders.smallOrderFeePaise — order card par
+         * checkout jaisa alag breakup (delivery + chhota-order shulk).
+         */
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE customer_orders ADD COLUMN smallOrderFeePaise INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_9_10: Migration = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE customer_orders ADD COLUMN riderPhone TEXT NOT NULL DEFAULT ''")
@@ -229,7 +241,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "govinto_database"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .build()
                 INSTANCE = instance
                 instance

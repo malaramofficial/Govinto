@@ -194,6 +194,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
      *  loading dikhata hai, "saaman nahi hai" galat sandesh nahi. */
     val shopProductsLoading = MutableStateFlow(false)
 
+    /** Kis dukaan ka catalogue sync pura ho chuka hai. Null = abhi load
+     *  ho raha hai — UI tab tak skeleton dikhata hai, "saaman nahi hai"
+     *  galat sandesh kabhi nahi, chahe loading flag race kar jaye. */
+    val shopProductsLoadedFor = MutableStateFlow<String?>(null)
+
     // ---- Cart + checkout ----
     val cart = MutableStateFlow(Cart())
     /** MJ-4: set when the user adds from a second shop while the cart holds
@@ -619,10 +624,13 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     // ---- Shops / catalogue ----
 
     fun openShop(shop: Shop) {
+        // Loading pehle, dukaan baad me — pehle frame se hi skeleton
+        // dikhe, khaali list ka galat sandesh ek pal bhi na aaye.
+        shopProductsLoading.value = true
+        shopProductsLoadedFor.value = null
         _selectedShop.value = shop
         reorderMessage.value = ""
         clearOrderMessages()
-        shopProductsLoading.value = true
         viewModelScope.launch {
             try {
                 repository.syncProductsFromCloud(shop.shopId)
@@ -630,6 +638,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 syncError.value = friendlyError(e, "दुकान का सामान लोड नहीं हो सका — फिर कोशिश करें।", "Could not load this shop's items — please retry.")
             } finally {
                 shopProductsLoading.value = false
+                shopProductsLoadedFor.value = shop.shopId
             }
         }
     }
