@@ -1381,6 +1381,10 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     // Rohit ka niyam: sahi mobile number bina order bilkul nahi — demo
     // dukaan par bhi. Button band rahega jab tak number sahi na ho.
     val phoneValid = PhoneValidation.isValid(phone)
+    // Location gate: scroll content aur sticky footer dono ko chahiye,
+    // isliye yahan upar rakha hai (andar rakha to footer me unresolved).
+    val locationMissing = !shop.isDemoShop && deliveryLocation == null
+    val locationStale = !shop.isDemoShop && deliveryLocation != null && !deliveryLocation!!.isFresh()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1522,8 +1526,6 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             Text(blockReason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
         }
-        val locationMissing = !shop.isDemoShop && deliveryLocation == null
-        val locationStale = !shop.isDemoShop && deliveryLocation != null && !deliveryLocation!!.isFresh()
         if (locationMissing || locationStale) {
             Text(
                 if (locationMissing) if (hi) "पहले ऊपर से अपनी current location share करें, तभी ऑर्डर होगा।" else "Share your current location above first — only then can you order."
