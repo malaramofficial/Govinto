@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.GoVinto" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <!-- Splash (Android 12+): halki neeli-safed background par asal
+         logo gol ghare me — icon kata hua nahi dikhega. Naam/tagline
+         app khulte hi pehli screen (splash overlay) par aata hai. -->
+    <style name="Theme.GoVinto" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#EFF6FF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+    </style>
 </resources>

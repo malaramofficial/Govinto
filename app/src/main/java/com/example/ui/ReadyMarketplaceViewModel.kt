@@ -190,6 +190,10 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         if (shop == null) flowOf(emptyList()) else repository.getProductsForShop(shop.shopId)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** True while the open shop's catalogue is syncing — shop page
+     *  loading dikhata hai, "saaman nahi hai" galat sandesh nahi. */
+    val shopProductsLoading = MutableStateFlow(false)
+
     // ---- Cart + checkout ----
     val cart = MutableStateFlow(Cart())
     /** MJ-4: set when the user adds from a second shop while the cart holds
@@ -618,11 +622,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         _selectedShop.value = shop
         reorderMessage.value = ""
         clearOrderMessages()
+        shopProductsLoading.value = true
         viewModelScope.launch {
             try {
                 repository.syncProductsFromCloud(shop.shopId)
             } catch (e: Exception) {
                 syncError.value = friendlyError(e, "दुकान का सामान लोड नहीं हो सका — फिर कोशिश करें।", "Could not load this shop's items — please retry.")
+            } finally {
+                shopProductsLoading.value = false
             }
         }
     }

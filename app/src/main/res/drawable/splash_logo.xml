@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Splash logo: asal govinto_logo safed gol ghare me, kinare se kata nahi.
+     Android 12+ splash icon ko gol mask me kaat-ta hai, isliye logo ko
+     beech me chhota rakha hai taaki poora dikhe. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#FFFFFF" />
+            <stroke android:width="2dp" android:color="#D1E4FF" />
+        </shape>
+    </item>
+    <item
+        android:left="52dp"
+        android:top="52dp"
+        android:right="52dp"
+        android:bottom="52dp">
+        <bitmap
+            android:src="@drawable/govinto_logo"
+            android:gravity="fill" />
+    </item>
+</layer-list>

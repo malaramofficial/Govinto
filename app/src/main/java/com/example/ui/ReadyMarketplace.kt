@@ -41,6 +41,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BakeryDining
+import androidx.compose.material.icons.filled.Cable
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Cookie
+import androidx.compose.material.icons.filled.Egg
+import androidx.compose.material.icons.filled.ElectricalServices
+import androidx.compose.material.icons.filled.Fastfood
+import androidx.compose.material.icons.filled.Grass
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Kitchen
+import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.LocalDrink
+import androidx.compose.material.icons.filled.LocalGroceryStore
+import androidx.compose.material.icons.filled.LocalPharmacy
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.RiceBowl
+import androidx.compose.material.icons.filled.Soap
+import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -161,13 +182,56 @@ fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int 
     LaunchedEffect(openOrdersSignal, session.isLoggedIn) {
         if (openOrdersSignal > 0 && session.isLoggedIn) vm.setScreen("orders")
     }
+    // Professional splash: asal logo poora (kata nahi), naam aur tagline
+    // ke saath, thodi der ke liye — phir seedha app. System splash
+    // (themes.xml) usi rang/logo se judta hai, jhatka nahi lagta.
+    var splashDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1_100)
+        splashDone = true
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
+            !splashDone -> GoVintoSplash(session.selectedLanguage != "en")
             session.selectedLanguage.isBlank() -> ReadyLanguageScreen(vm)
             // Guest browsing: no login wall. Login appears only when asked
             // for (checkout / orders / profile) and can be dismissed.
             loginRequested && !session.isLoggedIn -> ReadyLoginScreen(vm)
             else -> ReadyMainScreen(vm, session)
+        }
+    }
+}
+
+@Composable
+private fun GoVintoSplash(hi: Boolean) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFFEFF6FF)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = CircleShape,
+                color = TrueWhite,
+                border = BorderStroke(2.dp, TrustBlue100),
+                shadowElevation = 6.dp
+            ) {
+                Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+                    Image(
+                        painterResource(R.drawable.govinto_logo),
+                        contentDescription = "GoVinto",
+                        modifier = Modifier.size(104.dp).clip(RoundedCornerShape(24.dp))
+                    )
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            GoVintoWordmark(40.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
+                color = Slate600, fontSize = 15.sp, fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(34.dp))
+            CircularProgressIndicator(color = TrustBlue700, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
         }
     }
 }
@@ -306,10 +370,59 @@ private fun shopCategoryLabel(c: String, hi: Boolean) = when (canonicalCategory(
     else -> c
 }
 
-private fun shopCategoryEmoji(c: String) = when (canonicalCategory(c)) {
-    "All" -> "🏠"
-    "Grocery" -> "🛒"; "Vegetables" -> "🥦"; "General Store" -> "🏪"
-    "Pharmacy" -> "💊"; "Bakery" -> "🍞"; "Electronics" -> "🔌"; else -> "🏬"
+/** Category icon (professional vector, emoji nahi). */
+private fun shopCategoryIcon(c: String) = when (canonicalCategory(c)) {
+    "All" -> Icons.Default.Apps
+    "Grocery" -> Icons.Default.LocalGroceryStore
+    "Vegetables" -> Icons.Default.Grass
+    "General Store" -> Icons.Default.Storefront
+    "Pharmacy" -> Icons.Default.LocalPharmacy
+    "Bakery" -> Icons.Default.BakeryDining
+    "Electronics" -> Icons.Default.ElectricalServices
+    else -> Icons.Default.Category
+}
+
+/** Category ke hisaab se gehra rang — tile/illustration icon ke liye. */
+private fun shopCategoryInk(c: String): Color = when (canonicalCategory(c)) {
+    "Grocery" -> Color(0xFFB45309)
+    "Vegetables" -> Color(0xFF15803D)
+    "General Store" -> TrustBlue700
+    "Pharmacy" -> Color(0xFF0F766E)
+    "Bakery" -> Color(0xFFC2410C)
+    "Electronics" -> Color(0xFF6D28D9)
+    "Other" -> Slate600
+    else -> TrustBlue700
+}
+
+/**
+ * Saaman ke naam se icon — photo na ho to har product ek jaisa bag
+ * nahi dikhega. Sirf pehchan ke liye, koi vaada/daam nahi badalta.
+ */
+private fun productIcon(product: ShopProduct) =
+    productIconForName(product.nameEn + " " + product.nameHi)
+
+private fun productIconForName(rawName: String) = run {
+    val n = rawName.lowercase()
+    when {
+        listOf("cable", "charger", "चार्जर", "केबल", "usb", "adapter").any { n.contains(it) } -> Icons.Default.Cable
+        listOf("headphone", "earbud", "earphone", "हेडफोन").any { n.contains(it) } -> Icons.Default.Headphones
+        listOf("fridge", "refrigerator", "फ्रिज").any { n.contains(it) } -> Icons.Default.Kitchen
+        listOf("bulb", "light", "fan", "बिजली", "पंखा").any { n.contains(it) } -> Icons.Default.ElectricalServices
+        listOf("doodh", "milk", "दूध", "dahi", "दही", "paneer", "पनीर").any { n.contains(it) } -> Icons.Default.LocalDrink
+        listOf("anda", "egg", "अंडा", "अण्डा").any { n.contains(it) } -> Icons.Default.Egg
+        listOf("chai", "tea", "चाय", "coffee", "कॉफ़ी", "कॉफी").any { n.contains(it) } -> Icons.Default.LocalCafe
+        listOf("aata", "atta", "आटा", "chawal", "rice", "चावल", "dal", "दाल", "cheeni", "sugar", "चीनी", "namak", "salt", "नमक").any { n.contains(it) } -> Icons.Default.RiceBowl
+        listOf("tel", "oil", "तेल", "ghee", "घी").any { n.contains(it) } -> Icons.Default.WaterDrop
+        listOf("sabun", "soap", "साबुन", "shampoo", "शैंपू").any { n.contains(it) } -> Icons.Default.Soap
+        listOf("detergent", "डिटर्जेंट", "surf", "cleaner").any { n.contains(it) } -> Icons.Default.CleaningServices
+        listOf("biscuit", "बिस्कुट", "cookie").any { n.contains(it) } -> Icons.Default.Cookie
+        listOf("bread", "ब्रेड", "cake", "केक", "bun").any { n.contains(it) } -> Icons.Default.BakeryDining
+        listOf("aloo", "आलू", "pyaaz", "प्याज़", "प्याज", "tamatar", "टमाटर", "sabzi", "सब्ज़ी", "सब्जी", "mirch", "मिर्च", "haldi", "हल्दी").any { n.contains(it) } -> Icons.Default.Grass
+        listOf("dawai", "medicine", "दवाई", "tablet", "गोली").any { n.contains(it) } -> Icons.Default.MedicalServices
+        listOf("namkeen", "नमकीन", "snack", "chips").any { n.contains(it) } -> Icons.Default.Fastfood
+        listOf("cream", "lotion", "क्रीम").any { n.contains(it) } -> Icons.Default.Spa
+        else -> Icons.Default.ShoppingBag
+    }
 }
 
 /** Category ke hisaab se halka rang — tile aur shop illustration dono me. */
@@ -339,8 +452,17 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, onClick: (
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(shopCategoryEmoji(cat), fontSize = 30.sp)
-            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(if (selected) Color.White.copy(alpha = 0.18f) else shopCategoryColor(cat)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    shopCategoryIcon(cat), null, Modifier.size(22.dp),
+                    tint = if (selected) Color.White else shopCategoryInk(cat)
+                )
+            }
+            Spacer(Modifier.height(5.dp))
             Text(
                 shopCategoryLabel(cat, hi),
                 fontSize = 11.sp, fontWeight = FontWeight.Bold,
@@ -535,8 +657,8 @@ private fun FreeDeliveryOfferPopup(hi: Boolean, permissionsSettled: Boolean) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (hi) "₹499+ पर डिलीवरी आधी • ₹699 से कम पर delivery charge लगेगा • 🛵 24 घंटे में डिलीवरी • नकद (COD)"
-                    else "Half delivery fee on ₹499+ • Delivery charge applies below ₹699 • 🛵 Within 24 hours • Cash on Delivery",
+                    if (hi) "₹499+ पर डिलीवरी आधी • ₹699 से कम पर delivery charge लगेगा • 24 घंटे में डिलीवरी • नकद (COD)"
+                    else "Half delivery fee on ₹499+ • Delivery charge applies below ₹699 • Within 24 hours • Cash on Delivery",
                     fontSize = 13.sp, color = Slate600, fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
@@ -584,8 +706,8 @@ private fun LocationCaptureButton(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            if (location != null) if (hi) "📍 Location set है" else "📍 Location set"
-            else if (hi) "📍 अपनी location set करें — ऑर्डर और सही delivery fee के लिए ज़रूरी है" else "📍 Set your location — required to order and for the right delivery fee",
+            if (location != null) if (hi) "Location set है" else "Location set"
+            else if (hi) "अपनी location set करें — ऑर्डर और सही delivery fee के लिए ज़रूरी है" else "Set your location — required to order and for the right delivery fee",
             color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
         )
         OutlinedButton(
@@ -660,8 +782,10 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         // Patli patti (mockup jaisi): bayein location/area, dayein
         // Hindi/EN toggle aur cart badge ke saath. Jagah kam khati hai.
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.LocationOn, null, Modifier.size(18.dp), tint = TrustBlue700)
+            Spacer(Modifier.width(5.dp))
             Text(
-                "📍 " + when {
+                when {
                     // Area ka naam dukaan ke data me Hindi me hota hai;
                     // English mode me Hindi naam ki jagah saaf label.
                     areaName.isNotBlank() && (hi || areaName.none { it in '\u0900'..'\u097F' }) -> areaName
@@ -791,8 +915,8 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         // chhota status, koi patti/button nahi (checkout par flow hai).
         if (showLocationHint && deliveryLocation == null) {
             Text(
-                if (hi) "📍 Location नहीं मिली — ऑर्डर के लिए checkout पर location ज़रूरी होगी।"
-                else "📍 Location not found — it will be needed at checkout to order.",
+                if (hi) "Location नहीं मिली — ऑर्डर के लिए checkout पर location ज़रूरी होगी।"
+                else "Location not found — it will be needed at checkout to order.",
                 color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)
             )
@@ -844,7 +968,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                         item { Text(if (hi) "दुकानें" else "Shops", fontWeight = FontWeight.Black, fontSize = 16.sp, color = TrustBlue700) }
                         items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop)) { vm.openShop(shop) } }
                     }
-                    item { Spacer(Modifier.height(8.dp)) }
+                    item { Spacer(Modifier.height(24.dp)) }
                 }
             }
         } else {
@@ -868,9 +992,9 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
             } else if (items.isEmpty()) {
                 Box(Modifier.weight(1f)) { EmptyShops(hi) }
-            } else LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+            } else LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                 items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop)) { vm.openShop(shop) } }
-                item { Spacer(Modifier.height(8.dp)) }
+                item { Spacer(Modifier.height(24.dp)) }
             }
         }
         // Cart bar on Home too: items added from search must be checkout-able
@@ -880,9 +1004,9 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             val distanceKm = vm.orderDistanceKm(cartShop)
             Surface(color = TrustBlue700, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("${cartShop.name} • ${cart.totalQty} ${if (hi) "सामान" else "items"}", color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Column(Modifier.weight(1f)) {
+                        Text("${cartShop.name} • ${itemCountLabel(cart.totalQty, hi)}", color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        CartBarTotal(cart.totalPaise(distanceKm), cart.deliveryFeePaise(distanceKm), hi)
                     }
                     Button(onClick = { vm.openCheckout() }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = TrustBlue700)) {
                         Icon(Icons.Default.ShoppingCart, null, Modifier.size(18.dp))
@@ -910,7 +1034,7 @@ private fun ReadySearchResultCard(
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-            else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Text(shopCategoryEmoji(shop.category), fontSize = 28.sp) }
+            else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(shopCategoryColor(shop.category)), contentAlignment = Alignment.Center) { Icon(productIcon(product), null, Modifier.size(30.dp), tint = shopCategoryInk(shop.category)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(displayProductName(product, hi), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -918,10 +1042,11 @@ private fun ReadySearchResultCard(
                 Text(PriceFormat.formatPaise(product.pricePaise), color = TrustBlue700, fontSize = 16.sp, fontWeight = FontWeight.Black)
                 Text(
                     buildString {
-                        append("🏪 ${shop.name}")
+                        append(shop.name)
                         if (shop.isDemoShop) append(if (hi) " • डेमो दुकान" else " • Demo shop")
                         else if (distanceKm != null) append(" • ${"%.1f".format(distanceKm)} km")
-                        if (shop.area.isNotBlank()) append(" • ${shop.area}")
+                        val areaLabel = displayArea(shop.area, hi)
+                        if (areaLabel.isNotBlank()) append(" • $areaLabel")
                     },
                     color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -958,18 +1083,39 @@ private fun ReadySearchResultCard(
     val outOfRange = !shop.isDemoShop && distanceKm != null && distanceKm > DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Chaudi rangin category illustration (design photo jaisi);
-            // asal photo na ho to category rang par bada emoji.
+            // Saaf category illustration: halke rang par professional
+            // vector icon gol ghare me (emoji nahi).
             Box(
-                Modifier.size(width = 104.dp, height = 88.dp).clip(RoundedCornerShape(16.dp))
+                Modifier.size(width = 84.dp, height = 84.dp).clip(RoundedCornerShape(16.dp))
                     .background(shopCategoryColor(shop.category)),
                 contentAlignment = Alignment.Center
-            ) { Text(shopCategoryEmoji(shop.category), fontSize = 48.sp) }
+            ) {
+                Box(
+                    Modifier.size(52.dp).clip(CircleShape).background(TrueWhite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(shopCategoryIcon(shop.category), null, Modifier.size(28.dp), tint = shopCategoryInk(shop.category))
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(shop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (shop.isDemoShop) Text(if (hi) "★ डेमो दुकान — ऐप टेस्ट करने के लिए" else "★ Demo shop — to try the app", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("${shopCategoryLabel(shop.category, hi)} • ${shop.area}", color = Slate600, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (shop.isDemoShop) {
+                    Spacer(Modifier.height(3.dp))
+                    Surface(shape = RoundedCornerShape(50.dp), color = TrustBlue100) {
+                        Text(
+                            if (hi) "डेमो दुकान" else "Demo shop",
+                            color = TrustBlue700, fontSize = 10.sp, fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Text(
+                    listOf(shopCategoryLabel(shop.category, hi), displayArea(shop.area, hi))
+                        .filter { it.isNotBlank() }.joinToString(" • "),
+                    color = Slate600, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
                 if (shop.address.isNotBlank()) Text(shop.address, color = Slate600, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -978,8 +1124,8 @@ private fun ReadySearchResultCard(
                 )
                 if (distanceKm != null && !shop.isDemoShop) {
                     Text(
-                        if (outOfRange) if (hi) "📍 ${"%.1f".format(distanceKm)} km दूर — यहाँ delivery नहीं" else "📍 ${"%.1f".format(distanceKm)} km away — no delivery here"
-                        else if (hi) "📍 ${"%.1f".format(distanceKm)} km दूर" else "📍 ${"%.1f".format(distanceKm)} km away",
+                        if (outOfRange) if (hi) "${"%.1f".format(distanceKm)} km दूर — यहाँ delivery नहीं" else "${"%.1f".format(distanceKm)} km away — no delivery here"
+                        else if (hi) "${"%.1f".format(distanceKm)} km दूर" else "${"%.1f".format(distanceKm)} km away",
                         color = if (outOfRange) MaterialTheme.colorScheme.error else Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold
                     )
                 }
@@ -996,12 +1142,41 @@ private fun ReadySearchResultCard(
 
 // ---- Shop catalogue + cart ----
 
+/**
+ * Area ka naam English mode me tabhi dikhao jab woh Roman me ho —
+ * Hindi aksharon wala naam English screen par nahi aana chahiye.
+ */
+private fun displayArea(area: String, hi: Boolean): String =
+    if (hi || area.none { it in '\u0900'..'\u097F' }) area else ""
+
 /** Hindi name only when the shop actually wrote one; otherwise fall back to English. */
 private fun displayProductName(item: ShopProduct, hi: Boolean) = if (hi && item.nameHi.isNotBlank()) item.nameHi else item.nameEn
+
+/** "1 item" / "2 items" — grammar sahi, Hindi me "1 सामान". */
+private fun itemCountLabel(qty: Int, hi: Boolean): String =
+    if (hi) "$qty सामान" else if (qty == 1) "1 item" else "$qty items"
+
+/**
+ * Cart bar ka total: kul rakam ke saath saaf ishara ki delivery charge
+ * juda hai (ya muft hai) — checkout par achanak badha hua total nahi
+ * lagna chahiye. Asal niyam hi: ₹699+ 5 km ke andar muft.
+ */
+@Composable
+private fun CartBarTotal(totalPaise: Long, feePaise: Long, hi: Boolean) {
+    Column {
+        Text(PriceFormat.formatPaise(totalPaise), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+        Text(
+            if (feePaise == 0L) if (hi) "डिलीवरी मुफ़्त" else "Free delivery"
+            else if (hi) "डिलीवरी शुल्क सहित" else "Including delivery fee",
+            color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold
+        )
+    }
+}
 
 @Composable
 private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean) {
     val products by vm.shopProducts.collectAsState()
+    val productsLoading by vm.shopProductsLoading.collectAsState()
     val cart by vm.cart.collectAsState()
     val cartMessage by vm.cartMessage.collectAsState()
     val reorderMessage by vm.reorderMessage.collectAsState()
@@ -1013,7 +1188,11 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             IconButton(onClick = { vm.closeShop() }) { Icon(Icons.Default.ArrowBack, null) }
             Column(Modifier.weight(1f)) {
                 Text(shop.name, fontSize = 22.sp, fontWeight = FontWeight.Black, color = TrustBlue700, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${shopCategoryLabel(shop.category, hi)} • ${shop.area}", color = Slate600, fontSize = 12.sp)
+                Text(
+                    listOf(shopCategoryLabel(shop.category, hi), displayArea(shop.area, hi))
+                        .filter { it.isNotBlank() }.joinToString(" • "),
+                    color = Slate600, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
             Text(
                 if (shop.isOpen) if (hi) "खुली है" else "Open" else if (hi) "बंद है" else "Closed",
@@ -1025,12 +1204,17 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
         val distanceKm = vm.orderDistanceKm(shop)
         val blockReason = vm.shopOrderBlockReason(shop)
         if (shop.isDemoShop) {
-            Text(
-                if (hi) "★ यह डेमो दुकान है — ऑर्डर का पूरा तरीका टेस्ट करने के लिए। असली दुकानें आपके area में खुलने पर यहाँ दिखेंगी।"
-                else "★ This is a demo shop to try the full ordering flow. Real shops near you will appear here as they open.",
-                color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
-            )
+            Surface(
+                color = TrustBlue100, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    if (hi) "यह डेमो दुकान है — ऑर्डर का पूरा तरीका टेस्ट करने के लिए। असली दुकानें आपके area में खुलने पर यहाँ दिखेंगी।"
+                    else "This is a demo shop to try the full ordering flow. Real shops near you will appear here as they open.",
+                    color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
         }
         if (blockReason != null) {
             Text(
@@ -1077,11 +1261,19 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 singleLine = true, shape = RoundedCornerShape(18.dp)
             )
         }
-        if (products.isEmpty()) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        if (products.isEmpty() && productsLoading) {
+            // Saaman load ho raha hai — "saaman nahi hai" galat sandesh
+            // ki jagah saaf loading.
+            Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(color = TrustBlue700)
+                Spacer(Modifier.height(14.dp))
+                Text(if (hi) "दुकान का सामान लोड हो रहा है…" else "Loading this shop's items…", color = Slate600, fontWeight = FontWeight.Bold)
+            }
+        } else if (products.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Default.Storefront, null, Modifier.size(54.dp), tint = Slate600)
                 Spacer(Modifier.height(10.dp))
-                Text(if (hi) "इस दुकान में अभी सामान नहीं है" else "No products in this shop yet", fontWeight = FontWeight.Bold)
+                Text(if (hi) "इस दुकान में अभी सामान नहीं है" else "No products in this shop yet", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         } else if (visibleProducts.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -1099,7 +1291,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                         onMore = { vm.setCartQty(product.productId, qty + 1) },
                         onLess = { vm.setCartQty(product.productId, qty - 1) })
                 }
-                item { Spacer(Modifier.height(80.dp)) }
+                item { Spacer(Modifier.height(24.dp)) }
             }
         }
         if (!cart.isEmpty) {
@@ -1111,12 +1303,13 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (cartOfThisShop) "${cart.totalQty} ${if (hi) "सामान" else "items"}"
+                            if (cartOfThisShop) itemCountLabel(cart.totalQty, hi)
                             else if (hi) "कार्ट में $cartShopName का सामान है"
                             else "Cart has items from $cartShopName",
                             color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
-                        Text(PriceFormat.formatPaise(cart.totalPaise(if (cartOfThisShop) distanceKm else vm.cartShop()?.let { vm.orderDistanceKm(it) })), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                        val cartDistanceKm = if (cartOfThisShop) distanceKm else vm.cartShop()?.let { vm.orderDistanceKm(it) }
+                        CartBarTotal(cart.totalPaise(cartDistanceKm), cart.deliveryFeePaise(cartDistanceKm), hi)
                     }
                     Button(onClick = { vm.openCheckout() }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = TrustBlue700)) {
                         Icon(Icons.Default.ShoppingCart, null, Modifier.size(18.dp))
@@ -1136,7 +1329,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-            else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Text("🛍️", fontSize = 28.sp) }
+            else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Icon(productIcon(product), null, Modifier.size(30.dp), tint = TrustBlue700) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(displayProductName(product, hi), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1188,19 +1381,20 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
     // Rohit ka niyam: sahi mobile number bina order bilkul nahi — demo
     // dukaan par bhi. Button band rahega jab tak number sahi na ho.
     val phoneValid = PhoneValidation.isValid(phone)
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.closeCheckout() }) { Icon(Icons.Default.ArrowBack, null) }
             Text(if (hi) "ऑर्डर करें" else "Checkout", fontSize = 26.sp, fontWeight = FontWeight.Black, color = TrustBlue700)
         }
         Text(shop.name, color = Slate600, fontWeight = FontWeight.Bold)
-        if (shop.isDemoShop) Text(if (hi) "★ डेमो दुकान — यह टेस्ट ऑर्डर है" else "★ Demo shop — this is a test order", color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (shop.isDemoShop) Text(if (hi) "डेमो दुकान — यह टेस्ट ऑर्डर है" else "Demo shop — this is a test order", color = TrustBlue700, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         if (!shop.isDemoShop) {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = if (deliveryLocation != null) TrustBlue100 else MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
-                        if (deliveryLocation != null) if (hi) "📍 आपकी current location मिल गई है" else "📍 Your current location is set"
-                        else if (hi) "📍 ऑर्डर के लिए current location ज़रूरी है" else "📍 Current location is required to order",
+                        if (deliveryLocation != null) if (hi) "आपकी current location मिल गई है" else "Your current location is set"
+                        else if (hi) "ऑर्डर के लिए current location ज़रूरी है" else "Current location is required to order",
                         fontWeight = FontWeight.Black, fontSize = 15.sp
                     )
                     Spacer(Modifier.height(4.dp))
@@ -1249,9 +1443,9 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "सामान" else "Subtotal", color = Slate600); Text(PriceFormat.formatPaise(cart.subtotalPaise()), fontWeight = FontWeight.SemiBold) }
                         Spacer(Modifier.height(6.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(if (hi) "🛵 डिलीवरी शुल्क" else "🛵 Delivery fee", color = Slate600)
+                            Text(if (hi) "डिलीवरी शुल्क" else "Delivery fee", color = Slate600)
                             Text(
-                                if (quote != null && quote.baseDeliveryFeePaise == 0L) if (hi) "मुफ़्त 🎉" else "Free 🎉"
+                                if (quote != null && quote.baseDeliveryFeePaise == 0L) if (hi) "मुफ़्त" else "Free"
                                 else PriceFormat.formatPaise(quote?.baseDeliveryFeePaise ?: cart.deliveryFeePaise(distanceKm)),
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1272,7 +1466,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                 Spacer(Modifier.height(8.dp))
                 // Naye niyam ki saaf jaankari (Rohit 2026-12-18).
                 if (quote?.isFreeDelivery == true) {
-                    Text(if (hi) "डिलीवरी मुफ़्त है 🎉 (₹699+ ऑर्डर, 5 km के अंदर)" else "Delivery is free 🎉 (₹699+ order, within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (hi) "डिलीवरी मुफ़्त है (₹699+ ऑर्डर, 5 km के अंदर)" else "Delivery is free (₹699+ order, within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 } else if (quote != null && quote.amountToFreeDeliveryPaise > 0L && cart.subtotalPaise() >= 49_900L) {
                     Text(if (hi) "₹499+ पर डिलीवरी आधी लग रही है • ${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} और जोड़ें तो डिलीवरी मुफ़्त (5 km के अंदर)" else "Half delivery fee on ₹499+ • Add ${PriceFormat.formatPaise(quote.amountToFreeDeliveryPaise)} more for free delivery (within 5 km)", color = TrustBlue700, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 } else if (distanceKm != null && distanceKm > 5.0) {
@@ -1294,7 +1488,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             }
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(110.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
+        OutlinedTextField(value = address, onValueChange = { vm.checkoutAddress.value = it }, modifier = Modifier.fillMaxWidth().height(84.dp), label = { Text(if (hi) "पूरा पता" else "Full delivery address") }, maxLines = 4, enabled = !placing)
         Spacer(Modifier.height(14.dp))
         Text(if (hi) "भुगतान" else "Payment", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
@@ -1342,11 +1536,23 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             Text(if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है — ऊपर अपना 10 अंकों का नंबर लिखें, तभी ऑर्डर होगा।" else "A correct mobile number is required to order — enter your 10-digit number above to place the order.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
         }
-        Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp)) {
-            if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
-            else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+    }
+    // Sticky footer: bill ka kul + order button hamesha dikhta hai,
+    // bottom nav se takrata nahi (Scaffold padding ke andar hai).
+    Surface(color = TrueWhite, shadowElevation = 8.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(if (hi) "कुल (नकद देना है)" else "Total (pay in cash)", color = Slate600, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = TrustBlue700, fontSize = 19.sp, fontWeight = FontWeight.Black)
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp)) {
+                if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
+                else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
+            }
         }
-        Spacer(Modifier.height(24.dp))
+    }
     }
 }
 
@@ -1381,7 +1587,10 @@ private val ORDER_STEPS = listOf(
 )
 
 private fun formatOrderTime(createdAt: Long): String =
-    SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN")).format(Date(createdAt))
+    // Hamesha IST — phone/emulator ka timezone kuch bhi ho, samay sahi.
+    SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN")).apply {
+        timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+    }.format(Date(createdAt))
 
 @Composable
 private fun OrderFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -1784,7 +1993,7 @@ private fun OrderStatusChip(status: OrderStatus, hi: Boolean) {
         OrderStatus.PACKED -> Color(0xFFFFEDD5) to Color(0xFFC2410C)
         OrderStatus.PLACED, OrderStatus.ACCEPTED -> ProfileBlueBg to TrustBlue700
     }
-    Surface(shape = RoundedCornerShape(50.dp), color = bg) {
+    Surface(shape = RoundedCornerShape(50.dp), color = bg, border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1977,14 +2186,26 @@ private fun ReadyOrderCard(
                         label = if (hi) "सामान का कुल" else "Items total",
                         value = PriceFormat.formatPaise(order.subtotalPaise)
                     )
+                    // Checkout jaisa breakup: delivery aur chhota-order
+                    // charge alag line. Kul fee me se chhota-order hissa
+                    // asal niyam (₹99 se kam par ₹10) se nikala jata hai.
+                    val smallFee = DeliveryPolicy.smallOrderFeePaise(order.subtotalPaise)
+                        .coerceAtMost(order.deliveryFeePaise)
+                    val baseFee = order.deliveryFeePaise - smallFee
                     OrderBillRow(
                         label = if (hi) "डिलीवरी शुल्क" else "Delivery fee",
-                        value = if (order.deliveryFeePaise == 0L) {
+                        value = if (baseFee == 0L) {
                             if (hi) "मुफ़्त" else "Free"
                         } else {
-                            PriceFormat.formatPaise(order.deliveryFeePaise)
+                            PriceFormat.formatPaise(baseFee)
                         }
                     )
+                    if (smallFee > 0L) {
+                        OrderBillRow(
+                            label = if (hi) "छोटा ऑर्डर शुल्क (₹99 से कम)" else "Small order fee (below ₹99)",
+                            value = PriceFormat.formatPaise(smallFee)
+                        )
+                    }
                     HorizontalDivider(color = ProfileBorder, modifier = Modifier.padding(vertical = 8.dp))
                     OrderBillRow(
                         label = if (hi) "कुल (नकद COD)" else "Total (Cash COD)",
@@ -2036,17 +2257,23 @@ private fun ReadyOrderCard(
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp,
                         color = Slate900,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)} • " +
-                            if (hi) "नकद (COD)" else "Cash (COD)",
+                        "#${order.orderId.take(8)} • ${formatOrderTime(order.createdAt)}",
                         color = ProfileMuted,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (hi) "नकद (COD)" else "Cash (COD)",
+                        color = ProfileMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -2142,16 +2369,45 @@ private fun ReadyOrderCard(
                             fontSize = 12.sp,
                             modifier = Modifier.weight(1f)
                         )
+                        val cardSmallFee = DeliveryPolicy.smallOrderFeePaise(order.subtotalPaise)
+                            .coerceAtMost(order.deliveryFeePaise)
+                        val cardBaseFee = order.deliveryFeePaise - cardSmallFee
                         Text(
-                            if (order.deliveryFeePaise == 0L) {
+                            if (cardBaseFee == 0L) {
                                 if (hi) "मुफ़्त" else "Free"
                             } else {
-                                PriceFormat.formatPaise(order.deliveryFeePaise)
+                                PriceFormat.formatPaise(cardBaseFee)
                             },
-                            color = if (order.deliveryFeePaise == 0L) ProfileGreen else Slate900,
+                            color = if (cardBaseFee == 0L) ProfileGreen else Slate900,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                    val cardSmallFee2 = DeliveryPolicy.smallOrderFeePaise(order.subtotalPaise)
+                        .coerceAtMost(order.deliveryFeePaise)
+                    if (cardSmallFee2 > 0L) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.ReceiptLong,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = ProfileMuted
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (hi) "छोटा ऑर्डर शुल्क (₹99 से कम)" else "Small order fee (below ₹99)",
+                                color = ProfileMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                PriceFormat.formatPaise(cardSmallFee2),
+                                color = Slate900,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -2360,8 +2616,8 @@ private fun ReadyOrderCard(
                         }
                         Spacer(Modifier.height(9.dp))
                         Text(
-                            if (hi) "💵 ${PriceFormat.formatPaise(order.totalPaise)} नकद तैयार रखें"
-                            else "💵 Keep ${PriceFormat.formatPaise(order.totalPaise)} cash ready",
+                            if (hi) "${PriceFormat.formatPaise(order.totalPaise)} नकद तैयार रखें"
+                            else "Keep ${PriceFormat.formatPaise(order.totalPaise)} cash ready",
                             color = Slate900,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
