@@ -1076,8 +1076,13 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         // Pickup OTP — sirf dukaan-daar ke paas. Rider aaye to ye OTP
         // use batayen, wo apne app me dalega. OTP sahi hote hi order
         // OUT_FOR_DELIVERY hoga aur customer ka 30-min timer chalega.
+        // Naya (PLACED) order khulte hi OTP dikhe — dukaan-daar ko
+        // pehle se pata rahe, rider aane par batana hai. OTP sirf
+        // vendor ke paas hai, customer app me kabhi nahi dikhta.
         if (current.pickupOtp.isNotBlank() &&
-            (current.orderStatus == OrderStatus.ACCEPTED || current.orderStatus == OrderStatus.PACKED)
+            (current.orderStatus == OrderStatus.PLACED ||
+                current.orderStatus == OrderStatus.ACCEPTED ||
+                current.orderStatus == OrderStatus.PACKED)
         ) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = BrandBlue),
