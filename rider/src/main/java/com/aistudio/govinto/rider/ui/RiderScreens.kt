@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -138,6 +139,8 @@ import com.aistudio.govinto.rider.ui.theme.SwooshOrangeLight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.delay
 
 private enum class HomeTab { AVAILABLE, MINE, EARNINGS, PROFILE }
 
@@ -164,6 +167,18 @@ fun RiderApp(
 
     var tab by remember { mutableStateOf(HomeTab.AVAILABLE) }
     var detailOrderId by remember { mutableStateOf<String?>(null) }
+    // Notification se khule to splash nahi — order turant khule.
+    var showSplash by remember { mutableStateOf(deepLinkOrderId == null) }
+    LaunchedEffect(Unit) {
+        if (showSplash) {
+            delay(1800)
+            showSplash = false
+        }
+    }
+    if (showSplash) {
+        RiderSplash()
+        return
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -181,7 +196,8 @@ fun RiderApp(
                 detailOrderId = id
                 onDeepLinkConsumed()
             }
-            available.any { it.cloudId == id } -> {
+            available.any { it.cloudId == id } &&
+                RiderOrderLogic.canAcceptMore(mine) -> {
                 tab = HomeTab.AVAILABLE
                 detailOrderId = id
                 onDeepLinkConsumed()
@@ -191,6 +207,7 @@ fun RiderApp(
 
     Scaffold(
         containerColor = AppBackground,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         topBar = {
             BrandHeader(
                 signedIn = step == AuthStep.SIGNED_IN,
@@ -202,7 +219,7 @@ fun RiderApp(
             if (step == AuthStep.SIGNED_IN) {
                 RiderBottomNav(
                     tab = tab,
-                    availableCount = available.size,
+                    availableCount = if (RiderOrderLogic.canAcceptMore(mine)) available.size else 0,
                     activeCount = RiderOrderLogic.activeOrders(mine).size,
                     onSelect = { tab = it }
                 )
@@ -247,6 +264,65 @@ fun RiderApp(
     }
 }
 
+@Composable
+private fun RiderSplash() {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(AppBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 32.dp, vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier
+                .size(124.dp)
+                .clip(RoundedCornerShape(30.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.govinto_logo),
+                contentDescription = "GoVinto logo",
+                modifier = Modifier.size(110.dp),
+                contentScale = ContentScale.Fit
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Go", color = BrandBlue, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Vinto", color = InkText, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.width(10.dp))
+            Surface(shape = RoundedCornerShape(50), color = BrandBlue) {
+                Text(
+                    "RIDER",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "स्मार्ट खरीदारी, स्मार्ट जीवन",
+            color = MutedText,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Smart shopping, smart life",
+            color = FaintText,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 // ---------------------------------------------------------------- header
 
 @Composable
@@ -262,12 +338,12 @@ private fun BrandHeader(
                 Brush.horizontalGradient(listOf(BrandBlueDeep, BrandBlue, BrandBlueDark))
             )
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White),
                 contentAlignment = Alignment.Center
@@ -275,7 +351,7 @@ private fun BrandHeader(
                 Image(
                     painter = painterResource(R.drawable.govinto_logo),
                     contentDescription = "GoVinto logo",
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(37.dp),
                     contentScale = ContentScale.Fit
                 )
             }
@@ -285,13 +361,13 @@ private fun BrandHeader(
                     Text(
                         "Go",
                         color = Color.White,
-                        fontSize = 23.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         "Vinto",
                         color = SwooshOrange,
-                        fontSize = 23.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(Modifier.width(8.dp))
@@ -322,7 +398,7 @@ private fun BrandHeader(
             )
         }
         if (signedIn) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -392,7 +468,9 @@ private fun RiderBottomNav(
     activeCount: Int,
     onSelect: (HomeTab) -> Unit
 ) {
-    NavigationBar(
+    Column {
+        HorizontalDivider(color = CardBorder)
+        NavigationBar(
         containerColor = CardSurface,
         contentColor = InkText,
         tonalElevation = 0.dp
@@ -415,7 +493,7 @@ private fun RiderBottomNav(
                     Icon(Icons.Filled.DeliveryDining, contentDescription = "Naye Orders")
                 }
             },
-            label = { Text("Naye Orders", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+            label = { Text("Naye Orders", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         )
         NavigationBarItem(
             selected = tab == HomeTab.MINE,
@@ -428,22 +506,23 @@ private fun RiderBottomNav(
                     Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = "Mere Orders")
                 }
             },
-            label = { Text("Mere Orders", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+            label = { Text("Mere Orders", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         )
         NavigationBarItem(
             selected = tab == HomeTab.EARNINGS,
             onClick = { onSelect(HomeTab.EARNINGS) },
             colors = colors,
             icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Kamayi") },
-            label = { Text("Kamayi", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+            label = { Text("Kamayi", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         )
         NavigationBarItem(
             selected = tab == HomeTab.PROFILE,
             onClick = { onSelect(HomeTab.PROFILE) },
             colors = colors,
             icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
-            label = { Text("Profile", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+            label = { Text("Profile", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         )
+        }
     }
 }
 
@@ -464,6 +543,7 @@ private fun StatusChip(status: OrderStatus) {
             color = fg,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -487,11 +567,11 @@ private fun InfoBanner(text: String) {
 }
 
 @Composable
-private fun ErrorBanner(text: String, onRetry: () -> Unit) {
+private fun ErrorBanner(text: String, horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp, onRetry: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = horizontalPadding, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(NewOrderRedLight)
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
@@ -513,7 +593,7 @@ private fun LoadingOrError(error: String?, loadingText: String, onRetry: () -> U
     Column(
         Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
     ) {
@@ -541,7 +621,7 @@ private fun LoadingOrError(error: String?, loadingText: String, onRetry: () -> U
 }
 
 @Composable
-private fun EmptyState(icon: ImageVector, title: String, subtitle: String) {
+private fun EmptyState(icon: ImageVector, title: String, subtitle: String, showLive: Boolean = false) {
     Column(
         Modifier
             .fillMaxSize()
@@ -565,7 +645,7 @@ private fun EmptyState(icon: ImageVector, title: String, subtitle: String) {
             color = MutedText,
             textAlign = TextAlign.Center
         )
-        Surface(shape = RoundedCornerShape(50), color = SuccessGreenLight) {
+        if (showLive) Surface(shape = RoundedCornerShape(50), color = SuccessGreenLight) {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -701,7 +781,7 @@ private fun LoginScreen(viewModel: RiderViewModel) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -745,14 +825,27 @@ private fun LoginScreen(viewModel: RiderViewModel) {
             border = BorderStroke(1.dp, CardBorder),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp)
         ) {
-            Text(
-                "G",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = BrandBlue
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = BrandBlue,
+                    strokeWidth = 2.5.dp
+                )
+            } else {
+                Text(
+                    "G",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = BrandBlue
+                )
+            }
             Spacer(Modifier.width(10.dp))
-            Text("Google se login karein", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (isLoading) "Login ho raha hai…" else "Google se login karein",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
         Spacer(Modifier.height(24.dp))
         Card(
@@ -775,7 +868,7 @@ private fun LoginScreen(viewModel: RiderViewModel) {
                 )
                 LoginPoint(
                     Icons.Filled.AccountBalanceWallet,
-                    "Har delivered order par ₹25 base kamayi, doori par bonus bhi."
+                    "Har delivered order par pehle 3 km ke ₹25, uske baad har km par ₹8 kamayi."
                 )
             }
         }
@@ -802,11 +895,13 @@ private fun LoginPoint(icon: ImageVector, text: String) {
 @Composable
 private fun RegisterScreen(viewModel: RiderViewModel) {
     var name by remember { mutableStateOf("") }
+    val isLoading by viewModel.isLoading.collectAsState()
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .imePadding()
+            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 32.dp)
     ) {
         Text("Apna naam daalein", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
@@ -818,18 +913,25 @@ private fun RegisterScreen(viewModel: RiderViewModel) {
             label = { Text("Naam") },
             leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
             singleLine = true,
+            isError = name.isNotEmpty() && name.trim().length < 2,
+            supportingText = {
+                if (name.isNotEmpty() && name.trim().length < 2) {
+                    Text("Kam se kam 2 akshar ka naam daalein")
+                }
+            },
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = { viewModel.registerName(name) },
+            enabled = !isLoading && name.trim().length >= 2,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
-        ) { Text("Shuru karein", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (isLoading) "Profile ban rahi hai…" else "Shuru karein", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
     }
 }
 
@@ -978,12 +1080,13 @@ private fun AvailableOrdersTab(
             EmptyState(
                 icon = Icons.Filled.DeliveryDining,
                 title = "Abhi koi naya order nahi hai",
-                subtitle = "Dukaan order pack karte hi yahan dikhega. Online rahein, notification aayega."
+                subtitle = "Dukaan order pack karte hi yahan dikhega. Online rahein, notification aayega.",
+                showLive = profile?.isOnline == true
             )
         } else {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(available, key = { it.cloudId }) { order ->
@@ -1053,13 +1156,14 @@ private fun AvailableOrderCard(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        order.shopName,
+                        order.shopName.ifBlank { "Dukaan" },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "${order.customerName} • ${order.itemCount} item",
+                        "${order.customerName.ifBlank { "Customer" }} • ${order.itemCount} item" +
+                            if (order.deliveryAddress.isBlank() && distanceText != null) " • $distanceText" else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText,
                         maxLines = 1,
@@ -1114,14 +1218,17 @@ private fun AvailableOrderCard(
                     Text(
                         "Aapki kamayi ~${PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(order))}",
                         fontSize = 12.5.sp,
-                        color = MutedText
+                        color = MutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (order.isCod) {
                     Surface(shape = RoundedCornerShape(10.dp), color = SuccessGreenLight) {
                         Text(
-                            "COD cash ${PriceFormat.formatPaise(order.totalPaise)}",
+                            "COD ${PriceFormat.formatPaise(order.totalPaise)}",
                             fontSize = 12.5.sp,
+                            maxLines = 1,
                             fontWeight = FontWeight.Bold,
                             color = SuccessGreen,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1158,7 +1265,11 @@ private fun MyOrdersTab(
     onOpenOrder: (String) -> Unit
 ) {
     val active = RiderOrderLogic.activeOrders(mine)
+        .sortedByDescending { it.riderAcceptedAt.takeIf { accepted -> accepted > 0 } ?: it.createdAt }
     val delivered = mine.filter { it.orderStatus == OrderStatus.DELIVERED }
+        .sortedByDescending { it.updatedAt }
+    val cancelled = mine.filter { it.orderStatus == OrderStatus.CANCELLED }
+        .sortedByDescending { it.updatedAt }
     Column(Modifier.fillMaxSize()) {
         myOrdersError?.let { ErrorBanner(it) { viewModel.retryMyOrders() } }
         if (mine.isEmpty()) {
@@ -1170,7 +1281,7 @@ private fun MyOrdersTab(
         } else {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (active.isNotEmpty()) {
@@ -1182,6 +1293,18 @@ private fun MyOrdersTab(
                     }
                     items(active, key = { it.cloudId }) { order ->
                         ActiveOrderCard(order, viewModel) { onOpenOrder(order.cloudId) }
+                    }
+                }
+                if (cancelled.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Radd ho gaye (${cancelled.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    items(cancelled, key = { it.cloudId }) { order ->
+                        DeliveredOrderRow(order) { onOpenOrder(order.cloudId) }
                     }
                 }
                 if (delivered.isNotEmpty()) {
@@ -1223,13 +1346,13 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        order.shopName,
+                        order.shopName.ifBlank { "Dukaan" },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "${order.customerName} • ${order.itemCount} item • " +
+                        "${order.customerName.ifBlank { "Customer" }} • ${order.itemCount} item • " +
                             PriceFormat.formatPaise(order.totalPaise),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText,
@@ -1274,7 +1397,7 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                 ) {
                     Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (packed) "Dukaan ko call" else "Customer ko call", fontSize = 13.5.sp)
+                    Text(if (packed) "Dukaan ko call" else "Customer ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = {
@@ -1300,7 +1423,7 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                 ) {
                     Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 13.5.sp)
+                    Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!packed && RiderOrderLogic.customerDirectionsUrl(order) == null) {
@@ -1455,7 +1578,9 @@ private fun DeliveredOrderRow(order: RiderOrder, onOpen: () -> Unit) {
 }
 
 private fun formatDateTime(ms: Long): String =
-    SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(ms))
+    SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+    }.format(Date(ms))
 
 private fun formatDayLabel(dayStartMs: Long): String {
     val todayStart = RiderOrderLogic.startOfDayMs(System.currentTimeMillis())
@@ -1463,7 +1588,9 @@ private fun formatDayLabel(dayStartMs: Long): String {
     return when (dayStartMs) {
         todayStart -> "Aaj"
         todayStart - dayMs -> "Kal"
-        else -> SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(Date(dayStartMs))
+        else -> SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        }.format(Date(dayStartMs))
     }
 }
 
@@ -1684,7 +1811,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            order.shopName,
+                            order.shopName.ifBlank { "Dukaan" },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1704,7 +1831,8 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
+                        .imePadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Progress
@@ -1716,7 +1844,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     DetailCard {
                         SectionTitle(Icons.Filled.Storefront, "Pickup — dukaan se lena hai")
                         Spacer(Modifier.height(8.dp))
-                        Text(order.shopName, style = MaterialTheme.typography.titleSmall)
+                        Text(order.shopName.ifBlank { "Dukaan" }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (distanceText != null) {
                             Text(
                                 "Dukaan se customer tak doori: $distanceText",
@@ -1753,7 +1881,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dukaan ko call", fontSize = 13.5.sp)
+                                Text("Dukaan ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1770,7 +1898,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dukaan ka rasta", fontSize = 13.5.sp)
+                                Text("Dukaan ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1780,8 +1908,10 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         SectionTitle(Icons.Filled.LocationOn, "Delivery — customer ko dena hai")
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            order.customerName,
-                            style = MaterialTheme.typography.titleSmall
+                            order.customerName.ifBlank { "Customer" },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (order.customerPhone.isNotBlank()) {
                             Text(
@@ -1806,7 +1936,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             ) {
                                 Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Customer ko call", fontSize = 13.5.sp)
+                                Text("Customer ko call", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { openCustomerDirections(context, order) },
@@ -1820,7 +1950,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Customer ka rasta", fontSize = 13.5.sp)
+                                Text("Customer ka rasta", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         if (RiderOrderLogic.customerDirectionsUrl(order) == null) {
@@ -1837,12 +1967,22 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     DetailCard {
                         SectionTitle(Icons.Filled.ShoppingBag, "Samaan (${order.itemCount} item)")
                         Spacer(Modifier.height(8.dp))
+                        if (order.items.isEmpty()) {
+                            Text(
+                                "Samaan ki jaankari order me nahi hai — dukaan se confirm karein.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedText
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                         for (item in order.items) {
                             Row(Modifier.fillMaxWidth()) {
                                 Text(
                                     "${item.nameHi.ifBlank { item.nameEn }} x ${item.quantity}" +
                                         if (item.unit.isNotBlank()) " ${item.unit}" else "",
                                     style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
@@ -1856,8 +1996,19 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         HorizontalDivider(color = CardBorder)
                         Spacer(Modifier.height(8.dp))
                         if (order.subtotalPaise > 0 || order.deliveryFeePaise > 0) {
+                            val smallFee = order.smallOrderFeePaise
+                                .coerceIn(0L, order.deliveryFeePaise)
                             BillRow("Samaan", PriceFormat.formatPaise(order.subtotalPaise))
-                            BillRow("Delivery charge", PriceFormat.formatPaise(order.deliveryFeePaise))
+                            BillRow(
+                                "Delivery charge",
+                                PriceFormat.formatPaise(order.deliveryFeePaise - smallFee)
+                            )
+                            if (smallFee > 0) {
+                                BillRow(
+                                    "Chhota order shulk (₹99 se kam)",
+                                    PriceFormat.formatPaise(smallFee)
+                                )
+                            }
                         }
                         BillRow(
                             "Kul",
@@ -1901,12 +2052,13 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         val bonus = RiderOrderLogic.distanceBonusPaise(kamayiDistanceKm)
                         Text(
                             if (bonus > 0) {
-                                "₹25 base + ${PriceFormat.formatPaise(bonus)} distance bonus = " +
+                                "Pehle 3 km ke ₹25 + uske baad ki doori ke " +
+                                    "${PriceFormat.formatPaise(bonus)} = " +
                                     PriceFormat.formatPaise(RiderOrderLogic.feeEstimatePaise(kamayiDistanceKm))
                             } else {
-                                "₹25 base" +
+                                "Pehle 3 km ke ₹25" +
                                     if (kamayiDistanceKm == null)
-                                        " (doori ka data nahi hai, bonus nahi juda)"
+                                        " (doori ka data nahi hai, ₹8/km wala hissa nahi juda)"
                                     else ""
                             },
                             style = MaterialTheme.typography.bodyMedium
@@ -1921,6 +2073,31 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                         }
                     }
 
+                    if (order.orderStatus == OrderStatus.CANCELLED) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = NewOrderRedLight,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Filled.WarningAmber,
+                                    contentDescription = null,
+                                    tint = NewOrderRed
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "Ye order radd ho gaya hai — samaan na lein, na dein.",
+                                    fontWeight = FontWeight.Bold,
+                                    color = NewOrderRed,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                     if (order.orderStatus == OrderStatus.DELIVERED && isMine) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -1958,6 +2135,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             .fillMaxWidth()
                             .background(CardSurface)
                             .navigationBarsPadding()
+                            .imePadding()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -2142,14 +2320,14 @@ private fun EarningsScreen(viewModel: RiderViewModel) {
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Text("Kamayi", style = MaterialTheme.typography.headlineSmall)
         }
         myOrdersError?.let { error ->
-            item { ErrorBanner(error) { viewModel.retryMyOrders() } }
+            item { ErrorBanner(error, horizontalPadding = 0.dp) { viewModel.retryMyOrders() } }
         }
         item {
             // Aaj ka hero card
@@ -2244,6 +2422,20 @@ private fun EarningsScreen(viewModel: RiderViewModel) {
                 )
             }
         }
+        if (days.isEmpty()) {
+            item {
+                DetailCard {
+                    SectionTitle(Icons.Filled.Schedule, "Roz ka hisaab")
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Abhi koi delivery nahi hui hai. Pehla order deliver karte hi " +
+                            "roz ki kamayi yahan dikhegi.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                }
+            }
+        }
         if (days.isNotEmpty()) {
             item {
                 Text(
@@ -2289,10 +2481,9 @@ private fun EarningsScreen(viewModel: RiderViewModel) {
         }
         item {
             Text(
-                "Har delivered order par ₹25 base milta hai. Order me doori (deliveryDistanceKm) " +
-                    "ho to pehle 3 km ke baad har km par ₹8 bonus andaaz se judta hai. Ye andaaz " +
-                    "hai — asal bhugtan GoVinto team ke hisaab se hoga. " +
-                    "(${myOrders.size} order load hue hain.)",
+                "Har delivered order par pehle 3 km ke ₹25 milte hain, uske baad " +
+                    "har km par ₹8 andaaz se judta hai. Ye andaaz hai — asal bhugtan " +
+                    "GoVinto team ke hisaab se hoga.",
                 fontSize = 12.5.sp,
                 color = MutedText,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -2308,15 +2499,18 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
     val profile by viewModel.profile.collectAsState()
     val profileError by viewModel.profileError.collectAsState()
     var phone by remember(profile?.phone) { mutableStateOf(profile?.phone ?: "") }
+    val actionInFlight by viewModel.actionInFlight.collectAsState()
+    var confirmLogout by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .imePadding()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Profile", style = MaterialTheme.typography.headlineSmall)
-        profileError?.let { ErrorBanner(it) { viewModel.retryProfile() } }
+        profileError?.let { ErrorBanner(it, horizontalPadding = 0.dp) { viewModel.retryProfile() } }
 
         DetailCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2407,12 +2601,22 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
                 prefix = { Text("+91 ") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
+                isError = phone.isNotEmpty() && phone.length != 10,
+                supportingText = {
+                    Text(
+                        if (phone.isNotEmpty() && phone.length != 10)
+                            "10 digit ka mobile number daalein (${phone.length}/10)"
+                        else "10 digit ka number, bina +91 ke"
+                    )
+                },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = { viewModel.updatePhone(phone) },
+                enabled = !actionInFlight && phone.length == 10 &&
+                    phone != (profile?.phone ?: ""),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -2420,8 +2624,10 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
                 colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
             ) {
                 Text(
-                    if (profile?.phone.isNullOrBlank()) "Mobile jodein" else "Mobile badlein",
-                    fontWeight = FontWeight.SemiBold
+                    if (actionInFlight) "Save ho raha hai…"
+                    else if (profile?.phone.isNullOrBlank()) "Mobile jodein" else "Mobile badlein",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
@@ -2442,6 +2648,7 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
                 }
                 Switch(
                     checked = profile?.isOnline == true,
+                    enabled = !actionInFlight,
                     onCheckedChange = { viewModel.setOnline(it) },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
@@ -2475,7 +2682,7 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
         }
 
         OutlinedButton(
-            onClick = { viewModel.signOut() },
+            onClick = { confirmLogout = true },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
@@ -2489,8 +2696,32 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
                 modifier = Modifier.size(19.dp)
             )
             Spacer(Modifier.width(8.dp))
-            Text("Logout", fontWeight = FontWeight.SemiBold)
+            Text("Logout", fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Spacer(Modifier.height(4.dp))
+    }
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Logout karein?") },
+            text = {
+                Text(
+                    "Logout karne par aap Offline ho jayenge aur naye order ke " +
+                        "notification nahi aayenge."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmLogout = false
+                        viewModel.signOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NewOrderRed)
+                ) { Text("Haan, logout karein") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) { Text("Nahi") }
+            }
+        )
     }
 }

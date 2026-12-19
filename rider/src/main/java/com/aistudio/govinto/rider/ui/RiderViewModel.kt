@@ -152,6 +152,8 @@ class RiderViewModel(
             onValue = { orders ->
                 _myOrdersError.value = null
                 _myOrders.value = orders
+                // Busy rider ko naye order dikhte hi nahi — pool band.
+                syncPoolCollector(uid, approved = isApproved)
             }
         )
         // If we already know this rider is approved, start the pool now;
@@ -163,7 +165,7 @@ class RiderViewModel(
 
     private fun syncPoolCollector(uid: String, approved: Boolean) {
         if (sessionUid != uid) return
-        if (approved) {
+        if (approved && RiderOrderLogic.canAcceptMore(_myOrders.value)) {
             if (poolJob?.isActive == true) return
             poolJob = collectWithRetry(
                 flow = { service.availableOrdersFlow() },
@@ -245,6 +247,7 @@ class RiderViewModel(
             onValue = { orders ->
                 _myOrdersError.value = null
                 _myOrders.value = orders
+                syncPoolCollector(uid, approved = isApproved)
             }
         )
     }
@@ -493,10 +496,17 @@ class RiderViewModel(
     }
 
     fun setOnline(isOnline: Boolean) {
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.setOnline(isOnline) }
-                .onSuccess { _profile.value = _profile.value?.copy(isOnline = isOnline) }
+                .onSuccess {
+                    _profile.value = _profile.value?.copy(isOnline = isOnline)
+                    _message.value = if (isOnline) "Aap Online hain — naye order ke notification aayenge."
+                    else "Aap Offline hain — naye order ke notification nahi aayenge."
+                }
                 .onFailure { _message.value = "Online status badal nahi paya: ${it.message}" }
+            _actionInFlight.value = false
         }
     }
 
@@ -507,6 +517,8 @@ class RiderViewModel(
             _message.value = "10 digit ka mobile number daalein"
             return
         }
+        if (_actionInFlight.value) return
+        _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.updatePhone(phone) }
                 .onSuccess {
@@ -514,6 +526,7 @@ class RiderViewModel(
                     _message.value = "Mobile number jud gaya."
                 }
                 .onFailure { _message.value = "Mobile jud nahi paya: ${it.message}" }
+            _actionInFlight.value = false
         }
     }
 }

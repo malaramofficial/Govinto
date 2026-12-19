@@ -160,6 +160,7 @@ class RiderLogicTest {
         // Ek bhi chal raha order ho to dusra accept nahi.
         assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("PACKED"))))
         assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("OUT_FOR_DELIVERY"))))
+        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("ACCEPTED"))))
         // Delivered/cancelled history rok nahi lagati.
         assertTrue(
             RiderOrderLogic.canAcceptMore(
@@ -294,5 +295,14 @@ class RiderLogicTest {
         // Purana/demo order: button band, koi galat map nahi.
         assertNull(RiderOrderLogic.customerDirectionsUrl(RiderOrder()))
         assertNull(RiderOrderLogic.customerLatLng(RiderOrder()))
+    }
+
+    @Test
+    fun startOfDayDefaultsToIndiaTime() {
+        // 2026-12-19 20:00 UTC = 2026-12-20 01:30 IST, isliye din
+        // 2026-12-19 18:30 UTC se shuru hota hai.
+        val now = java.time.Instant.parse("2026-12-19T20:00:00Z").toEpochMilli()
+        val expected = java.time.Instant.parse("2026-12-19T18:30:00Z").toEpochMilli()
+        assertEquals(expected, RiderOrderLogic.startOfDayMs(now))
     }
 }

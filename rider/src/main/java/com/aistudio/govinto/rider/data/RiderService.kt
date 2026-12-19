@@ -1,5 +1,6 @@
 package com.aistudio.govinto.rider.data
 
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -201,8 +202,8 @@ class RiderService {
             approved = doc.get("approved") as? Boolean ?: false,
             isOnline = doc.get("isOnline") as? Boolean ?: true,
             fcmToken = strField(doc, "fcmToken"),
-            createdAt = longField(doc, "createdAt") ?: System.currentTimeMillis(),
-            updatedAt = longField(doc, "updatedAt") ?: System.currentTimeMillis()
+            createdAt = epochMillisField(doc, "createdAt") ?: System.currentTimeMillis(),
+            updatedAt = epochMillisField(doc, "updatedAt") ?: System.currentTimeMillis()
         )
     }
 
@@ -265,7 +266,9 @@ class RiderService {
         if (!doc.exists()) return null
         val lat = doubleField(doc, "shopLat") ?: doubleField(doc, "latitude")
         val lng = doubleField(doc, "shopLng") ?: doubleField(doc, "longitude")
-        return if (lat != null && lng != null) lat to lng else null
+        return if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+        ) lat to lng else null
     }
 
     /**
@@ -362,7 +365,7 @@ class RiderService {
             if (pickupOtp.isBlank() || otpEntered.trim() != pickupOtp) {
                 throw WrongPickupOtpException()
             }
-            val existingPickedUpAt = longField(doc, "pickedUpAt") ?: 0L
+            val existingPickedUpAt = epochMillisField(doc, "pickedUpAt") ?: 0L
             val update = mutableMapOf<String, Any>(
                 "status" to OrderStatus.OUT_FOR_DELIVERY.name,
                 "updatedAt" to now
@@ -420,6 +423,21 @@ class RiderService {
     private fun doubleField(doc: DocumentSnapshot, field: String): Double? =
         (doc.get(field) as? Number)?.toDouble()
 
+    /** Epoch-ms fields kabhi Number, kabhi Firestore Timestamp/Date, kabhi
+     *  seconds me aate hain — teeno padho, warna purana order "abhi ka"
+     *  bankar list me sabse upar aa jata hai aur kamayi ka din bigadta hai. */
+    private fun epochMillisField(doc: DocumentSnapshot, field: String): Long? =
+        when (val raw = doc.get(field)) {
+            is Timestamp -> raw.toDate().time
+            is java.util.Date -> raw.time
+            is Number -> {
+                val value = raw.toLong()
+                // 10-digit seconds ko ms banao; ms wale waise hi rakho.
+                if (value in 1_000_000_000L..9_999_999_999L) value * 1000L else value
+            }
+            else -> null
+        }
+
     @Suppress("UNCHECKED_CAST")
     fun documentToOrder(doc: DocumentSnapshot): RiderOrder {
         val items = (doc.get("items") as? List<*>)?.mapNotNull { raw ->
@@ -451,6 +469,7 @@ class RiderService {
             items = items,
             subtotalPaise = longField(doc, "subtotalPaise") ?: 0L,
             deliveryFeePaise = longField(doc, "deliveryFeePaise") ?: 0L,
+            smallOrderFeePaise = longField(doc, "smallOrderFeePaise") ?: 0L,
             totalPaise = totalPaise,
             paymentMethod = strField(doc, "paymentMethod"),
             deliveryDistanceKm = doubleField(doc, "deliveryDistanceKm"),
@@ -464,8 +483,8 @@ class RiderService {
             riderId = strField(doc, "riderId"),
             riderName = strField(doc, "riderName"),
             riderAcceptedAt = longField(doc, "riderAcceptedAt") ?: 0L,
-            createdAt = longField(doc, "createdAt") ?: System.currentTimeMillis(),
-            updatedAt = longField(doc, "updatedAt") ?: System.currentTimeMillis()
+            createdAt = epochMillisField(doc, "createdAt") ?: System.currentTimeMillis(),
+            updatedAt = epochMillisField(doc, "updatedAt") ?: System.currentTimeMillis()
         )
     }
 }

@@ -65,7 +65,7 @@ object RiderOrderLogic {
 
     /** Distance bonus estimate in paise; 0 when distance is unknown. */
     fun distanceBonusPaise(distanceKm: Double?): Long {
-        if (distanceKm == null || distanceKm.isNaN() || distanceKm <= BASE_COVERS_KM) return 0L
+        if (distanceKm == null || !distanceKm.isFinite() || distanceKm <= BASE_COVERS_KM) return 0L
         return ((distanceKm - BASE_COVERS_KM) * PER_EXTRA_KM_PAISE).roundToLong()
     }
 
@@ -78,7 +78,8 @@ object RiderOrderLogic {
 
     /** Orders currently held by the rider (accepted, not yet delivered). */
     fun activeOrders(orders: List<RiderOrder>): List<RiderOrder> = orders.filter {
-        it.orderStatus == OrderStatus.PACKED || it.orderStatus == OrderStatus.OUT_FOR_DELIVERY
+        it.orderStatus == OrderStatus.PLACED || it.orderStatus == OrderStatus.ACCEPTED ||
+            it.orderStatus == OrderStatus.PACKED || it.orderStatus == OrderStatus.OUT_FOR_DELIVERY
     }
 
     fun canAcceptMore(myOrders: List<RiderOrder>): Boolean =
@@ -125,7 +126,7 @@ object RiderOrderLogic {
     fun deliveredByDay(
         orders: List<RiderOrder>,
         maxDays: Int = 14,
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = INDIA_TIME_ZONE
     ): List<DayEarnings> = orders
         .filter { it.orderStatus == OrderStatus.DELIVERED }
         .groupBy { startOfDayMs(it.updatedAt, timeZone) }
@@ -142,7 +143,9 @@ object RiderOrderLogic {
         }
 
     /** Local midnight (start of day) for the day containing [nowMs]. */
-    fun startOfDayMs(nowMs: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
+    val INDIA_TIME_ZONE: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
+
+    fun startOfDayMs(nowMs: Long, timeZone: TimeZone = INDIA_TIME_ZONE): Long {
         val cal = Calendar.getInstance(timeZone)
         cal.timeInMillis = nowMs
         cal.set(Calendar.HOUR_OF_DAY, 0)
@@ -318,6 +321,9 @@ data class RiderOrder(
     val items: List<OrderItem> = emptyList(),
     val subtotalPaise: Long = 0,
     val deliveryFeePaise: Long = 0,
+    /** Chhote order ka shulk; deliveryFeePaise me ghusa hota hai,
+     *  bill me alag line dikhane ke liye. */
+    val smallOrderFeePaise: Long = 0,
     val totalPaise: Long = 0,
     /** e.g. "COD"; empty on legacy orders. */
     val paymentMethod: String = "",
