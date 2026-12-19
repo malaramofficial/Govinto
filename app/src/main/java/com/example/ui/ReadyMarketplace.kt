@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -190,7 +192,10 @@ fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int 
     // (themes.xml) usi rang/logo se judta hai, jhatka nahi lagta.
     var splashDone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(3_000)
+        // Naam/tagline pakka padha ja sake, isliye splash thodi der
+        // rukta hai — system splash (sirf logo) ke baad ye screen hi
+        // asal pehchan hai, jhalak bhar me gayab nahi honi chahiye.
+        delay(3_500)
         splashDone = true
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -208,10 +213,14 @@ fun ReadyAppContent(application: android.app.Application, openOrdersSignal: Int 
 @Composable
 private fun GoVintoSplash(hi: Boolean) {
     Box(
-        Modifier.fillMaxSize().background(Color(0xFFEFF6FF)),
+        Modifier.fillMaxSize().background(Color(0xFFEFF6FF))
+            .statusBarsPadding().navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Surface(
                 shape = CircleShape,
                 color = TrueWhite,
@@ -227,11 +236,25 @@ private fun GoVintoSplash(hi: Boolean) {
                 }
             }
             Spacer(Modifier.height(22.dp))
-            GoVintoWordmark(50.sp)
-            Spacer(Modifier.height(6.dp))
+            // Naam ek hi pakki line me, beech me — wordmark ke do
+            // hisse kabhi alag/alag ya kate hue nahi dikhenge.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                GoVintoWordmark(52.sp)
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 if (hi) "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
-                color = Slate600, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                color = Slate900, fontSize = 18.sp, lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (hi) "अपने मोहल्ले की दुकान से, घर तक डिलीवरी"
+                else "From your neighbourhood shop, delivered home",
+                color = Slate600, fontSize = 14.sp, lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(34.dp))
             CircularProgressIndicator(color = TrustBlue700, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
@@ -344,7 +367,15 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
             }
         )
     }
-    Scaffold(bottomBar = { Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) { NavigationBar(modifier = Modifier.clip(RoundedCornerShape(28.dp)).shadow(6.dp, RoundedCornerShape(28.dp)), containerColor = TrueWhite) {
+    // Scaffold padding hi asal suraksha hai: contentWindowInsets
+    // zero rakha hai taaki pad.bottom bilkul bottomBar ki unchai ke
+    // barabar ho (system insets do baar na judein, na ghatein).
+    // Neeche wala Box apardarshi (opaque) hai — floating nav ke
+    // aas-paas ki khaali jagah se content peeche jhaankta nahi dikhega,
+    // aur navigationBarsPadding se pill system nav ke upar rehta hai.
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = { Box(Modifier.fillMaxWidth().background(Color(0xFFF7F9FE)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) { NavigationBar(modifier = Modifier.clip(RoundedCornerShape(28.dp)).shadow(6.dp, RoundedCornerShape(28.dp)), containerColor = TrueWhite, windowInsets = WindowInsets(0, 0, 0, 0)) {
         NavigationBarItem(selected = screen == "home", onClick = { vm.setScreen("home") }, icon = { Icon(Icons.Default.Home, null) }, label = { Text(if (hi) "दुकानें" else "Shops", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "orders", onClick = { vm.setScreen("orders") }, icon = { Icon(Icons.Default.ShoppingBag, null) }, label = { Text(if (hi) "ऑर्डर" else "Orders", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
         NavigationBarItem(selected = screen == "profile", onClick = { vm.setScreen("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text(if (hi) "प्रोफ़ाइल" else "Profile", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
@@ -442,7 +473,13 @@ private fun shopCategoryColor(c: String): Color = when (canonicalCategory(c)) {
 
 /** Chaukor category tile (design photo jaisa): icon upar, naam neeche. */
 @Composable
-private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: Modifier = Modifier.size(width = 92.dp, height = 88.dp), onClick: () -> Unit) {
+private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: Modifier = Modifier.size(width = 92.dp, height = 94.dp), onClick: () -> Unit) {
+    // "General Store" / "जनरल स्टोर" do line ka naam hai: tile ki
+    // unchai aur akshar ka size aisa rakha hai ki dono line poori
+    // dikhen, dusri line kate ya ellipsis me na jaye. Lambe ek-shabd
+    // naam (Electronics / इलेक्ट्रॉनिक्स) ke liye akshar thode chhote.
+    val label = shopCategoryLabel(cat, hi)
+    val labelSize = if (label.length > 10) 10.sp else 11.sp
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (selected) TrustBlue700 else TrueWhite,
@@ -451,27 +488,28 @@ private fun CategoryTile(cat: String, hi: Boolean, selected: Boolean, modifier: 
         modifier = modifier.clickable { onClick() }
     ) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape)
+                Modifier.size(36.dp).clip(CircleShape)
                     .background(if (selected) Color.White.copy(alpha = 0.18f) else shopCategoryColor(cat)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    shopCategoryIcon(cat), null, Modifier.size(22.dp),
+                    shopCategoryIcon(cat), null, Modifier.size(20.dp),
                     tint = if (selected) Color.White else shopCategoryInk(cat)
                 )
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                shopCategoryLabel(cat, hi),
-                fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                label,
+                fontSize = labelSize, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
                 color = if (selected) Color.White else Slate900,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -957,7 +995,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                     OutlinedButton(onClick = { vm.shopSearch.value = "" }) { Text(if (hi) "सभी दुकानें देखें" else "See all shops", fontWeight = FontWeight.Bold) }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                LazyColumn(contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                     if (searchResults.isNotEmpty()) {
                         item { Text(if (hi) "सामान (${searchResults.size})" else "Items (${searchResults.size})", fontWeight = FontWeight.Black, fontSize = 16.sp, color = TrustBlue700) }
                         items(searchResults) { hit ->
@@ -985,7 +1023,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
             // scroll hote hain — pehla card bottom nav ke peeche aadha
             // chhupa nahi rehta, poora card hamesha pahunch me hai.
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
@@ -1001,7 +1039,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                                 rowCats.forEach { cat ->
                                     CategoryTile(
                                         cat = cat, hi = hi, selected = category == cat,
-                                        modifier = Modifier.weight(1f).height(84.dp)
+                                        modifier = Modifier.weight(1f).height(94.dp)
                                     ) { vm.shopCategory.value = cat }
                                 }
                                 repeat(4 - rowCats.size) { Spacer(Modifier.weight(1f)) }
@@ -1094,15 +1132,15 @@ private fun ReadySearchResultCard(
             }
             // Pakki chaudi jagah: Add button stepper bane to bhi
             // row ki chaudi/unchai nahi badlegi, list nahi hilegi.
-            Box(Modifier.width(118.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(118.dp).height(44.dp), contentAlignment = Alignment.CenterEnd) {
             if (outOfStock || product.pricePaise <= 0) {
-                Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 11.sp)
+                Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 11.sp, textAlign = TextAlign.End, maxLines = 2, modifier = Modifier.fillMaxWidth())
             } else if (qty == 0) {
                 OutlinedButton(onClick = onAdd, enabled = blockReason == null, modifier = Modifier.width(96.dp).height(44.dp)) { Text(if (hi) "जोड़ें" else "Add", fontWeight = FontWeight.Bold) }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onLess, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
-                    Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
                     IconButton(onClick = onMore, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
                     }
@@ -1362,7 +1400,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
         } else {
             LazyColumn(
                 state = shopListState,
-                contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 140.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -1423,16 +1461,25 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                     Text(if (hi) "सिर्फ़ ${product.stock} बचे हैं" else "Only ${product.stock} left", color = Slate600, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (outOfStock || product.pricePaise <= 0) {
-                Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 11.sp)
-            } else if (qty == 0) {
-                OutlinedButton(onClick = onAdd, enabled = blockReason == null, modifier = Modifier.height(44.dp)) { Text(if (hi) "जोड़ें" else "Add", fontWeight = FontWeight.Bold) }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onLess, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
-                    Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    IconButton(onClick = onMore, enabled = blockReason == null && !atCap, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
+            // Pakki chaudi jagah (search card jaisi hi): Add button
+            // stepper bane ya qty 9 se 10 ho, row ki chaudi/unchai
+            // nahi badlegi — Add dabane par list jump nahi karegi.
+            Box(Modifier.width(118.dp).height(44.dp), contentAlignment = Alignment.CenterEnd) {
+                if (outOfStock || product.pricePaise <= 0) {
+                    Text(
+                        if (hi) "उपलब्ध नहीं" else "Unavailable",
+                        color = Slate600, fontSize = 11.sp, textAlign = TextAlign.End,
+                        maxLines = 2, modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (qty == 0) {
+                    OutlinedButton(onClick = onAdd, enabled = blockReason == null, modifier = Modifier.width(96.dp).height(44.dp)) { Text(if (hi) "जोड़ें" else "Add", fontWeight = FontWeight.Bold) }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onLess, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
+                        Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
+                        IconButton(onClick = onMore, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
+                        }
                     }
                 }
             }
@@ -1620,9 +1667,10 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
             Text(if (hi) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है — ऊपर अपना 10 अंकों का नंबर लिखें, तभी ऑर्डर होगा।" else "A correct mobile number is required to order — enter your 10-digit number above to place the order.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
         }
-        // Footer (~74dp) se zyada jagah: bill ki Total line aur
-        // aakhri field footer ke peeche kabhi nahi dhakenge.
-        Spacer(Modifier.height(110.dp))
+        // Scroll wala hissa footer ke upar hi khatm hota hai (footer
+        // layout me alag hai, overlay nahi) — ye sirf saans ki jagah
+        // hai, aakhri field footer ke peeche kabhi nahi dhakega.
+        Spacer(Modifier.height(28.dp))
     }
     // Sticky footer: bill ka kul + order button hamesha dikhta hai,
     // bottom nav se takrata nahi (Scaffold padding ke andar hai).
@@ -2957,9 +3005,14 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
         }
         return
     }
+    // Insets scroll ke bahar: viewport status bar / keyboard / bottom
+    // nav (Scaffold pad) ke beech hi rehta hai, content kisi ke
+    // peeche nahi jata. Horizontal padding scroll ke andar hai.
     Column(
-        Modifier.fillMaxSize().background(ProfileBg).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).statusBarsPadding().imePadding()
+        Modifier.fillMaxSize().background(ProfileBg)
+            .statusBarsPadding().imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(14.dp))
         Text(if (hi) "मेरा अकाउंट" else "My account", fontSize = 23.sp, fontWeight = FontWeight.Black, color = Slate900)
@@ -3198,7 +3251,7 @@ private val ProfileBlueBg = Color(0xFFEFF6FF)
                 )
             }
         }
-        Spacer(Modifier.height(110.dp))
+        Spacer(Modifier.height(28.dp))
     }
 
     when (dialog) {
