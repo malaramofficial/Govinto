@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +33,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +91,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -139,7 +147,22 @@ fun VendorApp(
         else viewModel.goTo(VendorScreen.PRODUCTS)
     }
 
+    // Splash: logo + naam + tagline, Customer app jaisa. Notification se
+    // khula ho to splash nahi dikhega — order turant khulna chahiye.
+    var showSplash by remember { mutableStateOf(!openOrders && notificationOrderId == null) }
+    LaunchedEffect(Unit) {
+        if (showSplash) {
+            delay(1500)
+            showSplash = false
+        }
+    }
+    if (showSplash) {
+        VendorSplash(lang)
+        return
+    }
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             VendorTopBar(
                 title = when (screen) {
@@ -203,7 +226,21 @@ fun VendorApp(
                 VendorScreen.PRODUCT_EDIT -> ProductEditScreen(viewModel, lang)
             }
             if (busy) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(shape = RoundedCornerShape(20.dp)) {
+                        Column(
+                            Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = BrandBlue)
+                            Text(s("loading"), fontWeight = FontWeight.Bold, color = DarkNavy)
+                        }
+                    }
+                }
             }
             }
         }
@@ -219,6 +256,59 @@ fun VendorApp(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun VendorSplash(lang: String) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.White).statusBarsPadding()
+            .navigationBarsPadding().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painterResource(R.drawable.govinto_logo),
+            contentDescription = "GoVinto",
+            modifier = Modifier.size(104.dp).clip(RoundedCornerShape(28.dp))
+        )
+        Spacer(Modifier.height(18.dp))
+        Row {
+            Text("Go", fontWeight = FontWeight.Black, fontSize = 44.sp, color = BrandBlue)
+            Text("Vinto", fontWeight = FontWeight.Black, fontSize = 44.sp, color = DarkNavy)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (lang == "hi") "दुकानदार ऐप" else "Shopkeeper App",
+            fontWeight = FontWeight.Bold, fontSize = 17.sp, color = BrandBlue
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (lang == "hi") "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
+            fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Khaali haalat bhi card me — khula text kahin nahi. */
+@Composable
+private fun EmptyCard(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(44.dp))
+            Text(
+                text, color = DarkNavy, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
     }
 }
 
@@ -239,19 +329,19 @@ private fun VendorTopBar(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).statusBarsPadding()
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painterResource(R.drawable.govinto_logo),
                 contentDescription = "GoVinto",
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row {
-                    Text("Go", fontWeight = FontWeight.Black, fontSize = 22.sp, color = BrandBlue)
-                    Text("Vinto", fontWeight = FontWeight.Black, fontSize = 22.sp, color = DarkNavy)
+                    Text("Go", fontWeight = FontWeight.Black, fontSize = 19.sp, color = BrandBlue)
+                    Text("Vinto", fontWeight = FontWeight.Black, fontSize = 19.sp, color = DarkNavy)
                 }
                 Text(
                     if (lang == "hi") "स्मार्ट खरीदारी, स्मार्ट जीवन" else "Smart shopping, smart life",
@@ -263,7 +353,25 @@ private fun VendorTopBar(
                 Text(if (lang == "hi") "EN" else "हिंदी")
             }
             if (showSignOut) {
-                IconButton(onClick = onSignOut) {
+                var confirmSignOut by remember { mutableStateOf(false) }
+                if (confirmSignOut) {
+                    AlertDialog(
+                        onDismissRequest = { confirmSignOut = false },
+                        title = { Text(VendorStrings.s("signOut", lang), fontWeight = FontWeight.Bold) },
+                        text = { Text(VendorStrings.s("signOutConfirm", lang)) },
+                        confirmButton = {
+                            TextButton(onClick = { confirmSignOut = false; onSignOut() }) {
+                                Text(VendorStrings.s("signOut", lang), color = NewOrderRed, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmSignOut = false }) {
+                                Text(VendorStrings.s("cancel", lang))
+                            }
+                        }
+                    )
+                }
+                IconButton(onClick = { confirmSignOut = true }) {
                     Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign out")
                 }
             }
@@ -278,7 +386,7 @@ private fun VendorTopBar(
                 }
             }
             Column {
-                Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = DarkNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(modifier = Modifier.height(4.dp))
                 Box(
                     Modifier.width(48.dp).height(4.dp)
@@ -300,7 +408,9 @@ private fun VendorBottomBar(
     onShop: () -> Unit
 ) {
     val s = { key: String -> VendorStrings.s(key, lang) }
-    NavigationBar(containerColor = Color.White) {
+    Column(Modifier.background(Color.White).navigationBarsPadding()) {
+    HorizontalDivider(color = BrandBlueLight)
+    NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
         NavigationBarItem(
             selected = screen == VendorScreen.ORDERS || screen == VendorScreen.ORDER_DETAIL,
             onClick = onOrders,
@@ -309,23 +419,24 @@ private fun VendorBottomBar(
                     badge = { if (newCount > 0) Badge { Text(newCount.toString()) } }
                 ) { Icon(Icons.Default.ShoppingCart, contentDescription = s("orders")) }
             },
-            label = { Text(s("orders")) },
+            label = { Text(s("orders"), fontSize = 12.sp, fontWeight = FontWeight.Bold) },
             colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
         NavigationBarItem(
             selected = screen == VendorScreen.PRODUCTS || screen == VendorScreen.PRODUCT_EDIT,
             onClick = onProducts,
             icon = { Icon(Icons.Default.Inventory, contentDescription = s("products")) },
-            label = { Text(s("products")) },
+            label = { Text(s("products"), fontSize = 12.sp, fontWeight = FontWeight.Bold) },
             colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
         NavigationBarItem(
             selected = screen == VendorScreen.SHOP,
             onClick = onShop,
             icon = { Icon(Icons.Default.Store, contentDescription = s("myShop")) },
-            label = { Text(s("myShop")) },
+            label = { Text(s("myShop"), fontSize = 12.sp, fontWeight = FontWeight.Bold) },
             colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = BrandBlue, indicatorColor = BrandBlueLight)
         )
+    }
     }
 }
 
@@ -345,15 +456,24 @@ private fun LoginScreen(viewModel: VendorViewModel, lang: String) {
         Spacer(Modifier.height(16.dp))
         Text(s("loginTitle"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Text(s("loginSubtitle"), style = MaterialTheme.typography.bodyMedium)
+        Text(s("loginSubtitle"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(32.dp))
         val busy by viewModel.busy.collectAsState()
         Button(
             onClick = { viewModel.signIn() },
             enabled = !busy,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(14.dp)
         ) {
-            Text(s("signInGoogle"))
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(s("loading"), fontWeight = FontWeight.Bold)
+            } else {
+                Text(s("signInGoogle"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
         }
     }
 }
@@ -378,8 +498,12 @@ fun statusColor(status: OrderStatus): Color = when (status) {
     OrderStatus.UNKNOWN -> Color.Gray
 }
 
-fun formatTime(millis: Long): String =
-    android.text.format.DateFormat.format("dd MMM yyyy, hh:mm a", java.util.Date(millis)).toString()
+fun formatTime(millis: Long): String {
+    // Samay hamesha IST me — phone ka timezone kuch bhi ho.
+    val format = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.ENGLISH)
+    format.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+    return format.format(java.util.Date(millis))
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -429,18 +553,18 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (shop == null) {
-            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+            EmptyCard(Icons.Default.Store, s("shopNotSetup"))
         }
         if (shop != null && !editing) {
             ShopProfileView(
-                shop = shop!!, s = s,
+                shop = shop!!, s = s, lang = lang,
                 toggleBusy = shopToggleBusy,
                 onToggleOpen = { viewModel.setShopOpen(it) },
                 onEdit = { editing = true }
             )
         } else {
-            OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+            OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
             OutlinedTextField(
                 value = ownerName, onValueChange = { ownerName = it },
                 label = { Text(s("ownerName")) },
@@ -463,7 +587,17 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
             )
             // Area/pata haath se nahi likha jata (Rohit, 2026-12-17):
             // naam dukaan ke GPS location se apne aap padta hai.
-            Text(s("areaFromGpsNote"), style = MaterialTheme.typography.bodySmall)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandBlue)
+                    Spacer(Modifier.width(10.dp))
+                    Text(s("areaFromGpsNote"), style = MaterialTheme.typography.bodySmall, color = DarkNavy)
+                }
+            }
             // Dropdown of canonical customer-chip categories — free text
             // (or Hindi) here would make the shop unfilterable.
             ExposedDropdownMenuBox(
@@ -521,7 +655,11 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 Text(locationStatus, style = MaterialTheme.typography.bodySmall)
             }
             if (shop != null) {
-                OutlinedButton(onClick = { editing = false }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { editing = false },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
                     Text(s("cancel"))
                 }
             }
@@ -557,10 +695,16 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                     ownerName.isNotBlank() && phoneValidForSave &&
                     // GPS location zaroori hai — usi se area naam padta hai.
                     shopLat != null && shopLng != null,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Text(s("saveShop"))
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(s("saveShop"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -572,6 +716,7 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
 private fun ShopProfileView(
     shop: Shop,
     s: (String) -> String,
+    lang: String,
     toggleBusy: Boolean,
     onToggleOpen: (Boolean) -> Unit,
     onEdit: () -> Unit
@@ -581,7 +726,7 @@ private fun ShopProfileView(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(shop.nameEn.ifBlank { shop.nameHi }, style = MaterialTheme.typography.titleLarge)
+            Text(shop.nameEn.ifBlank { shop.nameHi }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DarkNavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (shop.nameHi.isNotBlank() && shop.nameEn.isNotBlank()) {
                 Text(shop.nameHi, style = MaterialTheme.typography.bodyMedium)
             }
@@ -589,7 +734,7 @@ private fun ShopProfileView(
             ProfileRow(label = s("ownerName"), value = shop.ownerName)
             ProfileRow(label = s("phone"), value = shop.phone)
             if (shop.area.isNotBlank()) ProfileRow(label = s("area"), value = shop.area)
-            ProfileRow(label = s("category"), value = ShopLogic.canonicalCategory(shop.category))
+            ProfileRow(label = s("category"), value = categoryLabel(ShopLogic.canonicalCategory(shop.category), lang))
             // Commission card — dukaan-daar ko apni category ki dar saaf dikhe.
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -600,12 +745,16 @@ private fun ShopProfileView(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        "💰 आपकी कमीशन दर",
-                        fontWeight = FontWeight.ExtraBold,
-                        color = BrandBlue,
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            s("commissionRate"),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BrandBlue,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
                     Text(
                         ShopLogic.commissionPercentLabel(shop.category),
                         fontWeight = FontWeight.Black,
@@ -614,9 +763,9 @@ private fun ShopProfileView(
                     )
                     Text(
                         if (ShopLogic.COMMISSION_LAUNCH_HALF)
-                            "Launch offer: असली दर ${ShopLogic.commissionBasePercentLabel(shop.category)} की जगह अभी आधी। हर order की बिक्री पर यही कटेगा, बाकी आपका।"
+                            s("commissionLaunchNote").replace("{base}", ShopLogic.commissionBasePercentLabel(shop.category))
                         else
-                            "हर order की बिक्री पर यही दर कटेगी, बाकी आपका। Delivery charge customer देता है, उससे आपका कोई लेना-देना नहीं।",
+                            s("commissionNote"),
                         style = MaterialTheme.typography.bodySmall,
                         color = DarkNavy
                     )
@@ -646,7 +795,11 @@ private fun ShopProfileView(
             }
         }
     }
-    OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(
+        onClick = onEdit,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(14.dp)
+    ) {
         Icon(Icons.Filled.Edit, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
         Text(s("editShop"))
@@ -683,7 +836,7 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
 
     if (shop == null) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+            EmptyCard(Icons.Default.Store, s("shopNotSetup"))
         }
         return
     }
@@ -717,9 +870,12 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
             Spacer(Modifier.height(8.dp))
         }
         if (orders.isEmpty()) {
-            Text(s("noOrders"), style = MaterialTheme.typography.bodyMedium)
+            EmptyCard(Icons.Default.ShoppingCart, s("noOrders"))
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
+            ) {
                 items(orders, key = { it.cloudId }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { viewModel.openOrderDetail(order) },
@@ -738,7 +894,8 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     order.customerName.ifBlank { s("customer") },
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     PriceFormat.formatPaise(order.totalPaise),
@@ -795,7 +952,7 @@ private fun StatusChip(status: OrderStatus, lang: String) {
         Modifier.clip(RoundedCornerShape(12.dp)).background(bg)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
-        Text(statusLabel(status, lang), color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+        Text(statusLabel(status, lang), color = fg, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -817,63 +974,104 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(s("customer"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(statusLabel(current.orderStatus, lang), color = statusColor(current.orderStatus), fontWeight = FontWeight.Bold)
-        }
-        Text(current.customerName, style = MaterialTheme.typography.titleMedium)
-        if (current.customerPhone.isNotBlank()) Text(current.customerPhone)
-        if (current.deliveryAddress.isNotBlank()) Text(current.deliveryAddress)
-        Text(formatTime(current.createdAt), style = MaterialTheme.typography.bodySmall)
-        HorizontalDivider()
-        Text(s("orderItems"), fontWeight = FontWeight.Bold)
-        for (item in current.items) {
-            val name = if (lang == "hi") item.nameHi.takeIf { it.isNotBlank() } ?: item.nameEn
-                else item.nameEn.takeIf { it.isNotBlank() } ?: item.nameHi
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text("$name x ${item.quantity}", modifier = Modifier.weight(1f))
-                Text(PriceFormat.formatPaise(item.totalPaise))
-            }
-        }
-        HorizontalDivider()
-        // Fee split: items subtotal + delivery fee = total, so the item
-        // sum always reconciles with what the customer pays.
-        val itemsSubtotal = if (current.subtotalPaise > 0) current.subtotalPaise
-            else current.items.sumOf { it.totalPaise }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(s("itemsSubtotal"), modifier = Modifier.weight(1f))
-            Text(PriceFormat.formatPaise(itemsSubtotal))
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(s("deliveryFee"), modifier = Modifier.weight(1f))
-            Text(
-                if (current.deliveryFeePaise > 0) PriceFormat.formatPaise(current.deliveryFeePaise)
-                else s("freeDelivery")
-            )
-        }
-        current.deliveryDistanceKm?.let { km ->
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(s("distanceKm"), modifier = Modifier.weight(1f))
-                Text("%.1f km".format(km))
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(s("total"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(PriceFormat.formatPaise(current.totalPaise), fontWeight = FontWeight.Bold)
-        }
-        if (current.paymentMethod.isNotBlank()) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(s("paymentMethod"), modifier = Modifier.weight(1f))
-                Text(current.paymentMethod)
-            }
-        }
-        if (current.paymentMethod.equals("COD", ignoreCase = true) ||
-            current.paymentMethod.isBlank()
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
-            Text(
-                "${s("codCollect")}: ${PriceFormat.formatPaise(current.totalPaise)}",
-                fontWeight = FontWeight.Bold, color = BrandBlue
-            )
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s("customer"), fontWeight = FontWeight.Bold, color = DarkNavy, modifier = Modifier.weight(1f))
+                    StatusChip(current.orderStatus, lang)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(current.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (current.customerPhone.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Phone, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(current.customerPhone)
+                    }
+                }
+                if (current.deliveryAddress.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(current.deliveryAddress)
+                    }
+                }
+                Text(formatTime(current.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(s("orderItems"), fontWeight = FontWeight.Bold, color = DarkNavy, fontSize = 16.sp)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (item in current.items) {
+                    val name = if (lang == "hi") item.nameHi.takeIf { it.isNotBlank() } ?: item.nameEn
+                        else item.nameEn.takeIf { it.isNotBlank() } ?: item.nameHi
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("$name x ${item.quantity}", modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(12.dp))
+                        Text(PriceFormat.formatPaise(item.totalPaise), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Fee split: items subtotal + delivery fee = total, so the item
+                // sum always reconciles with what the customer pays.
+                val itemsSubtotal = if (current.subtotalPaise > 0) current.subtotalPaise
+                    else current.items.sumOf { it.totalPaise }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(s("itemsSubtotal"), modifier = Modifier.weight(1f))
+                    Text(PriceFormat.formatPaise(itemsSubtotal))
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(s("deliveryFee"), modifier = Modifier.weight(1f))
+                    Text(
+                        if (current.deliveryFeePaise > 0) PriceFormat.formatPaise(current.deliveryFeePaise)
+                        else s("freeDelivery")
+                    )
+                }
+                current.deliveryDistanceKm?.let { km ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(s("distanceKm"), modifier = Modifier.weight(1f))
+                        Text("%.1f km".format(km))
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(s("total"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(PriceFormat.formatPaise(current.totalPaise), fontWeight = FontWeight.Bold)
+                }
+                if (current.paymentMethod.isNotBlank()) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(s("paymentMethod"), modifier = Modifier.weight(1f))
+                        Text(current.paymentMethod)
+                    }
+                }
+                if (current.paymentMethod.equals("COD", ignoreCase = true) ||
+                    current.paymentMethod.isBlank()
+                ) {
+                    Text(
+                        "${s("codCollect")}: ${PriceFormat.formatPaise(current.totalPaise)}",
+                        fontWeight = FontWeight.Bold, color = BrandBlue
+                    )
+                }
+            }
         }
         // Pickup OTP — sirf dukaan-daar ke paas. Rider aaye to ye OTP
         // use batayen, wo apne app me dalega. OTP sahi hote hi order
@@ -892,7 +1090,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "🛵  " + s("tellRiderOtp"),
+                        s("tellRiderOtp"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = androidx.compose.ui.graphics.Color.White
@@ -935,41 +1133,52 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         // The delivery OTP is never shown to the vendor — the customer
         // states it to the rider at delivery.
         if (current.riderId.isNotBlank()) {
-            Text(
-                "${s("riderAssigned")}: ${current.riderName.ifBlank { s("riderName") }}",
-                fontWeight = FontWeight.Bold, color = SuccessGreen
-            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SuccessGreen.copy(alpha = 0.12f))
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "${s("riderAssigned")}: ${current.riderName.ifBlank { s("riderName") }}",
+                        fontWeight = FontWeight.Bold, color = SuccessGreen,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         } else if (current.orderStatus == OrderStatus.PACKED) {
-            Text(s("riderNotAssigned"), color = NewOrderRed)
+            Text(s("riderNotAssigned"), color = NewOrderRed, fontWeight = FontWeight.SemiBold)
         }
 
         when (current.orderStatus) {
             OrderStatus.PLACED -> {
                 Button(
                     onClick = { viewModel.acceptOrder(current) },
-                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(s("accept"))
+                    Text(s("accept"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
                 OutlinedButton(
                     onClick = { viewModel.cancelOrder(current) },
-                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(s("cancelOrder"))
+                    Text(s("cancelOrder"), color = NewOrderRed, fontWeight = FontWeight.Bold)
                 }
             }
             OrderStatus.ACCEPTED -> {
                 Button(
                     onClick = { viewModel.packOrder(current) },
-                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(s("pack"))
+                    Text(s("pack"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
                 OutlinedButton(
                     onClick = { viewModel.cancelOrder(current) },
-                    enabled = !busy, modifier = Modifier.fillMaxWidth()
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(s("cancelOrder"))
+                    Text(s("cancelOrder"), color = NewOrderRed, fontWeight = FontWeight.Bold)
                 }
             }
             OrderStatus.PACKED -> {
@@ -984,7 +1193,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("🛵", fontSize = 26.sp)
+                        Icon(Icons.Default.Store, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1002,11 +1211,11 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                         }
                     }
                 }
-                Text(s("packedNoCancel"), style = MaterialTheme.typography.bodySmall)
+                Text(s("packedNoCancel"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OrderStatus.OUT_FOR_DELIVERY -> {
                 // The rider delivers and marks DELIVERED — no vendor path.
-                Text(s("outForDeliveryNote"), style = MaterialTheme.typography.bodyMedium)
+                EmptyCard(Icons.Default.CheckCircle, s("outForDeliveryNote"))
             }
             OrderStatus.UNKNOWN -> {
                 Text(s("unknownStatusNote"), color = NewOrderRed)
@@ -1021,12 +1230,14 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 }
             },
             enabled = current.customerPhone.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.Default.Share, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(s("shareWhatsApp"))
         }
+        Spacer(Modifier.height(24.dp))
     }
 
 }
@@ -1040,40 +1251,71 @@ private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
 
     if (shop == null) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            Text(s("shopNotSetup"), style = MaterialTheme.typography.bodyMedium)
+            EmptyCard(Icons.Default.Store, s("shopNotSetup"))
         }
         return
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Button(onClick = { viewModel.openProductEdit(null) }, modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = { viewModel.openProductEdit(null) },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
             Icon(Icons.Default.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(s("addProduct"))
         }
         Spacer(Modifier.height(12.dp))
         if (products.isEmpty()) {
-            Text(s("noProducts"), style = MaterialTheme.typography.bodyMedium)
+            EmptyCard(Icons.Default.Inventory, s("noProducts"))
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
+            ) {
                 items(products, key = { it.cloudId }) { product ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (product.imageUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = product.imageUrl,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(56.dp)
+                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
                                 )
+                                Spacer(Modifier.width(12.dp))
+                            } else {
+                                Box(
+                                    Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
+                                        .background(BrandBlueLight),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Inventory, contentDescription = null, tint = BrandBlue)
+                                }
                                 Spacer(Modifier.width(12.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 val name = if (lang == "hi") product.nameHi.takeIf { it.isNotBlank() } ?: product.nameEn
                                     else product.nameEn.takeIf { it.isNotBlank() } ?: product.nameHi
-                                Text(name, fontWeight = FontWeight.Bold)
-                                Text("${PriceFormat.formatPaise(product.pricePaise)} / ${product.unit}")
-                                Text("${s("stock")}: ${product.stockQty}", style = MaterialTheme.typography.bodySmall)
+                                Text(name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${PriceFormat.formatPaise(product.pricePaise)} / ${product.unit}",
+                                    color = BrandBlue, fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "${s("stock")}: ${product.stockQty}" +
+                                        if (!product.isAvailable) " \u2022 ${s("unavailable")}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (product.stockQty <= 0 || !product.isAvailable)
+                                        NewOrderRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                             Switch(
                                 checked = product.isAvailable,
@@ -1083,7 +1325,7 @@ private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
                                 Icon(Icons.Default.Edit, contentDescription = s("editProduct"))
                             }
                             IconButton(onClick = { productToDelete = product }) {
-                                Icon(Icons.Default.Delete, contentDescription = s("deleteProduct"))
+                                Icon(Icons.Default.Delete, contentDescription = s("deleteProduct"), tint = NewOrderRed)
                             }
                         }
                     }
@@ -1161,8 +1403,8 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("productNameEn")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("productNameHi")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("productNameEn")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+        OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("productNameHi")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
         OutlinedTextField(
             value = priceText,
             onValueChange = { priceText = it },
@@ -1172,7 +1414,7 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
         )
-        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
         OutlinedTextField(
             value = stockText,
             onValueChange = { stockText = it.filter { ch -> ch.isDigit() }.take(9) },
@@ -1187,7 +1429,7 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
             Switch(checked = isAvailable, onCheckedChange = { isAvailable = it })
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) {
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(s("gallery"))
@@ -1215,7 +1457,7 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
                 model = previewUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(200.dp)
+                modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp))
             )
         }
         Button(
@@ -1244,9 +1486,15 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
                 )
             },
             enabled = valid && !busy,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(14.dp)
         ) {
-            Text(s("saveProduct"))
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(s("saveProduct"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
+        Spacer(Modifier.height(24.dp))
     }
 }

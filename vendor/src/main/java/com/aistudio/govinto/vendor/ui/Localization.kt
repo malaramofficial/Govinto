@@ -100,6 +100,11 @@ object VendorStrings {
         "invalidPhone" to ("सही 10-digit mobile number डालें" to "Enter a valid 10-digit mobile number"),
         "ownerRequired" to ("मालिक का नाम ज़रूरी है" to "Owner name is required"),
         "stockRequired" to ("स्टॉक डालें (0 भी चलेगा)" to "Enter stock (0 is allowed)"),
+        "signOutConfirm" to ("क्या आप लॉगआउट करना चाहते हैं? दोबारा Google से लॉगिन करना होगा।" to "Do you want to sign out? You will need to sign in with Google again."),
+        "commissionRate" to ("आपकी कमीशन दर" to "Your commission rate"),
+        "commissionNote" to ("हर order की बिक्री पर यही दर कटेगी, बाकी आपका। Delivery charge customer देता है, उससे आपका कोई लेना-देना नहीं।" to "This rate is deducted from every order's sales, the rest is yours. The customer pays the delivery charge, it does not affect you."),
+        "commissionLaunchNote" to ("Launch offer: असली दर {base} की जगह अभी आधी। हर order की बिक्री पर यही कटेगा, बाकी आपका।" to "Launch offer: half of the actual {base} rate for now. This is deducted from every order's sales, the rest is yours."),
+        "unavailable" to ("अभी उपलब्ध नहीं" to "Not available"),
         "liveNote" to ("ऐप खुला है तो नया ऑर्डर तुरंत दिखेगा। ऐप बंद हो तो भी नोटिफिकेशन आएगा — थोड़ी देर (लगभग 5 मिनट) में।" to "New orders appear instantly while the app is open. You will still get a notification when the app is closed — within about 5 minutes.")
     )
 
