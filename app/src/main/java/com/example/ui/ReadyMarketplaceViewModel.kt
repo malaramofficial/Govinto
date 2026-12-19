@@ -18,7 +18,9 @@ import com.example.data.DeliveryQuote
 import com.example.data.GoVintoRepository
 import com.example.data.Listing
 import com.example.data.MAX_QTY_PER_PRODUCT
+import com.example.data.OrderStatus
 import com.example.data.PhoneValidation
+import com.example.data.PriceFormat
 import com.example.data.ProductSearchHit
 import com.example.data.SHOP_CATEGORIES
 import com.example.data.Shop
@@ -213,6 +215,15 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val paymentMethod = MutableStateFlow("COD") // COD only — UPI removed (MJ-1)
     val orderError = MutableStateFlow("")
     val orderSuccess = MutableStateFlow("")
+    /**
+     * Upar se slide hone wala green popup: order place aur har status
+     * badlav par ek baar. Null = koi popup nahi. Band karna UI ka
+     * kaam hai (timer / tap / ×), yahan sirf naya popup banta hai.
+     */
+    val orderPopup = MutableStateFlow<OrderPopupEvent?>(null)
+    private var orderPopupSeq = 0L
+    /** Pehle load ke purane status par popup rokne wala dedupe niyam. */
+    private val orderStatusDetector = OrderStatusChangeDetector()
     val placingOrder = MutableStateFlow(false)
     /** Order id whose “dobara mangao” cart is being prepared; "" = none. */
     val reorderLoadingOrderId = MutableStateFlow("")
@@ -263,7 +274,15 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         // Live order updates (M-4): watch every non-terminal order of this
         // account so status / OTP / riderName update in-app without refresh.
         viewModelScope.launch {
-            myOrders.collect { orders -> syncOrderWatchers(orders) }
+            myOrders.collect { orders ->
+                syncOrderWatchers(orders)
+                // Status badlav par green popup + dhun. Detector pehle
+                // load ke purane status aur dohraaye status par chup
+                // rehta hai — popup sirf asli badlav par aata hai.
+                orderStatusDetector.onOrders(orders)?.let { changed ->
+                    showOrderPopup(changed)
+                }
+            }
         }
         // Item search: first keystroke syncs shop catalogues into Room
         // (TTL-aware); matching itself is local, no reads per keystroke.
@@ -368,6 +387,36 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     fun clearSyncError() { syncError.value = "" }
     fun clearChatError() { chatError.value = "" }
     fun clearOrderMessages() { orderError.value = ""; orderSuccess.value = "" }
+
+    /** Popup band karo — sirf wahi popup jo abhi dikh raha hai (purana
+     *  timer naye popup ko band na kar de). */
+    fun dismissOrderPopup(id: Long) {
+        if (orderPopup.value?.id == id) orderPopup.value = null
+    }
+
+    /**
+     * Green popup ka sandesh maujooda bhasha (Hindi/English) me banao.
+     * Chhota rakho: shirshak + order number, rakam aur dukaan.
+     */
+    private fun showOrderPopup(order: CustomerOrder) {
+        val hi = hi()
+        val status = order.statusEnum
+        val title = when (status) {
+            OrderStatus.PLACED -> if (hi) "ऑर्डर मिल गया!" else "Order placed!"
+            OrderStatus.ACCEPTED -> if (hi) "दुकान ने ऑर्डर स्वीकार कर लिया" else "Shop accepted your order"
+            OrderStatus.PACKED -> if (hi) "ऑर्डर पैक हो गया" else "Order packed"
+            OrderStatus.OUT_FOR_DELIVERY -> if (hi) "ऑर्डर रास्ते में है" else "Order is on the way"
+            OrderStatus.DELIVERED -> if (hi) "ऑर्डर डिलीवर हो गया" else "Order delivered"
+            OrderStatus.CANCELLED -> if (hi) "ऑर्डर रद्द हो गया" else "Order cancelled"
+        }
+        val message = buildList {
+            add("#${order.orderId.take(8)}")
+            if (order.totalPaise > 0) add(PriceFormat.formatPaise(order.totalPaise))
+            if (order.shopName.isNotBlank()) add(order.shopName)
+        }.joinToString(" • ")
+        orderPopupSeq += 1
+        orderPopup.value = OrderPopupEvent(orderPopupSeq, status, title, message)
+    }
 
     // ---- Service-area gate helpers ----
 
@@ -1070,6 +1119,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 _selectedShop.value = null
                 // Order ID banner aur order card dono me ek jaisi (8 akshar).
                 orderSuccess.value = if (hi()) "ऑर्डर मिल गया! ऑर्डर #${order.orderId.take(8)} — दुकान के स्वीकार करते ही स्टेटस यहाँ दिखेगा।" else "Order placed! Order #${order.orderId.take(8)} — status will show here once the shop accepts."
+                // Upar green popup + halki dhun; status detector me seed
+                // kar do taaki accept wala badlav pakda jaye aur PLACED
+                // ka dohra popup na aaye.
+                orderStatusDetector.seed(order.orderId, order.statusEnum)
+                showOrderPopup(order)
                 _screen.value = "orders"
                 refreshMyOrders(force = true)
             } catch (e: Exception) {

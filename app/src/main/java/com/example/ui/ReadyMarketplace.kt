@@ -375,6 +375,9 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     // Neeche wala Box apardarshi (opaque) hai — floating nav ke
     // aas-paas ki khaali jagah se content peeche jhaankta nahi dikhega,
     // aur navigationBarsPadding se pill system nav ke upar rehta hai.
+    // Bahari Box sirf isliye hai ki green order popup har tab ke upar
+    // overlay ki tarah slide ho sake.
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = { Box(Modifier.fillMaxWidth().background(Color(0xFFF7F9FE)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) { NavigationBar(modifier = Modifier.clip(RoundedCornerShape(28.dp)).shadow(6.dp, RoundedCornerShape(28.dp)), containerColor = TrueWhite, windowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -389,6 +392,9 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
                 when (screen) { "home" -> ReadyHome(vm, hi); "orders" -> ReadyOrders(vm, hi, session.isLoggedIn); "profile" -> ReadyProfile(vm, session, hi) }
             }
         }
+    }
+    // Order place / status badlav ka green popup — sabse upar overlay.
+    OrderStatusPopupOverlay(vm)
     }
 }
 
