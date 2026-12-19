@@ -164,6 +164,7 @@ fun RiderApp(
     val mine by viewModel.myOrders.collectAsState()
     val message by viewModel.message.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val popup by viewModel.popup.collectAsState()
 
     var tab by remember { mutableStateOf(HomeTab.AVAILABLE) }
     var detailOrderId by remember { mutableStateOf<String?>(null) }
@@ -176,7 +177,10 @@ fun RiderApp(
         }
     }
     if (showSplash) {
-        RiderSplash()
+        Box(Modifier.fillMaxSize()) {
+            RiderSplash()
+            OrderPopupOverlay(popup = popup, onDismiss = { viewModel.dismissPopup(it) })
+        }
         return
     }
 
@@ -262,6 +266,10 @@ fun RiderApp(
             OrderDetailScreen(order = live, viewModel = viewModel, onClose = { detailOrderId = null })
         }
     }
+
+    // Sabse upar: naya order / accept / cancel popup (overlay — neeche
+    // ka content aur button chalte rehte hain).
+    OrderPopupOverlay(popup = popup, onDismiss = { viewModel.dismissPopup(it) })
 }
 
 @Composable
@@ -1805,6 +1813,7 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(color = AppBackground, modifier = Modifier.fillMaxSize()) {
+          Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // Detail header (below status bar)
                 Row(
@@ -2246,6 +2255,10 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                     }
                 }
             }
+            // Accept/cancel popup detail dialog ke upar bhi dikhe.
+            val detailPopup by viewModel.popup.collectAsState()
+            OrderPopupOverlay(popup = detailPopup, onDismiss = { viewModel.dismissPopup(it) })
+          }
         }
     }
 

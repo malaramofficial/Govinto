@@ -3,6 +3,7 @@ package com.aistudio.govinto.rider.ui
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aistudio.govinto.rider.data.OrderStatus
 import com.aistudio.govinto.rider.data.OtpAttemptLimiter
 import com.aistudio.govinto.rider.data.PriceFormat
 import com.aistudio.govinto.rider.data.RiderOrder
@@ -70,6 +71,19 @@ class RiderViewModel(
 
     private val otpLimiter = OtpAttemptLimiter()
 
+    // Upar se slide hone wala order popup (sirf teen mauke: naya pool
+    // order, accept confirm, cancel). Dedupe + pehla-load baseline
+    // yahin hai taaki app khulte purane orders par popup na aaye aur
+    // ek hi order par dobara popup na baje.
+    private val _popup = MutableStateFlow<OrderPopup?>(null)
+    val popup: StateFlow<OrderPopup?> = _popup.asStateFlow()
+    private var popupSeq = 0L
+    private var sessionStartMs = 0L
+    private var poolBaselineDone = false
+    private val seenPoolOrderIds = mutableSetOf<String>()
+    private var myOrdersBaselineDone = false
+    private val myOrderStatuses = mutableMapOf<String, OrderStatus>()
+
     // Collector lifecycle (round-3 R-M3): one Job per flow, cancelled on
     // sign-out / session change, and every write is uid-scoped so a
     // previous rider's collector can never overwrite the next rider's
@@ -123,6 +137,7 @@ class RiderViewModel(
      */
     private fun startSession(uid: String) {
         sessionUid = uid
+        resetPopupTracking()
         profileJob?.cancel()
         myOrdersJob?.cancel()
         poolJob?.cancel()
@@ -149,12 +164,7 @@ class RiderViewModel(
         myOrdersJob = collectWithRetry(
             flow = { service.myOrdersFlow(uid) },
             onError = { _myOrdersError.value = it },
-            onValue = { orders ->
-                _myOrdersError.value = null
-                _myOrders.value = orders
-                // Busy rider ko naye order dikhte hi nahi — pool band.
-                syncPoolCollector(uid, approved = isApproved)
-            }
+            onValue = { orders -> onMyOrders(uid, orders) }
         )
         // If we already know this rider is approved, start the pool now;
         // otherwise the profile collector starts it when approval lands.
@@ -170,10 +180,7 @@ class RiderViewModel(
             poolJob = collectWithRetry(
                 flow = { service.availableOrdersFlow() },
                 onError = { _poolError.value = it },
-                onValue = { orders ->
-                    _poolError.value = null
-                    _availableOrders.value = orders
-                }
+                onValue = { orders -> onPoolOrders(orders) }
             )
         } else {
             poolJob?.cancel()
@@ -244,11 +251,7 @@ class RiderViewModel(
         myOrdersJob = collectWithRetry(
             flow = { service.myOrdersFlow(uid) },
             onError = { _myOrdersError.value = it },
-            onValue = { orders ->
-                _myOrdersError.value = null
-                _myOrders.value = orders
-                syncPoolCollector(uid, approved = isApproved)
-            }
+            onValue = { orders -> onMyOrders(uid, orders) }
         )
     }
 
@@ -271,6 +274,8 @@ class RiderViewModel(
 
     private fun stopSession() {
         sessionUid = null
+        _popup.value = null
+        resetPopupTracking()
         profileJob?.cancel(); profileJob = null
         poolJob?.cancel(); poolJob = null
         myOrdersJob?.cancel(); myOrdersJob = null
@@ -388,6 +393,97 @@ class RiderViewModel(
         }
     }
 
+    // ---- Order popup (naya order / accept / cancel) ----
+
+    fun dismissPopup(id: Long) {
+        if (_popup.value?.id == id) _popup.value = null
+    }
+
+    private fun resetPopupTracking() {
+        sessionStartMs = System.currentTimeMillis()
+        poolBaselineDone = false
+        seenPoolOrderIds.clear()
+        myOrdersBaselineDone = false
+        myOrderStatuses.clear()
+    }
+
+    private fun showPopup(kind: PopupKind, title: String, body: String) {
+        _popup.value = OrderPopup(id = ++popupSeq, kind = kind, title = title, body = body)
+    }
+
+    /** "Dukaan ka naam • ₹250 • 2.3 km door" — jo jaankari hai wahi. */
+    private fun orderSummary(order: RiderOrder): String {
+        val parts = mutableListOf(order.shopName.ifBlank { "Dukaan" })
+        if (order.totalPaise > 0) parts += PriceFormat.formatPaise(order.totalPaise)
+        RiderOrderLogic.formatDistanceKm(RiderOrderLogic.effectiveDistanceKm(order))
+            ?.let { parts += "$it door" }
+        return parts.joinToString(" • ")
+    }
+
+    /**
+     * Pool ki har update: pehli load sirf baseline (purane orders par
+     * popup nahi); uske baad jo order pehli baar dikhe wahi "naya".
+     * Pool sirf approved + busy-na-ho par chalta hai, phir bhi online
+     * aur canAcceptMore dobara check — busy/offline rider ko popup
+     * bilkul nahi. Session se pehle bane order (createdAt purana) par
+     * bhi popup nahi, chahe pehli snapshot khaali aayi ho.
+     */
+    private fun onPoolOrders(orders: List<RiderOrder>) {
+        _poolError.value = null
+        if (!poolBaselineDone) {
+            orders.forEach { if (it.cloudId.isNotBlank()) seenPoolOrderIds.add(it.cloudId) }
+            poolBaselineDone = true
+        } else {
+            val fresh = orders.filter {
+                it.cloudId.isNotBlank() && seenPoolOrderIds.add(it.cloudId) &&
+                    it.createdAt >= sessionStartMs - 60_000L
+            }
+            if (fresh.isNotEmpty() && _profile.value?.isOnline == true &&
+                RiderOrderLogic.canAcceptMore(_myOrders.value)
+            ) {
+                val extra = if (fresh.size > 1) " • +${fresh.size - 1} aur order" else ""
+                showPopup(
+                    PopupKind.NEW_ORDER,
+                    "Naya order aaya!",
+                    orderSummary(fresh.first()) + extra
+                )
+            }
+        }
+        _availableOrders.value = orders
+    }
+
+    /**
+     * Mere orders ki har update: pehli load baseline; uske baad kisi
+     * jaane-pehchane order ka status CANCELLED ho jaye to popup.
+     * Busy rider ko naye order dikhte hi nahi — pool band.
+     */
+    private fun onMyOrders(uid: String, orders: List<RiderOrder>) {
+        _myOrdersError.value = null
+        if (!myOrdersBaselineDone) {
+            orders.forEach {
+                if (it.cloudId.isNotBlank()) myOrderStatuses[it.cloudId] = it.orderStatus
+            }
+            myOrdersBaselineDone = true
+        } else {
+            var cancelled: RiderOrder? = null
+            orders.forEach { order ->
+                if (order.cloudId.isBlank()) return@forEach
+                val previous = myOrderStatuses[order.cloudId]
+                if (previous != null && previous != OrderStatus.CANCELLED &&
+                    order.orderStatus == OrderStatus.CANCELLED
+                ) {
+                    cancelled = order
+                }
+                myOrderStatuses[order.cloudId] = order.orderStatus
+            }
+            cancelled?.let {
+                showPopup(PopupKind.CANCELLED, "Order cancel ho gaya", orderSummary(it))
+            }
+        }
+        _myOrders.value = orders
+        syncPoolCollector(uid, approved = isApproved)
+    }
+
     // ---- Orders ----
 
     fun acceptOrder(order: RiderOrder) {
@@ -409,7 +505,14 @@ class RiderViewModel(
         _actionInFlight.value = true
         viewModelScope.launch {
             runCatching { service.acceptOrder(order.cloudId, profile.name) }
-                .onSuccess { _message.value = "Order accept ho gaya — dukaan jaakar dukaan-daar se pickup OTP lekar app me daalein." }
+                .onSuccess { accepted ->
+                    showPopup(
+                        PopupKind.ACCEPTED,
+                        "Order accept ho gaya",
+                        orderSummary(accepted) +
+                            "\nDukaan-daar se pickup OTP lekar app me daalein."
+                    )
+                }
                 .onFailure { _message.value = "Accept nahi hua: ${it.message}" }
             _actionInFlight.value = false
         }
