@@ -12,8 +12,8 @@ android {
         applicationId = "com.govinto.vendor"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1"
+        versionCode = 4
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
         // never from hardcoded source. Same cloud + unsigned preset as the
