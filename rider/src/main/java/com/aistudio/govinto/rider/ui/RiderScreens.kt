@@ -101,6 +101,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -796,10 +797,13 @@ private fun openCustomerDirections(context: Context, order: RiderOrder) {
 private fun LoginScreen(viewModel: RiderViewModel) {
     val context = LocalContext.current
     val isLoading by viewModel.isLoading.collectAsState()
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .imePadding()
             .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -821,7 +825,8 @@ private fun LoginScreen(viewModel: RiderViewModel) {
         Text("Rider Login", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Apne Google account se login karein — OTP ki zaroorat nahi.",
+            "Google account se login karein, ya GoVinto team ke diye hue " +
+                "email se — OTP ki zaroorat nahi.",
             color = MutedText,
             textAlign = TextAlign.Center
         )
@@ -866,6 +871,90 @@ private fun LoginScreen(viewModel: RiderViewModel) {
                 maxLines = 1
             )
         }
+        Spacer(Modifier.height(20.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HorizontalDivider(Modifier.weight(1f), color = CardBorder)
+            Text(
+                "  ya email se  ",
+                color = MutedText,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            HorizontalDivider(Modifier.weight(1f), color = CardBorder)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Reviewer / test account wale apne email aur password se bhi " +
+                "login kar sakte hain.",
+            color = MutedText,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Email") },
+            placeholder = { Text("naam@example.com") },
+            singleLine = true,
+            enabled = !isLoading,
+            isError = email.isNotEmpty() && !email.trim().contains("@"),
+            supportingText = {
+                if (email.isNotEmpty() && !email.trim().contains("@")) {
+                    Text("Sahi email daalein")
+                }
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Password") },
+            singleLine = true,
+            enabled = !isLoading,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = { viewModel.signInWithEmail(email, password) },
+            enabled = !isLoading && email.trim().contains("@") && password.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = Color.White,
+                    strokeWidth = 2.5.dp
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                if (isLoading) "Login ho raha hai…" else "Email se login karein",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Naya account app se nahi banta — email account GoVinto team " +
+                "dwara diya jata hai.",
+            color = MutedText,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodySmall
+        )
         Spacer(Modifier.height(24.dp))
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -879,7 +968,7 @@ private fun LoginScreen(viewModel: RiderViewModel) {
             ) {
                 LoginPoint(
                     Icons.Filled.Person,
-                    "Naam Google account se liya jayega; mobile number Profile se baad me jod sakte hain."
+                    "Naam Google account / email se liya jayega; mobile number Profile se baad me jod sakte hain."
                 )
                 LoginPoint(
                     Icons.Filled.HourglassTop,
