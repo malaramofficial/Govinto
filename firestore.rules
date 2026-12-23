@@ -176,10 +176,15 @@ service cloud.firestore {
       allow read: if isSignedIn() && (userId == request.auth.uid || isAdmin());
       // Self create/update can NEVER set or clear the blocked flag —
       // only the admin block/unblock write below may touch it.
+      // Same protection for isReviewer (PhonePe reviewer account): the
+      // location exemption flag is set only from the Firebase console,
+      // never by the account itself.
       allow create: if isSignedIn() && userId == request.auth.uid
-        && request.resource.data.get("blocked", false) == false;
+        && request.resource.data.get("blocked", false) == false
+        && request.resource.data.get("isReviewer", false) == false;
       allow update: if isSignedIn() && userId == request.auth.uid
-        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false);
+        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false)
+        && request.resource.data.get("isReviewer", false) == resource.data.get("isReviewer", false);
       // Admin block/unblock: ONLY blocked (+audit fields) may change.
       allow update: if isAdmin()
         && changedOnly(["blocked", "blockedAt", "blockedBy", "updatedAt"])

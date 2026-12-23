@@ -31,6 +31,8 @@ import com.example.data.isShopVisibleOnHome
 import com.example.data.searchProducts
 import com.example.data.searchSuggestions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +48,27 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+
+/**
+ * Ek service area jo customer haath se chun sakta hai (manual location
+ * picker): GPS band/permission na mile to bhi area chun kar order ho
+ * sake. Coordinates us area ke aas-paas ka approx point hai — asal
+ * delivery pata checkout par likha jata hai, ye sirf service-area /
+ * delivery-fee gate ke liye hai.
+ */
+data class ManualServiceArea(
+    val nameHi: String,
+    val nameEn: String,
+    val pincode: String,
+    val lat: Double,
+    val lng: Double
+)
+
+/** Govinto ke service area (approx point Gudamalani, Rajasthan ke paas). */
+val MANUAL_SERVICE_AREAS: List<ManualServiceArea> = listOf(
+    ManualServiceArea("गुड़ामालानी", "Gudamalani", "344031", 25.15, 71.72),
+    ManualServiceArea("बालोतरा area", "Balotra area", "344033", 25.16, 71.73)
+)
 
 /** One row in the Messages tab: a Firestore chat room plus its listing (when known). */
 data class ChatConversation(
@@ -251,6 +274,15 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     val authError = MutableStateFlow("")
     val authLoading = MutableStateFlow(false)
+    /**
+     * Store-reviewer account (Firestore users/{uid}.isReviewer=true, sirf
+     * Firebase console se set hota hai — rules me self-change band hai).
+     * Sirf isi account ko location/8km/GPS/fresh-location gate se chhoot
+     * hai taaki reviewer kisi bhi sheher se order flow test kar sake.
+     * Asli customers ke liye saare niyam waise hi rehte hain.
+     */
+    private val _isReviewer = MutableStateFlow(false)
+    val isReviewer: StateFlow<Boolean> = _isReviewer.asStateFlow()
     /** Last cloud-sync problem, shown on Home / Orders. Never swallowed silently. */
     val syncError = MutableStateFlow("")
     /** Chat problems (room could not be opened, message could not be sent). */
@@ -282,6 +314,13 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 orderStatusDetector.onOrders(orders)?.let { changed ->
                     showOrderPopup(changed)
                 }
+            }
+        }
+        // Reviewer flag account ke saath bandha hai: login/logout/account
+        // badalne par dobara padho, guest par hamesha false.
+        viewModelScope.launch {
+            userSession.map { it.uid }.distinctUntilChanged().collect { uid ->
+                refreshReviewerFlag(uid)
             }
         }
         // Item search: first keystroke syncs shop catalogues into Room
@@ -333,8 +372,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
      * rules ya network par guest read ruk sakta hai — isliye guest ko
      * chup-chaap anonymous sign-in kar do, taaki dukaanen/saaman bina
      * Google login ke dikhen. Login sirf order/checkout par lagega
-     * (placeOrder ab bhi asal Google user maangta hai — anonymous
-     * user se order nahi hoga, dekho ShopService). Anonymous fail ho
+     * (placeOrder asal login user maangta hai — Google ya email/password;
+     * anonymous user se order nahi hoga, dekho ShopService). Anonymous fail ho
      * jaye to bhi aage badho: public-read rules par dukaanen phir bhi
      * aa sakti hain, aur sync error banner sach bata dega.
      */
@@ -429,6 +468,48 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
     }
 
+    /**
+     * Manual area picker: chune hue area ka approx point delivery
+     * location bana do, fresh timestamp ke saath (taaki checkout ka
+     * fresh-location niyam mane). GPS na mile/permission na ho tab bhi
+     * customer apna area chun kar order kar sakta hai.
+     */
+    fun setManualLocation(area: ManualServiceArea) {
+        setDeliveryLocation(
+            DeliveryLocation(
+                lat = area.lat,
+                lng = area.lng,
+                accuracyMeters = null,
+                fixTimeMs = System.currentTimeMillis(),
+                isApproximate = true
+            )
+        )
+    }
+
+    /**
+     * users/{uid}.isReviewer padho. Guest/blank uid, doc na ho, ya
+     * network/rules fail — sab par false (chhoot kabhi galti se na mile).
+     * Beech me account badal gaya ho to purana jawab na lagao.
+     */
+    private suspend fun refreshReviewerFlag(uid: String) {
+        if (uid.isBlank()) {
+            _isReviewer.value = false
+            return
+        }
+        val flag = runCatching {
+            FirebaseFirestore.getInstance()
+                .collection("users").document(uid).get().await()
+                .getBoolean("isReviewer") == true
+        }.getOrDefault(false)
+        // Session flow thoda peeche ho sakta hai (login ke turant baad),
+        // isliye FirebaseAuth ka current uid bhi pakka saboot hai.
+        if (userSession.value.uid == uid ||
+            FirebaseAuth.getInstance().currentUser?.uid == uid
+        ) {
+            _isReviewer.value = flag
+        }
+    }
+
     // ---- Saved customer profile (naam/mobile/pata) ----
 
     /** Checkout ke khaali khane saved profile se bhar do (likha hua na mitao). */
@@ -506,11 +587,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     }
 
     /**
-     * Distance used for ordering gates/fee: 0 km for the demo shop (orderable
-     * from anywhere, for store review), the real distance otherwise.
+     * Distance used for ordering gates/fee: 0 km for the demo shop and
+     * 1.0 km for the reviewer account (orderable from anywhere, for store
+     * review; 1 km se delivery fee ki pehli slab sahi dikhti hai), the
+     * real distance otherwise.
      */
-    fun orderDistanceKm(shop: Shop): Double? =
-        if (shop.isDemoShop) 0.0 else distanceToShop(shop)
+    fun orderDistanceKm(shop: Shop): Double? = when {
+        shop.isDemoShop -> 0.0
+        _isReviewer.value -> 1.0
+        else -> distanceToShop(shop)
+    }
 
     /** Fee / free-delivery quote for the current cart + selected shop. Null when no shop is open. */
     fun deliveryQuote(): DeliveryQuote? {
@@ -523,7 +609,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     /** True only when the distance is known AND beyond the shop's effective radius. */
     fun isShopOutOfRange(shop: Shop): Boolean {
-        if (shop.isDemoShop) return false
+        if (shop.isDemoShop || _isReviewer.value) return false
         val distance = distanceToShop(shop) ?: return false
         return distance > effectiveRadiusKm(shop)
     }
@@ -537,9 +623,13 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
      */
     fun shopOrderBlockReason(shop: Shop): String? = when {
         // Demo shop: orderable from any location (store review), no GPS or
-        // customer-location requirement. Still must be open.
-        shop.isDemoShop && shop.isOpen -> null
+        // customer-location requirement — isOpen false ho tab bhi, taaki
+        // Firestore flag drift se reviewer kabhi na ruke.
+        shop.isDemoShop -> null
         !shop.isOpen -> if (hi()) "दुकान अभी बंद है — सामान देख सकते हैं, ऑर्डर नहीं होगा।" else "This shop is closed — you can browse, but cannot order."
+        // Reviewer account: khuli asli dukaan se bhi kisi bhi jagah se
+        // order — GPS/customer-location/8km gate is account par nahi.
+        _isReviewer.value -> null
         !shopHasGps(shop) -> if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now."
         deliveryLocation.value == null -> if (hi()) "ऑर्डर के लिए अपनी location set करें — 'मेरी location' button दबाएँ।" else "Set your location to order — tap 'My location'."
         isShopOutOfRange(shop) -> {
@@ -558,9 +648,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun chooseLanguage(lang: String) = viewModelScope.launch { repository.saveUserSession(userSession.value.copy(selectedLanguage = lang)) }
 
-    // NOTE: there is deliberately no manual name/email sign-in. Only Google Sign-In
-    // creates a Firebase user, and placing an order requires that user — a manual
-    // login used to let people in and then fail with "Google login required".
+    // Login ke do raaste: Google Sign-In (asli customers) aur
+    // email/password (store reviewer ka permanent test account, jo
+    // Firebase console se banta hai — app me open registration nahi hai).
+    // Dono hi asal (non-anonymous) Firebase user dete hain, isliye order
+    // dono se chalta hai.
 
     fun signInWithGoogle(context: Context) {
         if (authLoading.value) return
@@ -589,6 +681,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                         )
                         // Token save is caught inside (denied until round-3 rules redeploy).
                         CustomerFcm.refreshAndSaveToken()
+                        refreshReviewerFlag(user.uid)
                         // Is account ki saved profile (local, warna cloud se)
                         // checkout me bhari mile — dobara na mangi jaye.
                         loadSavedProfile(user.uid)
@@ -600,6 +693,71 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     }
                 }.onFailure { e ->
                     authError.value = friendlyError(e, "Google लॉगिन नहीं हो सका — फिर कोशिश करें।", "Google sign-in failed — please retry.")
+                }
+            } finally {
+                authLoading.value = false
+            }
+        }
+    }
+
+    /**
+     * Email/password login — sirf sign-in, registration nahi. Reviewer
+     * account Firebase console se banta hai (PHONEPE-REVIEWER-SETUP.md);
+     * asli customers Google se hi aate hain. Login ke baad ka flow
+     * (session, profile, checkout par wapas) Google wala hi hai.
+     */
+    fun signInWithEmail(email: String, password: String) {
+        if (authLoading.value) return
+        val cleanEmail = email.trim()
+        if (cleanEmail.isBlank() || password.isBlank()) {
+            authError.value = if (hi()) "Email और password दोनों लिखें।" else "Enter both email and password."
+            return
+        }
+        authError.value = ""
+        authLoading.value = true
+        viewModelScope.launch {
+            try {
+                val result = FirebaseAuth.getInstance()
+                    .signInWithEmailAndPassword(cleanEmail, password).await()
+                val user = result.user
+                    ?: throw IllegalStateException(
+                        if (hi()) "लॉगिन नहीं हो सका — फिर कोशिश करें।" else "Sign-in failed — please retry."
+                    )
+                val previousUid = userSession.value.uid
+                if (previousUid.isNotBlank() && previousUid != user.uid) {
+                    repository.clearAccountData()
+                    clearAccountUiState()
+                }
+                repository.saveUserSession(
+                    userSession.value.copy(
+                        displayName = user.displayName?.trim().orEmpty()
+                            .ifBlank { cleanEmail.substringBefore('@').ifBlank { "GoVinto User" } },
+                        email = user.email.orEmpty().ifBlank { cleanEmail },
+                        photoUrl = user.photoUrl?.toString().orEmpty(),
+                        isLoggedIn = true, uid = user.uid
+                    )
+                )
+                CustomerFcm.refreshAndSaveToken()
+                // Reviewer flag checkout khulne se pehle pakka padh lo,
+                // warna pehla tap location gate par ruk sakta hai.
+                refreshReviewerFlag(user.uid)
+                loadSavedProfile(user.uid)
+                loginRequested.value = false
+                if (!cart.value.isEmpty && selectedShop.value != null) { _screen.value = "home"; checkoutOpen.value = true }
+                refreshShops()
+            } catch (e: Exception) {
+                authError.value = when ((e as? FirebaseAuthException)?.errorCode) {
+                    "ERROR_INVALID_EMAIL" ->
+                        if (hi()) "Email सही नहीं लग रहा — फिर से लिखकर कोशिश करें।" else "That email looks invalid — check it and retry."
+                    "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND", "ERROR_INVALID_CREDENTIAL" ->
+                        if (hi()) "Email या password गलत है — फिर कोशिश करें।" else "Email or password is incorrect — please retry."
+                    "ERROR_USER_DISABLED" ->
+                        if (hi()) "यह account बंद है — GoVinto team से संपर्क करें।" else "This account is disabled — please contact the GoVinto team."
+                    "ERROR_TOO_MANY_REQUESTS" ->
+                        if (hi()) "बहुत बार कोशिश हो गई — थोड़ी देर बाद फिर कोशिश करें।" else "Too many attempts — please wait a while and retry."
+                    "ERROR_NETWORK_REQUEST_FAILED" ->
+                        if (hi()) "इंटरनेट से संपर्क नहीं हो सका — फिर कोशिश करें।" else "Could not reach the server — please retry."
+                    else -> friendlyError(e, "Email लॉगिन नहीं हो सका — फिर कोशिश करें।", "Email sign-in failed — please retry.")
                 }
             } finally {
                 authLoading.value = false
@@ -629,6 +787,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         conversations.value = emptyList()
         deliveryLocation.value = null
         serviceUnavailable.value = false
+        _isReviewer.value = false
         // Saved profile/location is account ki thi — dusre account ko na dikhe.
         CustomerProfileStore.clear(getApplication<Application>().applicationContext)
         customerProfile.value = CustomerProfile()
@@ -849,11 +1008,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     return@launch
                 }
                 val blockReason = when {
-                    !shop.isApproved ->
+                    !shop.isDemoShop && !shop.isApproved ->
                         if (hi()) "यह दुकान अभी ऑर्डर के लिए उपलब्ध नहीं है।" else "This shop is not available for ordering right now."
-                    !shop.isOpen ->
+                    !shop.isDemoShop && !shop.isOpen ->
                         if (hi()) "दुकान अभी बंद है — खुलने पर दोबारा मँगाएँ।" else "This shop is closed — reorder when it opens."
-                    !shop.isDemoShop && !shopHasGps(shop) ->
+                    !shop.isDemoShop && !_isReviewer.value && !shopHasGps(shop) ->
                         if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।"
                         else "This shop has not set its location yet, so ordering is not possible right now."
                     isShopOutOfRange(shop) -> shopOrderBlockReason(shop)
@@ -964,7 +1123,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
 
     fun openCheckout() {
         if (cart.value.isEmpty) return
-        // Guest browsing ends here: ordering needs a Google account.
+        // Guest browsing ends here: ordering needs a logged-in account (Google or email).
         if (!userSession.value.isLoggedIn) { requestLogin(); return }
         // Checkout hamesha CART wali dukaan ka khulega. Pehle selectedShop
         // use hota tha: Electro ka cart lekar Demo dukaan kholne par
@@ -1040,11 +1199,23 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         val name = checkoutName.value.trim()
         val address = checkoutAddress.value.trim()
         if (name.length < 2) { orderError.value = if (hi()) "कृपया सही नाम लिखें।" else "Please enter your correct name."; return }
-        // Rohit ka niyam: sahi mobile bina order nahi, demo dukaan par bhi.
-        // Button band hona hi kaafi nahi — yahan dobara pakka check hai.
-        val phone = PhoneValidation.normalize(checkoutPhone.value)
+        // Rohit ka niyam: sahi mobile bina order nahi. Button band hona
+        // hi kaafi nahi — yahan dobara pakka check hai. Sirf reviewer
+        // account / demo dukaan par 6-9 wala niyam hata hai (reviewer ke
+        // paas Indian mobile na ho sakta hai); 10 ank phir bhi lazmi
+        // hain kyunki firestore.rules order me 10-digit phone maangta hai.
+        val relaxedPhone = _isReviewer.value || shop.isDemoShop
+        val phone = if (relaxedPhone) {
+            PhoneValidation.normalizeRelaxed(checkoutPhone.value)
+        } else {
+            PhoneValidation.normalize(checkoutPhone.value)
+        }
         if (phone == null) {
-            orderError.value = if (hi()) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू होने वाला 10 अंकों का नंबर लिखें)।" else "A valid mobile number is required to order (10 digits starting with 6-9)."
+            orderError.value = if (relaxedPhone) {
+                if (hi()) "ऑर्डर के लिए 10 अंकों का मोबाइल नंबर लिखें।" else "Enter a 10-digit mobile number to order."
+            } else {
+                if (hi()) "ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू होने वाला 10 अंकों का नंबर लिखें)।" else "A valid mobile number is required to order (10 digits starting with 6-9)."
+            }
             return
         }
         checkoutPhone.value = phone
@@ -1066,13 +1237,14 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             }
         }
         val location = deliveryLocation.value
-        if (location == null && !shop.isDemoShop) {
+        if (location == null && !shop.isDemoShop && !_isReviewer.value) {
             orderError.value = if (hi()) "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा। ऊपर 'मेरी location' button दबाएँ।" else "Share your current location for delivery — ordering needs it. Tap 'My location' above."
             return
         }
         // Current/live location only: a stale fix would send the rider to
-        // the wrong place on Maps. Demo shop is exempt (store review).
-        if (!shop.isDemoShop && location != null && !location.isFresh()) {
+        // the wrong place on Maps. Demo shop and the reviewer account are
+        // exempt (store review).
+        if (!shop.isDemoShop && !_isReviewer.value && location != null && !location.isFresh()) {
             orderError.value = if (hi()) "आपकी location पुरानी है — 'बदलें / Refresh' दबाकर current location फिर से share करें, तभी ऑर्डर होगा।" else "Your location is old — tap 'Change / Refresh' to share your current location, then order."
             return
         }
@@ -1081,7 +1253,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
             orderError.value = if (hi()) "इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता।" else "This shop has not set its location yet, so ordering is not possible right now."
             return
         }
-        if (!shop.isDemoShop && distance > effectiveRadiusKm(shop)) {
+        if (!shop.isDemoShop && !_isReviewer.value && distance > effectiveRadiusKm(shop)) {
             serviceUnavailable.value = true
             orderError.value = if (hi()) "Govinto अभी आपके area में नहीं है — दुकान से ${"%.1f".format(distance)} km दूर है (limit ${effectiveRadiusKm(shop).toInt()} km)।"
                 else "GoVinto is not in your area yet — the shop is ${"%.1f".format(distance)} km away (limit ${effectiveRadiusKm(shop).toInt()} km)."

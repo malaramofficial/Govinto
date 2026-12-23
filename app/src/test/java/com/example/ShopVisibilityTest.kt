@@ -49,8 +49,15 @@ class ShopVisibilityTest {
     }
 
     @Test
-    fun demoShopStillNeedsProducts() {
-        assertFalse(isShopVisibleOnHome(shop(isDemoShop = true, productCount = 0)))
+    fun demoShopAlwaysVisible() {
+        // PhonePe reviewer fix: demo shop Home par hamesha dikhegi, chahe
+        // isOpen/isApproved/productCount Firestore me drift ho jaye —
+        // warna reviewer ko sirf out-of-range asli dukaanen dikhti hain.
+        // (Products 0 hue to order phir bhi nahi hoga; stock console
+        // checklist se pakka karna hai, PHONEPE-REVIEWER-SETUP.md.)
+        assertTrue(isShopVisibleOnHome(shop(isDemoShop = true, productCount = 0)))
+        assertTrue(isShopVisibleOnHome(shop(isDemoShop = true, isOpen = false)))
+        assertTrue(isShopVisibleOnHome(shop(isDemoShop = true, isApproved = false)))
         assertTrue(isShopVisibleOnHome(shop(isDemoShop = true, productCount = 15)))
     }
 

@@ -131,9 +131,15 @@ data class Shop(
  * order from — open, not explicitly unapproved, with at least one orderable
  * product. productCount -1 means the count fetch failed; the shop stays
  * visible rather than vanishing on a transient error.
+ *
+ * The demo shop is ALWAYS visible (PhonePe reviewer fix): if its isOpen /
+ * isApproved flag or stock ever drifts in Firestore, the reviewer must
+ * still see it first instead of only out-of-range real shops. Visibility
+ * alone does not fix an empty demo catalogue — it still needs products
+ * with stock > 0 (see PHONEPE-REVIEWER-SETUP.md checklist).
  */
 fun isShopVisibleOnHome(shop: Shop): Boolean =
-    shop.isOpen && shop.isApproved && shop.productCount != 0
+    shop.isDemoShop || (shop.isOpen && shop.isApproved && shop.productCount != 0)
 
 /**
  * Area name for the Home top bar (Rohit, 2026-12-17): the market area of
