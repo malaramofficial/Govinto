@@ -156,4 +156,17 @@ class Round3CustomerTest {
         assertFalse(PhoneValidation.isValid("abcdefghij"))
         assertTrue(PhoneValidation.isValid("+919876543210"))
     }
+
+    @Test
+    fun phoneRelaxedForReviewerAndDemoOnly() {
+        // Reviewer/demo checkout: koi bhi 10 ank chalenge (6-9 niyam nahi),
+        // lekin 10 ank phir bhi lazmi hain (firestore.rules).
+        assertEquals("1234567890", PhoneValidation.normalizeRelaxed("1234567890"))
+        assertEquals("1234567890", PhoneValidation.normalizeRelaxed("+91 12345 67890"))
+        assertNull(PhoneValidation.normalizeRelaxed("123456789")) // 9 digits
+        assertNull(PhoneValidation.normalizeRelaxed(""))
+        assertTrue(PhoneValidation.isValidRelaxed("0000000000"))
+        // Asli customer wala niyam waisa hi sakht hai.
+        assertNull(PhoneValidation.normalize("1234567890"))
+    }
 }

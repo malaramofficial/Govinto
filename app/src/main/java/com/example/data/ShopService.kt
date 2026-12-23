@@ -54,7 +54,10 @@ class ShopService {
             snapshot.documents.map { doc ->
                 async {
                     val shop = documentToShop(doc)
-                    val count = if (!shop.isOpen || !shop.isApproved) {
+                    // Demo shop hamesha Home par dikhti hai (reviewer fix),
+                    // isliye band/unapproved ho tab bhi uska product probe
+                    // chalao — productCount sach bataye, 0 farzi na ho.
+                    val count = if (!shop.isDemoShop && (!shop.isOpen || !shop.isApproved)) {
                         0
                     } else {
                         runCatching { if (hasOrderableProduct(doc.id)) 1 else 0 }
@@ -125,17 +128,29 @@ class ShopService {
         customerLocationCapturedAt: Long = 0L
     ): CustomerOrder {
         // Anonymous guest sirf dukaanen dekhne ke liye hai — order ke
-        // liye asal Google login hi lagega.
+        // liye asal login lagega (Google ya email/password reviewer).
         val user = auth.currentUser?.takeIf { !it.isAnonymous }
-            ?: error("पहले Google से लॉगिन करें।")
+            ?: error("पहले लॉगिन करें।")
         require(cart.items.isNotEmpty()) { "कार्ट खाली है। पहले सामान चुनें।" }
         require(cart.shopId == shop.shopId) { "कार्ट किसी दूसरी दुकान का है।" }
         require(paymentMethod == "COD") { "अभी सिर्फ़ नकद (COD) उपलब्ध है।" }
         require(customerName.trim().length >= 2) { "कृपया सही नाम लिखें।" }
-        // Sahi mobile har order ke liye anivarya hai, demo dukaan par bhi
-        // (koi chhoot nahi) — majak wale order rokne ke liye.
-        val phone = PhoneValidation.normalize(customerPhone)
-            ?: throw IllegalArgumentException("ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू, 10 अंक)।")
+        // Reviewer flag (users/{uid}.isReviewer, sirf console se set):
+        // sirf isi account ko location/8km gate aur mobile ke 6-9 niyam
+        // se chhoot hai. Padha na jaye to false — chhoot galti se kabhi
+        // na mile, asli customer ke niyam waise hi rehte hain.
+        val userDoc = runCatching {
+            firestore.collection("users").document(user.uid).get().await()
+        }.getOrNull()
+        val isReviewer = userDoc?.getBoolean("isReviewer") == true
+        // Sahi mobile har order ke liye anivarya hai — majak wale order
+        // rokne ke liye. Sirf reviewer/demo par 6-9 wala niyam hata hai;
+        // 10 ank phir bhi lazmi hain (firestore.rules bhi yahi maangta hai).
+        val phone = if (isReviewer || shop.isDemoShop) {
+            PhoneValidation.normalizeRelaxed(customerPhone)
+        } else {
+            PhoneValidation.normalize(customerPhone)
+        } ?: throw IllegalArgumentException("ऑर्डर के लिए सही मोबाइल नंबर ज़रूरी है (6-9 से शुरू, 10 अंक)।")
         // Block check (Rohit ka niyam): nakli/mazaak order par ID band.
         // Do jagah dekho — users/{uid}.blocked (ye ID) aur
         // blockedPhones/{phone}.blocked (ye mobile, nayi ID par bhi).
@@ -144,9 +159,8 @@ class ShopService {
         // firestore.rules ke order-create check me hai, ye sirf pehle
         // saaf sandesh dene ke liye hai.
         val blocked = runCatching {
-            val userDoc = firestore.collection("users").document(user.uid).get().await()
             val phoneDoc = firestore.collection("blockedPhones").document(phone).get().await()
-            userDoc.getBoolean("blocked") == true || phoneDoc.getBoolean("blocked") == true
+            userDoc?.getBoolean("blocked") == true || phoneDoc.getBoolean("blocked") == true
         }.getOrDefault(false)
         require(!blocked) {
             "आपका account बंद है। कृपया GoVinto team से संपर्क करें।"
@@ -154,9 +168,10 @@ class ShopService {
         require(customerAddress.trim().length >= 10) { "कृपया पूरा पता लिखें (कम से कम 10 अक्षर)।" }
         // Current location is MANDATORY for every real-shop order: without
         // it the rider cannot reach the customer on Maps and the fee/
-        // service-area gate cannot be priced. Demo shop orders (store
-        // review) are the only exception, so review never gets stuck.
-        require(shop.isDemoShop || (customerLat != null && customerLng != null)) {
+        // service-area gate cannot be priced. Demo shop orders and the
+        // reviewer account (store review) are the only exceptions, so
+        // review never gets stuck.
+        require(shop.isDemoShop || isReviewer || (customerLat != null && customerLng != null)) {
             "Delivery के लिए अपनी current location share करें — location के बिना ऑर्डर नहीं होगा।"
         }
         if (customerLat != null && customerLng != null) {
@@ -179,17 +194,23 @@ class ShopService {
         val placed = firestore.runTransaction { tx ->
             val shopSnap = tx.get(shopRef)
             require(shopSnap.exists()) { "दुकान नहीं मिली।" }
-            // Missing isOpen = closed (never assume open).
-            require(shopSnap.getBoolean("isOpen") == true) { "दुकान अभी बंद है — ऑर्डर नहीं होगा।" }
+            val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
+                shopSnap.getBoolean("isDemo") == true
+            // Missing isOpen = closed (never assume open). Demo shop is
+            // the one exception: reviewer kabhi Firestore flag drift se
+            // na ruke, isliye demo band ho tab bhi test order chale.
+            require(isDemoShop || shopSnap.getBoolean("isOpen") == true) { "दुकान अभी बंद है — ऑर्डर नहीं होगा।" }
 
             // Service-area gate (server-side, inside the transaction).
             // The demo shop (console-set isDemoShop) bypasses GPS/distance so
             // a store reviewer anywhere can complete a test order; distance
-            // is treated as 0 km for fee. Real shops unchanged.
-            val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
-                shopSnap.getBoolean("isDemo") == true
+            // is treated as 0 km for fee. The reviewer account bypasses
+            // GPS/distance on real shops too, at 1.0 km for the fee slab.
+            // Real customers on real shops unchanged.
             val distanceKm: Double = if (isDemoShop) {
                 0.0
+            } else if (isReviewer) {
+                1.0
             } else {
                 val shopLat = shopSnap.numberField("shopLat")?.toDouble()
                     ?: throw IllegalArgumentException("इस दुकान की location अभी set नहीं है, इसलिए अभी ऑर्डर नहीं हो सकता। दुकानदार से location set करवाएँ।")
