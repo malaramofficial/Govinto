@@ -12,6 +12,7 @@ import com.aistudio.govinto.rider.data.RiderProfile
 import com.aistudio.govinto.rider.data.RiderService
 import com.aistudio.govinto.rider.data.WrongDeliveryOtpException
 import com.aistudio.govinto.rider.data.WrongPickupOtpException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -312,39 +313,131 @@ class RiderViewModel(
                 return@launch
             }
             val googleName = result.getOrNull()?.displayName?.trim().orEmpty()
-            val found = runCatching { service.getMyProfile() }
-            found.onFailure {
+            finishSignIn(uid, googleName)
+        }
+    }
+
+    /**
+     * Email/password sign-in for the permanent reviewer/test rider
+     * account (PhonePe review). Sign-in ONLY: the account is created
+     * by the team in the Firebase console — the app never registers a
+     * new account. After sign-in this runs the exact same
+     * profile-load/approval flow as Google login, so a first email
+     * login creates riders/{uid} with approved=false and a
+     * pre-approved test rider (approved=true set in console/Admin)
+     * goes straight to the PACKED order pool.
+     */
+    fun signInWithEmail(email: String, password: String) {
+        if (_isLoading.value) return
+        val cleanEmail = email.trim()
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            _message.value = "Sahi email daalein — jaise naam@example.com"
+            return
+        }
+        if (password.isEmpty()) {
+            _message.value = "Password daalein"
+            return
+        }
+        _isLoading.value = true
+        viewModelScope.launch {
+            val result = runCatching { service.signInWithEmail(cleanEmail, password) }
+            result.onFailure {
                 _isLoading.value = false
-                _message.value =
-                    "Profile load nahi hui — internet check karke phir login try karein."
+                _message.value = emailLoginErrorText(it)
                 return@launch
             }
-            val existing = found.getOrNull()
-            if (existing != null) {
-                _profile.value = existing
-                _authStep.value = AuthStep.SIGNED_IN
+            val uid = service.currentUid
+            if (uid == null) {
                 _isLoading.value = false
-                startSession(uid)
-                saveFcmTokenSoon()
+                _message.value = "Email login nahi hua — phir try karein."
                 return@launch
             }
-            if (googleName.length >= 2) {
-                runCatching { service.saveProfile(googleName) }
-                    .onSuccess {
-                        _profile.value = it
-                        _authStep.value = AuthStep.SIGNED_IN
-                        _message.value =
-                            "Namaste, ${it.name}! Profile ban gayi — ab approval ka intezaar karein."
-                        startSession(uid)
-                        saveFcmTokenSoon()
-                    }
-                    .onFailure { _message.value = "Profile save nahi hui: ${it.message}" }
-                _isLoading.value = false
-            } else {
-                // Google account has no usable display name — ask for one.
-                _authStep.value = AuthStep.REGISTER_NAME
-                _isLoading.value = false
+            // Console-created accounts usually have no display name, so
+            // derive one from the email: first login must still create
+            // the approved=false profile, exactly like Google flow,
+            // instead of stopping at the name screen.
+            val suggestedName = service.currentDisplayName?.trim()
+                ?.takeIf { it.length >= 2 }
+                ?: nameFromEmail(cleanEmail)
+            finishSignIn(uid, suggestedName)
+        }
+    }
+
+    /** "test.rider@example.com" -> "Test Rider"; never shorter than 2. */
+    private fun nameFromEmail(email: String): String {
+        val derived = email.substringBefore("@")
+            .replace(Regex("[._\\-+]+"), " ")
+            .trim()
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.replaceFirstChar { it.uppercase() }
             }
+        return if (derived.length >= 2) derived else "GoVinto Rider"
+    }
+
+    /** Hindi message for a failed email login; never reveals whether
+     *  the email or the password was the wrong one. */
+    private fun emailLoginErrorText(error: Throwable): String {
+        val code = (error as? FirebaseAuthException)?.errorCode
+        return when (code) {
+            "ERROR_INVALID_EMAIL" ->
+                "Email sahi nahi lag raha — check karke phir daalein."
+            "ERROR_USER_NOT_FOUND", "ERROR_WRONG_PASSWORD",
+            "ERROR_INVALID_CREDENTIAL", "ERROR_INVALID_LOGIN_CREDENTIALS" ->
+                "Email ya password galat hai — check karke phir try karein."
+            "ERROR_USER_DISABLED" ->
+                "Ye account band hai — GoVinto team se sampark karein."
+            "ERROR_TOO_MANY_REQUESTS" ->
+                "Bahut baar galat try hua — thodi der ruk kar phir try karein."
+            "ERROR_OPERATION_NOT_ALLOWED" ->
+                "Email login abhi chalu nahi hai — GoVinto team se sampark karein."
+            else ->
+                "Email login nahi hua — internet check karke phir try karein."
+        }
+    }
+
+    /**
+     * Shared post-login flow for Google AND email sign-in: load the
+     * riders/{uid} profile; if it exists go straight in (an approved
+     * rider's pool collector starts in startSession); if not, create
+     * it with approved=false from [suggestedName], or ask for a name
+     * when there is no usable one. A profile LOAD failure is not "no
+     * profile" — it shows an error and creates nothing.
+     */
+    private suspend fun finishSignIn(uid: String, suggestedName: String) {
+        val found = runCatching { service.getMyProfile() }
+        found.onFailure {
+            _isLoading.value = false
+            _message.value =
+                "Profile load nahi hui — internet check karke phir login try karein."
+            return
+        }
+        val existing = found.getOrNull()
+        if (existing != null) {
+            _profile.value = existing
+            _authStep.value = AuthStep.SIGNED_IN
+            _isLoading.value = false
+            startSession(uid)
+            saveFcmTokenSoon()
+            return
+        }
+        if (suggestedName.length >= 2) {
+            runCatching { service.saveProfile(suggestedName) }
+                .onSuccess {
+                    _profile.value = it
+                    _authStep.value = AuthStep.SIGNED_IN
+                    _message.value =
+                        "Namaste, ${it.name}! Profile ban gayi — ab approval ka intezaar karein."
+                    startSession(uid)
+                    saveFcmTokenSoon()
+                }
+                .onFailure { _message.value = "Profile save nahi hui: ${it.message}" }
+            _isLoading.value = false
+        } else {
+            // Account has no usable display name — ask for one.
+            _authStep.value = AuthStep.REGISTER_NAME
+            _isLoading.value = false
         }
     }
 

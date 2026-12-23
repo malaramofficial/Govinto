@@ -32,6 +32,14 @@ class WrongPickupOtpException :
  * A Google login has no phone number: the rider document's "phone" is
  * empty until the rider adds it from Profile.
  *
+ * Email/password SIGN-IN was added 2026-12-23 for the permanent
+ * PhonePe reviewer/test rider account (created by the team in the
+ * Firebase console — there is deliberately NO in-app registration).
+ * An email login lands on the exact same uid -> riders/{uid} profile
+ * and approval flow as a Google login: first login creates the
+ * profile with approved=false, and only an approved rider (console /
+ * Admin) sees the PACKED order pool.
+ *
  * Approval gate (round-3): the profile is created with approved=false
  * and the app can never change it — Rohit sets approved=true in the
  * Firebase console. The round-3 firestore.rules only let an approved
@@ -59,6 +67,19 @@ class RiderService {
     val currentUid: String? get() = auth.currentUser?.uid
     /** Display name from the Google account, if the account has one. */
     val currentDisplayName: String? get() = auth.currentUser?.displayName
+    /** Email of the signed-in account (email/password login), if any. */
+    val currentEmail: String? get() = auth.currentUser?.email
+
+    /**
+     * Email/password sign-in for the permanent reviewer/test rider
+     * account. Sign-in ONLY — accounts are created by the team in the
+     * Firebase console, never from the app, so this can never become
+     * open registration. Throws FirebaseAuthException on bad
+     * credentials; the ViewModel maps it to a Hindi message.
+     */
+    suspend fun signInWithEmail(email: String, password: String) {
+        auth.signInWithEmailAndPassword(email.trim(), password).await()
+    }
 
     private fun requireUid(): String = auth.currentUser?.uid ?: error("Login required")
 
