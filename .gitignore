@@ -16,3 +16,11 @@
 local.properties
 .env
 debug.keystore
+
+# Chaabiyan kabhi repo me nahi (2026-12-28: debug.keystore.base64
+# public repo se hataya gaya; purani debug key rotate karni hogi,
+# git history me file ab bhi hai isliye use compromised maano)
+*.keystore
+*.keystore.base64
+*.jks
+debug.keystore.base64
