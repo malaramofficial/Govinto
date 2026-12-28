@@ -1,0 +1,68 @@
+# Govinto — hafte me ek baar Firestore backup, muft (Spark plan).
+# Firebase ka apna scheduled backup Blaze (paid) plan maangta hai, isliye
+# ye workflow wahi kaam karta hai: data JSON me nikaalo, passphrase se
+# encrypt karo, artifact rakho (90 din).
+#
+# SURAKSHA: repo PUBLIC hai, backup me customer ke naam/mobile/pata hain.
+# BACKUP_PASSPHRASE secret na ho to ye workflow JAAN-BUJHKAR ruk jata
+# hai — bina taale ke backup kabhi upload nahi hoga.
+# Chalane ke liye repo secrets me BACKUP_PASSPHRASE set karo (ek lamba
+# password jo Mala ke paas surakshit likha ho). FIREBASE_KEY_JSON pehle
+# se hai (FCM Notify wala).
+name: Firestore Backup
+
+on:
+  schedule:
+    # Har Ravivaar raat ~2:17 IST (20:47 UTC Shanivaar)
+    - cron: "47 20 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Passphrase hai kya (bina taale backup nahi)
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "BACKUP_PASSPHRASE secret set nahi hai — backup suraksha ke kaaran roka gaya."
+            echo "Repo Settings -> Secrets and variables -> Actions me BACKUP_PASSPHRASE jodo."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install firebase-admin==6.5.0
+
+      - name: Backup banao
+        env:
+          FIREBASE_KEY_JSON: ${{ secrets.FIREBASE_KEY_JSON }}
+          BACKUP_OUT: govinto-backup.json
+        run: python scripts/firestore_backup.py
+
+      - name: Encrypt karo (asli JSON mita do)
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in govinto-backup.json -out govinto-backup.json.enc \
+            -pass env:BACKUP_PASSPHRASE
+          rm govinto-backup.json
+          ls -la govinto-backup.json.enc
+
+      - name: Encrypted backup rakho (90 din)
+        uses: actions/upload-artifact@v4
+        with:
+          name: govinto-firestore-backup
+          path: govinto-backup.json.enc
+          retention-days: 90
