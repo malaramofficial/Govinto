@@ -219,9 +219,10 @@ class GoVintoRepository(
         customerLat: Double? = null,
         customerLng: Double? = null,
         customerLocationAccuracyMeters: Float? = null,
-        customerLocationCapturedAt: Long = 0L
+        customerLocationCapturedAt: Long = 0L,
+        clientOrderId: String = ""
     ): CustomerOrder {
-        val order = shops.placeOrder(cart, shop, customerName, customerPhone, customerAddress, paymentMethod, customerLat, customerLng, customerLocationAccuracyMeters, customerLocationCapturedAt)
+        val order = shops.placeOrder(cart, shop, customerName, customerPhone, customerAddress, paymentMethod, customerLat, customerLng, customerLocationAccuracyMeters, customerLocationCapturedAt, clientOrderId)
         dao.insertOrder(order)
         return order
     }

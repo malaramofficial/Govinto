@@ -1,9 +1,14 @@
 rules_version = '2';
 
-// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-4).
+// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-7).
 // This file MUST be byte-identical on every branch (customer
 // feature/shop-ordering, vendor feature/govinto-vendor-app, rider
 // feature/govinto-rider-app, admin feature/govinto-admin-app).
+// Canonical sync 2026-12-28: customer copy (isReviewer protection,
+// legacy stock fallback, 8 km delivery radius) copied to vendor and
+// admin branches; rider branch sync pending its PhonePe resubmit.
+// DEPLOY STILL PENDING — round-5/6/7 are NOT live until this file is
+// deployed and test orders pass on customer/vendor/rider apps.
 // Deploy the copy from ANY branch with:
 //   firebase deploy --only firestore:rules
 // (Firebase project: govinto-3b4ca), or paste it in the Firebase console

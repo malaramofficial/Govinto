@@ -3,6 +3,7 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
@@ -31,6 +32,32 @@ class ShopService {
     private companion object {
         /** Products probed per shop before falling back to a full read. */
         const val PRODUCT_PROBE_LIMIT: Long = 5L
+
+        /** Ek baar me itne hi document padho (pagination ka page size). */
+        const val PAGE_SIZE: Long = 50L
+    }
+
+    /**
+     * List ko page-page karke padho (50-50 document ek baar me), poori
+     * list ek hi bade jawab me nahi. Vyavhaar pehle jaisa hi hai — saare
+     * document aate hain, koi dukaan/saaman/order chhootta nahi, aur
+     * koi naya Firestore index bhi nahi chahiye (orderBy nahi lagaya,
+     * warna index banne tak query fail hoti). Fayda: hazaaron document
+     * hon tab bhi ek request bhaari nahi padti aur memory surakshit
+     * rehti hai. Reads ki asal bachat (sirf naye 50 order) ke liye
+     * orderBy + composite index + "aur dikhao" button agle version me
+     * lagega — abhi aadha kaam karke purane order chhupana sahi nahi.
+     */
+    private suspend fun Query.fetchAllPaged(): List<DocumentSnapshot> {
+        val all = mutableListOf<DocumentSnapshot>()
+        var query = limit(PAGE_SIZE)
+        while (true) {
+            val page = query.get().await()
+            all += page.documents
+            if (page.size() < PAGE_SIZE) break
+            query = startAfter(page.documents.last()).limit(PAGE_SIZE)
+        }
+        return all
     }
 
     private val auth = FirebaseAuth.getInstance()
@@ -41,7 +68,7 @@ class ShopService {
     suspend fun fetchShops(): List<Shop> {
         // No orderBy(nameEn): a shop with a blank/missing nameEn would silently
         // vanish from the list (M-11). Sort client-side instead.
-        val snapshot = shopsCollection.get().await()
+        val shopDocs = shopsCollection.fetchAllPaged()
         // Home hides empty/test shops (store-review fix: a 0-product shop is
         // a dead end), but it only needs to know WHETHER a shop has at least
         // one orderable product — not the exact count. Reading every product
@@ -51,7 +78,7 @@ class ShopService {
         // A failed probe keeps the shop visible (productCount = -1) instead
         // of hiding a real shop on a transient network error.
         val shops = coroutineScope {
-            snapshot.documents.map { doc ->
+            shopDocs.map { doc ->
                 async {
                     val shop = documentToShop(doc)
                     // Demo shop hamesha Home par dikhti hai (reviewer fix),
@@ -100,10 +127,10 @@ class ShopService {
     }
 
     suspend fun fetchProducts(shopId: String): List<ShopProduct> {
-        val snapshot = shopsCollection.document(shopId)
+        val productDocs = shopsCollection.document(shopId)
             .collection("products")
-            .get().await()
-        return snapshot.documents.map { documentToProduct(it, shopId) }
+            .fetchAllPaged()
+        return productDocs.map { documentToProduct(it, shopId) }
             .sortedBy { it.nameEn.ifBlank { it.nameHi }.lowercase() }
     }
 
@@ -125,7 +152,8 @@ class ShopService {
         customerLat: Double? = null,
         customerLng: Double? = null,
         customerLocationAccuracyMeters: Float? = null,
-        customerLocationCapturedAt: Long = 0L
+        customerLocationCapturedAt: Long = 0L,
+        clientOrderId: String = ""
     ): CustomerOrder {
         // Anonymous guest sirf dukaanen dekhne ke liye hai — order ke
         // liye asal login lagega (Google ya email/password reviewer).
@@ -187,11 +215,43 @@ class ShopService {
             }
         }
 
-        val doc = ordersCollection.document()
+        // Duplicate-order rok (idempotency): client ki di hui fixed ID
+        // hi order ki document ID hai. Net atakne par wahi checkout
+        // dobara aaye to wahi ID aayegi aur transaction me pehle se
+        // maujood order mil jayega — dusra order bane hi nahi, stock
+        // dobara ghate hi nahi. ID na mile (purana rasta) to Firestore
+        // ki apni ID, pehle jaisa.
+        val doc = if (clientOrderId.isNotBlank()) {
+            ordersCollection.document(clientOrderId)
+        } else {
+            ordersCollection.document()
+        }
         val createdAt = System.currentTimeMillis()
         val shopRef = shopsCollection.document(shop.shopId)
 
         val placed = firestore.runTransaction { tx ->
+            // Wahi checkout dobara aaya hai kya? Is ID ka order pehle se
+            // hai to wahi wapas karo — naya order, naya OTP aur stock
+            // katauti kuch nahi hoga. Dusre customer ka order is ID par
+            // mile to ruk jao (ID takraav / galat istemal).
+            val existingSnap = tx.get(doc)
+            if (existingSnap.exists()) {
+                require(existingSnap.getString("customerUid") == user.uid) {
+                    "ऑर्डर नहीं हो सका — फिर कोशिश करें।"
+                }
+                val existing = documentToOrder(existingSnap)
+                return@runTransaction PlacedOrder(
+                    items = existing.items,
+                    subtotal = existing.subtotalPaise,
+                    deliveryFee = existing.deliveryFeePaise,
+                    smallOrderFee = existing.smallOrderFeePaise,
+                    pickupOtp = existing.pickupOtp,
+                    deliveryOtp = existing.deliveryOtp,
+                    shopName = existing.shopName,
+                    createdAt = existing.createdAt,
+                    alreadyExisted = true
+                )
+            }
             val shopSnap = tx.get(shopRef)
             require(shopSnap.exists()) { "दुकान नहीं मिली।" }
             val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
@@ -343,8 +403,9 @@ class ShopService {
                 }
             }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
+            if (clientOrderId.isNotBlank()) data["clientOrderId"] = clientOrderId
             tx.set(doc, data)
-            PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn)
+            PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn, createdAt)
         }.await()
 
         return CustomerOrder(
@@ -366,7 +427,7 @@ class ShopService {
             deliveryOtp = placed.deliveryOtp,
             riderName = "",
             riderPhone = "",
-            createdAt = createdAt
+            createdAt = placed.createdAt
         )
     }
 
@@ -378,7 +439,10 @@ class ShopService {
         val smallOrderFee: Long,
         val pickupOtp: String,
         val deliveryOtp: String,
-        val shopName: String
+        val shopName: String,
+        val createdAt: Long,
+        /** True = wahi checkout dobara aaya tha, purana order hi wapas hua. */
+        val alreadyExisted: Boolean = false
     )
 
     /**
@@ -388,8 +452,8 @@ class ShopService {
      */
     suspend fun fetchMyOrders(): List<CustomerOrder> {
         val uid = auth.currentUser?.uid ?: return emptyList()
-        val snapshot = ordersCollection.whereEqualTo("customerUid", uid).get().await()
-        return snapshot.documents.map { documentToOrder(it) }
+        val orderDocs = ordersCollection.whereEqualTo("customerUid", uid).fetchAllPaged()
+        return orderDocs.map { documentToOrder(it) }
             .sortedByDescending { it.createdAt }
     }
 

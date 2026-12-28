@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.Cart
+import com.example.data.ClientOrderIdHolder
 import com.example.data.ChatMessage
 import com.example.data.CustomerProfile
 import com.example.data.CustomerProfileStore
@@ -248,6 +249,12 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     /** Pehle load ke purane status par popup rokne wala dedupe niyam. */
     private val orderStatusDetector = OrderStatusChangeDetector()
     val placingOrder = MutableStateFlow(false)
+    /**
+     * Duplicate-order rok: ek checkout ki ek fixed client order ID.
+     * Net atakne par dobara koshish me wahi ID jayegi, dusra order
+     * nahi banega. Safal order par clear ho jati hai.
+     */
+    private val clientOrderId = ClientOrderIdHolder()
     /** Order id whose “dobara mangao” cart is being prepared; "" = none. */
     val reorderLoadingOrderId = MutableStateFlow("")
     /** Reorder result shown on the shop page (items added / skipped / price changed). */
@@ -1274,8 +1281,12 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                     customerLat = location?.lat,
                     customerLng = location?.lng,
                     customerLocationAccuracyMeters = location?.accuracyMeters,
-                    customerLocationCapturedAt = location?.fixTimeMs ?: 0L
+                    customerLocationCapturedAt = location?.fixTimeMs ?: 0L,
+                    clientOrderId = clientOrderId.idFor(
+                        ClientOrderIdHolder.fingerprint(currentCart, phone)
+                    )
                 )
+                clientOrderId.clear()
                 // Checkout me badla hua naam/mobile/pata profile me update
                 // kar do, taaki agle order par wahi bhara mile.
                 val updatedProfile = CustomerProfile(
