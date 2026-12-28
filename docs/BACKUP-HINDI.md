@@ -19,7 +19,15 @@ hai, jo pehle se chal rahe FCM Notify jaisa hi hai:
   customer ke naam/mobile/pata hote hain, isliye bina taale ke backup
   kabhi upload nahi hoga — passphrase na ho to kaam wahi ruk jayega.
 
-## Mala ko ek baar kya karna hai (5 minute)
+## Mala ko ek baar kya karna hai (10 minute)
+
+0. **Workflow file jodo** (Muse ke GitHub connection ko workflow file
+   jodne ki permission nahi mili, isliye ye ek kadam haath se hoga):
+   GitHub repo → **Actions** tab → **New workflow** → **set up a
+   workflow yourself** → file ka naam `firestore-backup.yml` rakho,
+   Muse ki di hui `firestore-backup-workflow.yml` file ka poora
+   matter paste karo → **Commit changes**. (Ya Muse ko bolo, wo
+   browser se kar dega — Mala ko sirf login/OTP me madad karni hogi.)
 
 1. Ek lamba passphrase socho (jaise 4-5 shabd jodkar) aur use kagaz par
    likhkar surakshit rakho. **Ye bhool gaye to backup khulega nahi.**
