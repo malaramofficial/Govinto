@@ -1,6 +1,5 @@
 package com.aistudio.govinto.rider.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -795,7 +794,6 @@ private fun openCustomerDirections(context: Context, order: RiderOrder) {
 
 @Composable
 private fun LoginScreen(viewModel: RiderViewModel) {
-    val context = LocalContext.current
     val isLoading by viewModel.isLoading.collectAsState()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -825,74 +823,12 @@ private fun LoginScreen(viewModel: RiderViewModel) {
         Text("Rider Login", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Google account se login karein, ya GoVinto team ke diye hue " +
-                "email se — OTP ki zaroorat nahi.",
+            "GoVinto team ke diye hue email aur password se login " +
+                "karein — OTP ki zaroorat nahi.",
             color = MutedText,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = {
-                val activity = context as? Activity ?: return@Button
-                viewModel.signInWithGoogle(activity)
-            },
-            enabled = !isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = CardSurface,
-                contentColor = InkText,
-                disabledContainerColor = CardSurface
-            ),
-            border = BorderStroke(1.dp, CardBorder),
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp)
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = BrandBlue,
-                    strokeWidth = 2.5.dp
-                )
-            } else {
-                Text(
-                    "G",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = BrandBlue
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                if (isLoading) "Login ho raha hai…" else "Google se login karein",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-        Spacer(Modifier.height(20.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HorizontalDivider(Modifier.weight(1f), color = CardBorder)
-            Text(
-                "  ya email se  ",
-                color = MutedText,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            HorizontalDivider(Modifier.weight(1f), color = CardBorder)
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Reviewer / test account wale apne email aur password se bhi " +
-                "login kar sakte hain.",
-            color = MutedText,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
@@ -968,7 +904,7 @@ private fun LoginScreen(viewModel: RiderViewModel) {
             ) {
                 LoginPoint(
                     Icons.Filled.Person,
-                    "Naam Google account / email se liya jayega; mobile number Profile se baad me jod sakte hain."
+                    "Naam email se liya jayega; mobile number Profile se baad me jod sakte hain."
                 )
                 LoginPoint(
                     Icons.Filled.HourglassTop,
@@ -2707,8 +2643,8 @@ private fun ProfileScreen(viewModel: RiderViewModel) {
             SectionTitle(Icons.Filled.Phone, "Mobile number")
             Spacer(Modifier.height(6.dp))
             Text(
-                "Google login me mobile number nahi milta — yahan se jod sakte hain, " +
-                    "taaki dukaan/customer aapko call kar sakein.",
+                "Mobile number yahan se jodein, taaki dukaan/customer " +
+                    "aapko call kar sakein.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedText
             )

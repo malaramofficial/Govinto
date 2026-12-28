@@ -1,6 +1,5 @@
 package com.aistudio.govinto.rider.ui
 
-import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aistudio.govinto.rider.data.OrderStatus
@@ -287,42 +286,12 @@ class RiderViewModel(
         viewModelScope.launch { runCatching { service.fetchAndSaveFcmToken() } }
     }
 
-    // ---- Google Sign-In (like the vendor app) ----
-
-    /**
-     * Google Sign-In via Credential Manager. On success: if the rider
-     * already has a profile, go straight in; otherwise create the profile
-     * from the Google account's display name when it has one, or ask for
-     * a name (REGISTER_NAME). A profile LOAD failure is not "no profile"
-     * (round-3 R-M6) — it shows an error and creates nothing.
-     */
-    fun signInWithGoogle(activity: Activity) {
-        if (_isLoading.value) return
-        _isLoading.value = true
-        viewModelScope.launch {
-            val result = GoogleAuthHelper(activity).signIn()
-            result.onFailure {
-                _isLoading.value = false
-                _message.value = "Google login nahi hua: ${it.message}"
-                return@launch
-            }
-            val uid = service.currentUid
-            if (uid == null) {
-                _isLoading.value = false
-                _message.value = "Google login nahi hua — phir try karein."
-                return@launch
-            }
-            val googleName = result.getOrNull()?.displayName?.trim().orEmpty()
-            finishSignIn(uid, googleName)
-        }
-    }
-
     /**
      * Email/password sign-in for the permanent reviewer/test rider
      * account (PhonePe review). Sign-in ONLY: the account is created
      * by the team in the Firebase console — the app never registers a
      * new account. After sign-in this runs the exact same
-     * profile-load/approval flow as Google login, so a first email
+     * profile-load/approval flow for every login, so a first email
      * login creates riders/{uid} with approved=false and a
      * pre-approved test rider (approved=true set in console/Admin)
      * goes straight to the PACKED order pool.
@@ -354,7 +323,7 @@ class RiderViewModel(
             }
             // Console-created accounts usually have no display name, so
             // derive one from the email: first login must still create
-            // the approved=false profile, exactly like Google flow,
+            // the approved=false profile,
             // instead of stopping at the name screen.
             val suggestedName = service.currentDisplayName?.trim()
                 ?.takeIf { it.length >= 2 }
@@ -398,7 +367,7 @@ class RiderViewModel(
     }
 
     /**
-     * Shared post-login flow for Google AND email sign-in: load the
+     * Shared post-login flow for email sign-in: load the
      * riders/{uid} profile; if it exists go straight in (an approved
      * rider's pool collector starts in startSession); if not, create
      * it with approved=false from [suggestedName], or ask for a name
@@ -706,7 +675,7 @@ class RiderViewModel(
         }
     }
 
-    /** Adds/changes the mobile number — Google Sign-In carries no phone. */
+    /** Adds/changes the mobile number shown to shops/customers. */
     fun updatePhone(phone10: String) {
         val phone = phone10.filter { it.isDigit() }
         if (phone.length != 10) {

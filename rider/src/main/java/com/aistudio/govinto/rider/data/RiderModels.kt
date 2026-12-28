@@ -358,10 +358,9 @@ data class RiderOrder(
 
 /**
  * Rider profile. Firestore collection "riders", document id == Firebase uid.
- * Created once after Google Sign-In — the name comes from the Google
- * account when it has one, otherwise the rider is asked for a name.
- * "phone" is empty for Google logins (Google gives no phone number) and
- * can be added later from Profile.
+ * Created once after first email login — the name comes from the
+ * account/email, otherwise the rider is asked for a name.
+ * "phone" starts empty and can be added later from Profile.
  *
  * "approved" is the launch gate: the app creates the profile with
  * approved=false and can never change it (round-3 rules). Rohit sets

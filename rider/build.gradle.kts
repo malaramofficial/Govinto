@@ -8,8 +8,8 @@ plugins {
 // applicationId (rider-upload-key.jks at repo root, decoded from
 // GitHub secrets by rider.yml) — never the vendor/customer keystore.
 // In CI a missing keystore/passwords must FAIL the build: silently
-// falling back to debug signing would ship an APK whose Google
-// Sign-In is broken (unregistered debug SHA-1). Locally, a release
+// falling back to debug signing would ship an APK signed with the
+// wrong key (store update would be rejected). Locally, a release
 // build without the keystore still falls back to debug signing so
 // developers can compile; that APK is for local testing only.
 val releaseKeystoreFile = file("${rootDir}/rider-upload-key.jks")
@@ -44,8 +44,8 @@ android {
         applicationId = "com.govinto.rider"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5"
+        versionCode = 8
+        versionName = "1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -100,14 +100,13 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.messaging)
-    // Google Sign-In (same as the vendor app): Credential Manager +
-    // Google ID token -> Firebase credential. Phone+OTP login was
-    // removed 2026-12-11 — Firebase Phone Auth needs a billing account
+    // Login is email/password only (Google Sign-In removed in v1.6 —
+    // PhonePe review found it not functional; email login does not
+    // depend on the signing SHA-1). Phone+OTP login was removed
+    // 2026-12-11 — Firebase Phone Auth needs a billing account
     // (Blaze) since Sept 2024 and this project is on Spark.
-    implementation(libs.play.services.auth)
-    implementation("androidx.credentials:credentials:1.3.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    // kotlinx-coroutines-play-services stays: RiderService awaits
+    // Firebase Tasks with it.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     // lintVitalRelease (release builds only) fails without this:
     // MainActivity uses registerForActivityResult, which needs Fragment

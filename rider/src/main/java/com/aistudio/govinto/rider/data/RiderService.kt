@@ -21,22 +21,22 @@ class WrongPickupOtpException :
     IllegalArgumentException("Pickup OTP galat hai — dukaan-daar se sahi OTP lekar phir try karein")
 
 /**
- * Firestore + Google Sign-In access for the rider app. Same Firebase
+ * Firestore + email/password sign-in access for the rider app. Same Firebase
  * project as the customer and vendor apps (govinto-3b4ca), same
  * collections: "orders" (top-level) and "riders" (one document per rider,
  * id == Firebase uid). Firestore is the source of truth.
  *
- * Login is Google Sign-In (like the vendor app) since 2026-12-11 —
- * Firebase Phone Auth needs a billing account (Blaze) since Sept 2024
- * and this project is on Spark, so phone+OTP login was removed.
- * A Google login has no phone number: the rider document's "phone" is
- * empty until the rider adds it from Profile.
+ * Login is email/password only. Phone+OTP login was removed
+ * 2026-12-11 (Firebase Phone Auth needs a billing account since
+ * Sept 2024 and this project is on Spark), and Google Sign-In was
+ * removed in v1.6 after PhonePe review found it not functional.
+ * The rider document's "phone" is empty until the rider adds it
+ * from Profile.
  *
- * Email/password SIGN-IN was added 2026-12-23 for the permanent
- * PhonePe reviewer/test rider account (created by the team in the
- * Firebase console — there is deliberately NO in-app registration).
- * An email login lands on the exact same uid -> riders/{uid} profile
- * and approval flow as a Google login: first login creates the
+ * Accounts are created by the team in the Firebase console — there
+ * is deliberately NO in-app registration. An email login lands on
+ * the uid -> riders/{uid} profile and approval flow: first login
+ * creates the
  * profile with approved=false, and only an approved rider (console /
  * Admin) sees the PACKED order pool.
  *
@@ -65,7 +65,7 @@ class RiderService {
     private val ridersCollection = firestore.collection("riders")
 
     val currentUid: String? get() = auth.currentUser?.uid
-    /** Display name from the Google account, if the account has one. */
+    /** Display name on the Firebase account, if it has one. */
     val currentDisplayName: String? get() = auth.currentUser?.displayName
     /** Email of the signed-in account (email/password login), if any. */
     val currentEmail: String? get() = auth.currentUser?.email
@@ -155,8 +155,8 @@ class RiderService {
     }
 
     /**
-     * Adds/changes the rider's mobile number — Google Sign-In carries no
-     * phone number, so a new rider's profile starts with an empty phone.
+     * Adds/changes the rider's mobile number — a new rider's profile
+     * starts with an empty phone.
      * 10 digits, stored as-is (no +91 prefix).
      */
     suspend fun updatePhone(phone10: String): RiderProfile {
