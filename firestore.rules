@@ -1,9 +1,14 @@
 rules_version = '2';
 
-// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-4).
+// GoVinto Firestore security rules — SINGLE CANONICAL COPY (round-7).
 // This file MUST be byte-identical on every branch (customer
 // feature/shop-ordering, vendor feature/govinto-vendor-app, rider
 // feature/govinto-rider-app, admin feature/govinto-admin-app).
+// Canonical sync 2026-12-28: customer copy (isReviewer protection,
+// legacy stock fallback, 8 km delivery radius) copied to vendor and
+// admin branches; rider branch sync pending its PhonePe resubmit.
+// DEPLOY STILL PENDING — round-5/6/7 are NOT live until this file is
+// deployed and test orders pass on customer/vendor/rider apps.
 // Deploy the copy from ANY branch with:
 //   firebase deploy --only firestore:rules
 // (Firebase project: govinto-3b4ca), or paste it in the Firebase console
@@ -176,10 +181,15 @@ service cloud.firestore {
       allow read: if isSignedIn() && (userId == request.auth.uid || isAdmin());
       // Self create/update can NEVER set or clear the blocked flag —
       // only the admin block/unblock write below may touch it.
+      // Same protection for isReviewer (PhonePe reviewer account): the
+      // location exemption flag is set only from the Firebase console,
+      // never by the account itself.
       allow create: if isSignedIn() && userId == request.auth.uid
-        && request.resource.data.get("blocked", false) == false;
+        && request.resource.data.get("blocked", false) == false
+        && request.resource.data.get("isReviewer", false) == false;
       allow update: if isSignedIn() && userId == request.auth.uid
-        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false);
+        && request.resource.data.get("blocked", false) == resource.data.get("blocked", false)
+        && request.resource.data.get("isReviewer", false) == resource.data.get("isReviewer", false);
       // Admin block/unblock: ONLY blocked (+audit fields) may change.
       allow update: if isAdmin()
         && changedOnly(["blocked", "blockedAt", "blockedBy", "updatedAt"])
@@ -211,7 +221,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       allow update: if isSignedIn()
         && shopId == request.auth.uid
         && resource.data.ownerUid == request.auth.uid
@@ -219,7 +229,7 @@ service cloud.firestore {
         && (!("deliveryRadiusKm" in request.resource.data)
             || (request.resource.data.deliveryRadiusKm is number
                 && request.resource.data.deliveryRadiusKm >= 0
-                && request.resource.data.deliveryRadiusKm <= 10));
+                && request.resource.data.deliveryRadiusKm <= 8));
       // Admin force open/close: ONLY isOpen (+updatedAt) may change,
       // so ownerUid and everything else stay immutable.
       allow update: if isAdmin()
@@ -243,13 +253,16 @@ service cloud.firestore {
           && request.resource.data.stockQty is int
           && request.resource.data.stockQty >= 0;
         allow delete: if isSignedIn() && isShopOwner(shopId);
+        // Legacy/demo products may carry only "stock" (no stockQty):
+        // purana stock wahi se lo, warna order transaction
+        // PERMISSION_DENIED ho jati thi (demo order fail, 2026-12-19).
         allow update: if isSignedIn()
           && changedOnly(["stockQty", "updatedAt"])
           && request.resource.data.stockQty is int
-          && resource.data.stockQty is int
-          && request.resource.data.stockQty < resource.data.stockQty
+          && resource.data.get("stockQty", resource.data.get("stock", -1)) is int
+          && request.resource.data.stockQty < resource.data.get("stockQty", resource.data.get("stock", -1))
           && request.resource.data.stockQty >= 0
-          && resource.data.stockQty - request.resource.data.stockQty <= 20;
+          && resource.data.get("stockQty", resource.data.get("stock", -1)) - request.resource.data.stockQty <= 20;
         // Admin restock after an admin cancel: stockQty only, never
         // negative. (Owner restock already passes the owner rule above.)
         allow update: if isAdmin()
