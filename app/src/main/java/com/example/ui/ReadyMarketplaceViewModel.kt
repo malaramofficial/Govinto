@@ -393,7 +393,12 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     /** Localised, user-safe error text — never raw Firebase English (R3-13). */
     private fun friendlyError(e: Throwable, fallbackHi: String, fallbackEn: String): String {
         val hi = userSession.value.selectedLanguage == "hi"
+        // Transaction ke andar phenka gaya exception kabhi cause me
+        // lapeta hua aata hai — asal code wahi se nikalo, warna har
+        // wajah ek hi aam sandesh me chhup jati hai (2027-01-01).
+        val root = generateSequence(e) { it.cause }.last()
         val firestoreCode = (e as? FirebaseFirestoreException)?.code
+            ?: (root as? FirebaseFirestoreException)?.code
         return when {
             firestoreCode == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                 if (hi) "अनुमति नहीं मिली — लॉगिन फिर से करके कोशिश करें।" else "Permission denied — please sign in again and retry."
@@ -401,8 +406,11 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
                 firestoreCode == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
                 if (hi) "इंटरनेट/सर्वर से संपर्क नहीं हो सका — फिर कोशिश करें।" else "Could not reach the server — please retry."
             // Our own validation messages are already in Hindi.
-            e is IllegalArgumentException || e is IllegalStateException ->
-                e.message?.takeIf { it.isNotBlank() } ?: if (hi) fallbackHi else fallbackEn
+            root is IllegalArgumentException || root is IllegalStateException ->
+                root.message?.takeIf { it.isNotBlank() } ?: if (hi) fallbackHi else fallbackEn
+            // Aam sandesh ke saath code bhi, taaki wajah pakdi ja sake.
+            firestoreCode != null ->
+                (if (hi) fallbackHi else fallbackEn) + " ($firestoreCode)"
             else -> if (hi) fallbackHi else fallbackEn
         }
     }

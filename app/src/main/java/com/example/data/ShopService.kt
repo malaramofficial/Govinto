@@ -3,6 +3,7 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -229,29 +230,17 @@ class ShopService {
         val createdAt = System.currentTimeMillis()
         val shopRef = shopsCollection.document(shop.shopId)
 
-        val placed = firestore.runTransaction { tx ->
-            // Wahi checkout dobara aaya hai kya? Is ID ka order pehle se
-            // hai to wahi wapas karo — naya order, naya OTP aur stock
-            // katauti kuch nahi hoga. Dusre customer ka order is ID par
-            // mile to ruk jao (ID takraav / galat istemal).
-            val existingSnap = tx.get(doc)
-            if (existingSnap.exists()) {
-                require(existingSnap.getString("customerUid") == user.uid) {
-                    "ऑर्डर नहीं हो सका — फिर कोशिश करें।"
-                }
-                val existing = documentToOrder(existingSnap)
-                return@runTransaction PlacedOrder(
-                    items = existing.items,
-                    subtotal = existing.subtotalPaise,
-                    deliveryFee = existing.deliveryFeePaise,
-                    smallOrderFee = existing.smallOrderFeePaise,
-                    pickupOtp = existing.pickupOtp,
-                    deliveryOtp = existing.deliveryOtp,
-                    shopName = existing.shopName,
-                    createdAt = existing.createdAt,
-                    alreadyExisted = true
-                )
-            }
+        // NOTE (2027-01-01 order-fail fix): yahan tx.get(doc) se pehle
+        // maujood order check NAHI kar sakte. Naya order document abhi
+        // bana hi nahi hota, aur firestore.rules ka orders read niyam
+        // resource.data.customerUid maangta hai — na-maujood document
+        // par resource null hota hai, read DENY ho jata hai, aur poori
+        // transaction fail ho jati thi (har naya order ruk gaya tha).
+        // Isliye neeche tx.create() hai: ID pehle se maujood ho to
+        // ALREADY_EXISTS aayega, transaction abort hogi (stock bhi
+        // nahi katega), aur catch me wahi purana order wapas milega.
+        val placed = try {
+            firestore.runTransaction { tx ->
             val shopSnap = tx.get(shopRef)
             require(shopSnap.exists()) { "दुकान नहीं मिली।" }
             val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
@@ -404,9 +393,36 @@ class ShopService {
             }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             if (clientOrderId.isNotBlank()) data["clientOrderId"] = clientOrderId
-            tx.set(doc, data)
+            // Fixed client ID par create-only: wahi checkout dobara
+            // aaye to dusra order bane hi nahi (ALREADY_EXISTS).
+            if (clientOrderId.isNotBlank()) tx.create(doc, data) else tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn, createdAt)
-        }.await()
+            }.await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.ALREADY_EXISTS ||
+                clientOrderId.isBlank()
+            ) throw e
+            // Wahi checkout dobara aaya — pehle wala order hi wapas
+            // karo. Ab document maujood hai, isliye apna order padhna
+            // rules me allowed hai. Dusre ka ho to read deny hoga.
+            val existingSnap = doc.get().await()
+            require(existingSnap.exists() &&
+                existingSnap.getString("customerUid") == user.uid) {
+                "ऑर्डर नहीं हो सका — फिर कोशिश करें।"
+            }
+            val existing = documentToOrder(existingSnap)
+            PlacedOrder(
+                items = existing.items,
+                subtotal = existing.subtotalPaise,
+                deliveryFee = existing.deliveryFeePaise,
+                smallOrderFee = existing.smallOrderFeePaise,
+                pickupOtp = existing.pickupOtp,
+                deliveryOtp = existing.deliveryOtp,
+                shopName = existing.shopName,
+                createdAt = existing.createdAt,
+                alreadyExisted = true
+            )
+        }
 
         return CustomerOrder(
             orderId = doc.id,
