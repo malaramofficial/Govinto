@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Soap
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
@@ -1809,7 +1810,8 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
 
 // ---- My orders ----
 
-private enum class OrderFilter { ALL, ACTIVE, COMPLETED }
+// Order section me sirf chal rahe order; purane sirf History button dabane par.
+private enum class OrderFilter { ACTIVE, HISTORY }
 
 private fun orderStatusLabel(status: OrderStatus, hi: Boolean) = when (status) {
     OrderStatus.PLACED -> if (hi) "ऑर्डर मिला" else "Placed"
@@ -1842,27 +1844,6 @@ private fun formatOrderTime(createdAt: Long): String =
     SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN")).apply {
         timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
     }.format(Date(createdAt))
-
-@Composable
-private fun OrderFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50.dp))
-            .clickable { onClick() },
-        shape = RoundedCornerShape(50.dp),
-        color = if (selected) TrustBlue700 else TrueWhite,
-        border = BorderStroke(1.dp, if (selected) TrustBlue700 else ProfileBorder),
-        shadowElevation = if (selected) 3.dp else 0.dp
-    ) {
-        Text(
-            label,
-            color = if (selected) Color.White else Slate900,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
-    }
-}
 
 @Composable
 private fun OrderMessageBanner(text: String, isError: Boolean) {
@@ -1903,7 +1884,7 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
     val syncError by vm.syncError.collectAsState()
     val orderError by vm.orderError.collectAsState()
     val orderSuccess by vm.orderSuccess.collectAsState()
-    var filter by remember { mutableStateOf(OrderFilter.ALL) }
+    var filter by remember { mutableStateOf(OrderFilter.ACTIVE) }
     var pendingReorder by remember { mutableStateOf<CustomerOrder?>(null) }
 
     // Naya order hamesha sabse upar — DAO sorting ke upar UI me bhi
@@ -1924,9 +1905,8 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
     val activeOrders = sortedOrders.filter { !it.statusEnum.isTerminal }
     val completedOrders = sortedOrders.filter { it.statusEnum.isTerminal }
     val visibleOrders = when (filter) {
-        OrderFilter.ALL -> sortedOrders
         OrderFilter.ACTIVE -> activeOrders
-        OrderFilter.COMPLETED -> completedOrders
+        OrderFilter.HISTORY -> completedOrders
     }
     val productImages = remember(allProducts) {
         allProducts
@@ -1973,8 +1953,8 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
                 )
                 if (isLoggedIn && orders.isNotEmpty()) {
                     Text(
-                        if (hi) "${activeOrders.size} चल रहे • ${completedOrders.size} पूरे हुए"
-                        else "${activeOrders.size} active • ${completedOrders.size} completed",
+                        if (hi) "${activeOrders.size} चल रहे ऑर्डर"
+                        else "${activeOrders.size} active orders",
                         color = ProfileMuted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -2099,29 +2079,51 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
                 }
             }
         } else {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item {
-                    OrderFilterChip(
-                        label = if (hi) "सभी (${orders.size})" else "All (${orders.size})",
-                        selected = filter == OrderFilter.ALL,
-                        onClick = { filter = OrderFilter.ALL }
-                    )
+            // Purane order khule nahi dikhte — History button dabane par hi.
+            if (filter == OrderFilter.ACTIVE) {
+                if (completedOrders.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { filter = OrderFilter.HISTORY },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, TrustBlue700),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.History, null, Modifier.size(20.dp), tint = TrustBlue700)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (hi) "हिस्ट्री — पिछले ऑर्डर देखें (${completedOrders.size})"
+                            else "History — see past orders (${completedOrders.size})",
+                            color = TrustBlue700,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
-                item {
-                    OrderFilterChip(
-                        label = if (hi) "चल रहे (${activeOrders.size})" else "Active (${activeOrders.size})",
-                        selected = filter == OrderFilter.ACTIVE,
-                        onClick = { filter = OrderFilter.ACTIVE }
-                    )
-                }
-                item {
-                    OrderFilterChip(
-                        label = if (hi) "पूरे हुए (${completedOrders.size})" else "Completed (${completedOrders.size})",
-                        selected = filter == OrderFilter.COMPLETED,
-                        onClick = { filter = OrderFilter.COMPLETED }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    OutlinedButton(
+                        onClick = { filter = OrderFilter.ACTIVE },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, TrustBlue700),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowBack, null, Modifier.size(20.dp), tint = TrustBlue700)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (hi) "चल रहे ऑर्डर देखें" else "See active orders",
+                            color = TrustBlue700,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (hi) "पिछले ऑर्डर (${completedOrders.size})" else "Past orders (${completedOrders.size})",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Slate900
                     )
                 }
             }
@@ -2147,8 +2149,7 @@ private fun ReadyOrders(vm: ReadyMarketplaceViewModel, hi: Boolean, isLoggedIn: 
                             Text(
                                 when (filter) {
                                     OrderFilter.ACTIVE -> if (hi) "अभी कोई चल रहा ऑर्डर नहीं" else "No active orders"
-                                    OrderFilter.COMPLETED -> if (hi) "अभी कोई पूरा हुआ ऑर्डर नहीं" else "No completed orders"
-                                    OrderFilter.ALL -> if (hi) "अभी कोई ऑर्डर नहीं" else "No orders yet"
+                                    OrderFilter.HISTORY -> if (hi) "अभी कोई पिछला ऑर्डर नहीं" else "No past orders"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 color = Slate900
