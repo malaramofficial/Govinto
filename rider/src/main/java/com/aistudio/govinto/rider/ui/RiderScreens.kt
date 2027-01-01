@@ -773,7 +773,16 @@ private fun openDirections(context: Context, lat: Double?, lng: Double?, query: 
  * disabled with a hint in that case, so this is only a safety net.
  */
 private fun openCustomerDirections(context: Context, order: RiderOrder) {
-    val point = RiderOrderLogic.customerLatLng(order) ?: return
+    val point = RiderOrderLogic.customerLatLng(order)
+    if (point == null) {
+        // Exact GPS nahi hai (customer ne location nahi di / purana
+        // order) — address se Google Maps search kholo, button band
+        // mat karo.
+        val query = listOf(order.deliveryAddress, order.customerName)
+            .filter { it.isNotBlank() }.joinToString(", ")
+        openDirections(context, null, null, query)
+        return
+    }
     val mapsUrl = RiderOrderLogic.directionsUrl(point.first, point.second) ?: return
     val opened = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl)))
@@ -1456,10 +1465,11 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                             openCustomerDirections(context, order)
                         }
                     },
-                    // Customer GPS na ho (purana/demo order) to button
-                    // band — galat jagah ka map nahi khulega.
+                    // GPS ho to exact location, na ho to address se
+                    // Maps search — button hamesha chalu.
                     enabled = packed ||
-                        RiderOrderLogic.customerDirectionsUrl(order) != null,
+                        RiderOrderLogic.customerDirectionsUrl(order) != null ||
+                        order.deliveryAddress.isNotBlank(),
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp),
@@ -1469,13 +1479,13 @@ private fun ActiveOrderCard(order: RiderOrder, viewModel: RiderViewModel, onOpen
                 ) {
                     Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (packed) "Dukaan ka rasta" else "Customer ka rasta", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    Text(if (packed) "Dukaan ka rasta" else "रास्ता दिखाओ", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!packed && RiderOrderLogic.customerDirectionsUrl(order) == null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Customer ki location is order me nahi hai — address dekhkar jayein ya customer ko call karein.",
+                    "Customer ki exact location is order me nahi hai — button address se map kholega, ya customer ko call karein.",
                     fontSize = 12.5.sp,
                     color = MutedText
                 )
@@ -1990,9 +2000,10 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             }
                             OutlinedButton(
                                 onClick = { openCustomerDirections(context, order) },
-                                // GPS na ho (purana/demo order) to button
-                                // band — neeche saaf sandesh dikhta hai.
-                                enabled = RiderOrderLogic.customerDirectionsUrl(order) != null,
+                                // GPS ho to exact, na ho to address se
+                                // Maps search — button hamesha chalu.
+                                enabled = RiderOrderLogic.customerDirectionsUrl(order) != null ||
+                                    order.deliveryAddress.isNotBlank(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
@@ -2001,13 +2012,13 @@ private fun OrderDetailScreen(order: RiderOrder, viewModel: RiderViewModel, onCl
                             ) {
                                 Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Customer ka rasta", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text("Customer location — रास्ता दिखाओ", fontSize = 12.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         if (RiderOrderLogic.customerDirectionsUrl(order) == null) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Customer ki location is order me nahi hai — address dekhkar jayein ya customer ko call karein.",
+                                "Customer ki exact location is order me nahi hai — button address se map kholega, ya customer ko call karein.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MutedText
                             )

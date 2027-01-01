@@ -4,6 +4,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Bada order screen (full-screen intent). Android 14+ par ye
+         anumati Settings se deni pad sakti hai; na mile to banner. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
         android:allowBackup="true"
@@ -33,7 +37,7 @@
              pushes land on the pre-created channel. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="govinto_rider_new_order" />
+            android:value="govinto_rider_new_order_voice_v1" />
         <service
             android:name=".data.RiderMessagingService"
             android:exported="false">
@@ -41,6 +45,10 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- Har minute order tune repeat, jab tak accept na ho. -->
+        <receiver
+            android:name=".data.OrderAlertReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
