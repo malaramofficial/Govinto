@@ -420,7 +420,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
      * tells the form whether to leave edit mode: a failed save keeps
      * the form open with the typed edits intact.
      */
-    fun saveShop(shop: Shop, onResult: (Boolean) -> Unit = {}) {
+    fun saveShop(shop: Shop, imageUri: String = "", onResult: (Boolean) -> Unit = {}) {
         if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
@@ -438,7 +438,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
                     val derivedArea = if (lat != null && lng != null) {
                         ShopLocationHelper.areaNameFromGps(getApplication(), lat, lng)
                     } else ""
-                    repository.saveShop(shop.copy(area = derivedArea, address = ""))
+                    repository.saveShop(shop.copy(area = derivedArea, address = ""), imageUri)
                 } ?: throw IllegalStateException(
                     if (_lang.value == "hi")
                         "Dukaan save nahi ho payi — internet check karke phir Save dabayein"

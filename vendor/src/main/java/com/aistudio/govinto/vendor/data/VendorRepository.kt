@@ -50,8 +50,8 @@ class VendorRepository(
         return shop
     }
 
-    suspend fun saveShop(shop: Shop): Shop {
-        val saved = firebase.saveShop(shop)
+    suspend fun saveShop(shop: Shop, imageUri: String = ""): Shop {
+        val saved = firebase.saveShop(shop, imageUri)
         runCatching { dao.insertShop(saved) }
             .onFailure { Log.w(TAG, "Shop cache write failed", it) }
         return saved

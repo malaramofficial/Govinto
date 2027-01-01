@@ -550,6 +550,10 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
     var shopLat by remember(shop?.cloudId, editing) { mutableStateOf(shop?.shopLat) }
     var shopLng by remember(shop?.cloudId, editing) { mutableStateOf(shop?.shopLng) }
     var locationStatus by remember { mutableStateOf("") }
+    var pickedShopPhotoUri by remember(shop?.cloudId, editing) { mutableStateOf<Uri?>(null) }
+    val pickShopPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        pickedShopPhotoUri = uri
+    }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             locationStatus = s("locationPermissionNeeded")
@@ -580,6 +584,16 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                 onEdit = { editing = true }
             )
         } else {
+            // Dukaan ki photo — customer app ke card par yahi dikhegi.
+            val shopPhotoPreview = pickedShopPhotoUri?.toString() ?: shop?.photoUrl.orEmpty()
+            if (shopPhotoPreview.isNotBlank()) {
+                AsyncImage(model = shopPhotoPreview, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(16.dp)))
+            }
+            OutlinedButton(onClick = { pickShopPhoto.launch("image/*") }, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (lang == "hi") "दुकान की फोटो चुनें" else "Choose shop photo")
+            }
             OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("shopNameEn")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
             OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("shopNameHi")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
             OutlinedTextField(
@@ -703,8 +717,10 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
                             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                             shopLat = shopLat,
                             shopLng = shopLng,
-                            deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0
-                        )
+                            deliveryRadiusKm = existing?.deliveryRadiusKm ?: 8.0,
+                            photoUrl = existing?.photoUrl.orEmpty()
+                        ),
+                        pickedShopPhotoUri?.toString().orEmpty()
                     ) { success -> if (success) editing = false }
                 },
                 enabled = !busy &&
@@ -743,6 +759,9 @@ private fun ShopProfileView(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (shop.photoUrl.isNotBlank()) {
+                AsyncImage(model = shop.photoUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(16.dp)))
+            }
             Text(shop.nameEn.ifBlank { shop.nameHi }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DarkNavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (shop.nameHi.isNotBlank() && shop.nameEn.isNotBlank()) {
                 Text(shop.nameHi, style = MaterialTheme.typography.bodyMedium)
@@ -1327,11 +1346,12 @@ private fun ProductsScreen(viewModel: VendorViewModel, lang: String) {
                                     else product.nameEn.takeIf { it.isNotBlank() } ?: product.nameHi
                                 Text(name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${PriceFormat.formatPaise(product.pricePaise)} / ${product.unit}",
+                                    if (product.isPerKg) "${PriceFormat.formatPaise(product.pricePaise)} / kg"
+                                    else "${PriceFormat.formatPaise(product.pricePaise)} / ${product.unit}",
                                     color = BrandBlue, fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    "${s("stock")}: ${product.stockQty}" +
+                                    "${s("stock")}: ${if (product.isPerKg) (product.stockQty / 4.0).toString().removeSuffix(".0") + " kg" else product.stockQty.toString()}" +
                                         if (!product.isAvailable) " \u2022 ${s("unavailable")}" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (product.stockQty <= 0 || !product.isAvailable)
@@ -1397,8 +1417,16 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
         )
     }
     var unit by remember(product?.cloudId) { mutableStateOf(product?.unit.orEmpty()) }
+    var perKg by remember(product?.cloudId) { mutableStateOf(product?.isPerKg ?: false) }
     var stockText by remember(product?.cloudId) {
-        mutableStateOf(product?.stockQty?.toString().orEmpty())
+        mutableStateOf(
+            product?.let {
+                if (it.isPerKg) {
+                    val kg = it.stockQty / 4.0
+                    if (kg % 1.0 == 0.0) kg.toInt().toString() else kg.toString()
+                } else it.stockQty.toString()
+            }.orEmpty()
+        )
     }
     var isAvailable by remember(product?.cloudId) { mutableStateOf(product?.isAvailable ?: true) }
     var pickedImageUri by remember(product?.cloudId) { mutableStateOf<Uri?>(null) }
@@ -1416,7 +1444,10 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
     }
 
     val pricePaise = PriceFormat.parseRupeesToPaise(priceText)
-    val stockQty = stockText.toIntOrNull()
+    // Kilo-bhaav par stock kilo me likha jata hai, andar 250g ki
+    // ikai (1kg=4) bankar jata hai.
+    val stockQty = if (perKg) stockText.toDoubleOrNull()?.let { kotlin.math.round(it * 4).toInt() }
+        else stockText.toIntOrNull()
     // Blank stock is an error, never silently 0-while-available.
     val valid = (nameEn.isNotBlank() || nameHi.isNotBlank()) &&
         pricePaise != null && stockQty != null && stockQty >= 0
@@ -1427,20 +1458,31 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
     ) {
         OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(s("productNameEn")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
         OutlinedTextField(value = nameHi, onValueChange = { nameHi = it }, label = { Text(s("productNameHi")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!perKg) {
+                Button(onClick = { perKg = false }, modifier = Modifier.weight(1f)) { Text(if (lang == "hi") "पैकेट" else "Packet") }
+                OutlinedButton(onClick = { perKg = true }, modifier = Modifier.weight(1f)) { Text(if (lang == "hi") "किलो-भाव" else "Per kg") }
+            } else {
+                OutlinedButton(onClick = { perKg = false }, modifier = Modifier.weight(1f)) { Text(if (lang == "hi") "पैकेट" else "Packet") }
+                Button(onClick = { perKg = true }, modifier = Modifier.weight(1f)) { Text(if (lang == "hi") "किलो-भाव" else "Per kg") }
+            }
+        }
         OutlinedTextField(
             value = priceText,
             onValueChange = { priceText = it },
-            label = { Text(s("priceRupees")) },
+            label = { Text(if (perKg) s("priceRupees") + " / kg" else s("priceRupees")) },
             isError = priceText.isNotBlank() && pricePaise == null,
             supportingText = { if (priceText.isNotBlank() && pricePaise == null) Text(s("invalidPrice")) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
         )
-        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+        if (!perKg) {
+            OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(s("unit")) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+        }
         OutlinedTextField(
             value = stockText,
-            onValueChange = { stockText = it.filter { ch -> ch.isDigit() }.take(9) },
-            label = { Text(s("stock")) },
+            onValueChange = { stockText = it.filter { ch -> ch.isDigit() || (perKg && ch == '.') }.take(9) },
+            label = { Text(if (perKg) s("stock") + " (kg)" else s("stock")) },
             isError = stockText.isBlank(),
             supportingText = { if (stockText.isBlank()) Text(s("stockRequired")) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1492,8 +1534,9 @@ private fun ProductEditScreen(viewModel: VendorViewModel, lang: String) {
                         nameEn = nameEn.trim(),
                         nameHi = nameHi.trim(),
                         pricePaise = pricePaise ?: 0L,
-                        unit = unit.trim(),
+                        unit = if (perKg) "1kg" else unit.trim(),
                         stockQty = stockQty ?: 0,
+                        priceType = if (perKg) "per_kg" else "packet",
                         imageUrl = product?.imageUrl.orEmpty(),
                         isAvailable = isAvailable,
                         createdAt = product?.createdAt ?: System.currentTimeMillis()

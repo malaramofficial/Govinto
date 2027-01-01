@@ -78,7 +78,7 @@ class FirebaseVendorService {
 
     // ---- Shop (document id == owner uid; one shop per shopkeeper) ----
 
-    suspend fun saveShop(shop: Shop): Shop {
+    suspend fun saveShop(shop: Shop, imageUri: String = ""): Shop {
         val uid = requireUid()
         // Service-layer validation (the UI checks too, but never trust it).
         require(shop.nameEn.isNotBlank() || shop.nameHi.isNotBlank()) {
@@ -117,6 +117,13 @@ class FirebaseVendorService {
             }
         }
         putOptional("nameHi", shop.nameHi)
+        // Dukaan photo: nayi chuni ho to Cloudinary (product wala
+        // rasta), warna purani photo bani rahe — blank se na mite.
+        var photoUrl = shop.photoUrl
+        if (imageUri.isNotBlank()) {
+            photoUrl = cloudinary.uploadImage(Uri.parse(imageUri), "shop-$uid")
+        }
+        if (photoUrl.isNotBlank()) data["photoUrl"] = photoUrl
         // Area GPS se aata hai, address haath se likha nahi jata
         // (Rohit, 2026-12-17) — dono hamesha likho taaki purana
         // haath-likha pata saaf ho jaye, blank bhi.
@@ -137,6 +144,7 @@ class FirebaseVendorService {
             nameEn = nameEn,
             phone = phone,
             category = category,
+            photoUrl = photoUrl,
             updatedAt = now
         )
     }
@@ -247,7 +255,8 @@ class FirebaseVendorService {
             // Service-area gate: registered GPS point + radius.
             shopLat = doc.safeDouble("shopLat"),
             shopLng = doc.safeDouble("shopLng"),
-            deliveryRadiusKm = doc.safeDouble("deliveryRadiusKm") ?: 8.0
+            deliveryRadiusKm = doc.safeDouble("deliveryRadiusKm") ?: 8.0,
+            photoUrl = doc.safeString("photoUrl")
         )
     }
 
@@ -291,6 +300,7 @@ class FirebaseVendorService {
                 "pricePaise" to product.pricePaise,
                 "unit" to product.unit.trim(),
                 "stockQty" to product.stockQty,
+                "priceType" to product.priceType,
                 "imageUrl" to imageUrl,
                 "isAvailable" to product.isAvailable,
                 "createdAt" to now,
@@ -316,6 +326,7 @@ class FirebaseVendorService {
                 "nameHi" to product.nameHi.trim(),
                 "pricePaise" to product.pricePaise,
                 "unit" to product.unit.trim(),
+                "priceType" to product.priceType,
                 "imageUrl" to imageUrl,
                 "isAvailable" to product.isAvailable,
                 "updatedAt" to now
@@ -384,6 +395,7 @@ class FirebaseVendorService {
             unit = doc.safeString("unit"),
             stockQty = (doc.safeLong("stockQty") ?: doc.safeLong("stock") ?: 0L).toInt(),
             imageUrl = doc.safeString("imageUrl"),
+            priceType = doc.safeString("priceType").takeIf { it == "per_kg" } ?: "packet",
             isAvailable = doc.safeBoolean("isAvailable") ?: true,
             createdAt = doc.safeEpochMillis("createdAt") ?: System.currentTimeMillis(),
             updatedAt = doc.safeEpochMillis("updatedAt") ?: System.currentTimeMillis()
@@ -607,7 +619,8 @@ class FirebaseVendorService {
                         is String -> q.toIntOrNull() ?: 1
                         else -> 1
                     },
-                    unit = map["unit"] as? String ?: ""
+                    unit = map["unit"] as? String ?: "",
+                    weightGrams = (map["weightGrams"] as? Number)?.toInt() ?: 0
                 )
             }
         }.orEmpty()

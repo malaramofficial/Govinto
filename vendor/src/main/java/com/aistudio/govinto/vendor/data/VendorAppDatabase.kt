@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [UserSession::class, Shop::class, ShopProduct::class, VendorOrder::class, RestockMarker::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class VendorAppDatabase : RoomDatabase() {
@@ -50,6 +50,14 @@ abstract class VendorAppDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 -> v4: dukaan photo + kilo-bhaav (naye column, default ke saath). */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE shops ADD COLUMN photoUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE shop_products ADD COLUMN priceType TEXT NOT NULL DEFAULT 'packet'")
+            }
+        }
+
         fun getDatabase(context: Context): VendorAppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -57,7 +65,7 @@ abstract class VendorAppDatabase : RoomDatabase() {
                     VendorAppDatabase::class.java,
                     "govinto_vendor_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                 INSTANCE = instance
                 instance

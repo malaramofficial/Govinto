@@ -45,7 +45,7 @@ object OrderLogic {
         for (item in items) {
             val productId = item.productId.trim()
             if (productId.isEmpty() || item.quantity <= 0) continue
-            result[productId] = (result[productId] ?: 0) + item.quantity
+            result[productId] = (result[productId] ?: 0) + item.quantity * (if (item.weightGrams > 0) item.weightGrams / 250 else 1)
         }
         return result
     }

@@ -43,7 +43,9 @@ data class Shop(
     val shopLat: Double? = null,
     val shopLng: Double? = null,
     /** Delivery radius in km from [shopLat]/[shopLng]. Default 8 km. */
-    val deliveryRadiusKm: Double = 8.0
+    val deliveryRadiusKm: Double = 8.0,
+    /** Dukaan ki photo (Firestore `photoUrl`) — customer card par dikhti hai. */
+    val photoUrl: String = ""
 )
 
 /** A product sold by a shop. Firestore: shops/{shopId}/products/{productId}. */
@@ -63,8 +65,15 @@ data class ShopProduct(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /** Firestore document id. */
-    val cloudId: String = ""
-)
+    val cloudId: String = "",
+    /**
+     * "packet" (default) ya "per_kg" kilo-bhaav. per_kg par
+     * pricePaise = 1 kilo ka daam, stockQty = 250g ki ikai (1kg=4).
+     */
+    val priceType: String = "packet"
+) {
+    val isPerKg: Boolean get() = priceType == "per_kg"
+}
 
 data class OrderItem(
     /** Firestore product id (shops/{shopId}/products/{productId}) — needed
@@ -74,7 +83,9 @@ data class OrderItem(
     val nameHi: String = "",
     val pricePaise: Long = 0,
     val quantity: Int = 1,
-    val unit: String = ""
+    val unit: String = "",
+    /** Kilo-bhaav order ka chuna wazan (gram); 0 = packet. */
+    val weightGrams: Int = 0
 ) {
     val totalPaise: Long get() = pricePaise * quantity
 }
@@ -101,7 +112,8 @@ object OrderItemsJson {
             sb.append("\"nameHi\":").append(jsonString(item.nameHi)).append(',')
             sb.append("\"pricePaise\":").append(item.pricePaise).append(',')
             sb.append("\"quantity\":").append(item.quantity).append(',')
-            sb.append("\"unit\":").append(jsonString(item.unit))
+            sb.append("\"unit\":").append(jsonString(item.unit)).append(',')
+            sb.append("\"weightGrams\":").append(item.weightGrams)
             sb.append('}')
         }
         sb.append(']')
@@ -121,7 +133,8 @@ object OrderItemsJson {
                     nameHi = o["nameHi"] as? String ?: "",
                     pricePaise = (o["pricePaise"] as? Number)?.toLong() ?: 0L,
                     quantity = (o["quantity"] as? Number)?.toInt() ?: 1,
-                    unit = o["unit"] as? String ?: ""
+                    unit = o["unit"] as? String ?: "",
+                    weightGrams = (o["weightGrams"] as? Number)?.toInt() ?: 0
                 )
             }
         }.getOrDefault(emptyList())
