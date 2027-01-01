@@ -282,28 +282,41 @@ service cloud.firestore {
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.get("approved", false) == false
-        && request.resource.data.get("activeOrderId", "") == "";
+        && request.resource.data.get("activeOrderId", "") == ""
+        && request.resource.data.get("activeOrderIds", []) == [];
       // Profile update: activeOrderId marker haath se nahi badlega.
       allow update: if isSignedIn()
         && riderId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.get("approved", false) == resource.data.get("approved", false)
-        && request.resource.data.get("activeOrderId", "") == resource.data.get("activeOrderId", "");
+        && request.resource.data.get("activeOrderId", "") == resource.data.get("activeOrderId", "")
+        && request.resource.data.get("activeOrderIds", []) == resource.data.get("activeOrderIds", []);
       // Marker lagana: sirf accept transaction me, jab wahi order is
       // rider ko mil raha ho. Marker saaf: sirf deliver/release par.
       allow update: if isSignedIn()
         && riderId == request.auth.uid
-        && changedOnly(["activeOrderId", "updatedAt"])
+        && changedOnly(["activeOrderId", "activeOrderIds", "updatedAt"])
+        && request.resource.data.get("activeOrderIds", []) is list
+        && request.resource.data.get("activeOrderIds", []).size() <= 20
         && (
-          (resource.data.get("activeOrderId", "") == ""
-            && request.resource.data.activeOrderId is string
+          (request.resource.data.activeOrderId is string
             && request.resource.data.activeOrderId != ""
             && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.riderId == request.auth.uid
             && getAfter(/databases/$(database)/documents/orders/$(request.resource.data.activeOrderId)).data.status == "PACKED")
+          || (request.resource.data.activeOrderId is string
+            && resource.data.get("activeOrderId", "") != ""
+            && request.resource.data.activeOrderId != resource.data.get("activeOrderId", "")
+            && (getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.status == "DELIVERED"
+              || getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.riderId == ""))
           || (request.resource.data.activeOrderId == ""
             && resource.data.get("activeOrderId", "") != ""
             && (getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.status == "DELIVERED"
               || getAfter(/databases/$(database)/documents/orders/$(resource.data.activeOrderId)).data.riderId == ""))
+          // Batch: purana order deliver/release, sabse naya marker
+          // waisa hi, sirf list chhoti hoti hai.
+          || (request.resource.data.activeOrderId == resource.data.get("activeOrderId", "")
+            && request.resource.data.get("activeOrderIds", []).size()
+               < resource.data.get("activeOrderIds", []).size())
         );
       // Admin approve/reject: ONLY approved (+updatedAt) may change,
       // so uid and the rest of the profile stay immutable.
@@ -376,7 +389,6 @@ service cloud.firestore {
         || (isApprovedRider()
           && resource.data.status == "PACKED"
           && hasNoRider(resource.data)
-          && riderActiveOrderId() == ""
           && getAfter(/databases/$(database)/documents/riders/$(request.auth.uid)).data.get("activeOrderId", "") == orderId
           && request.resource.data.riderId == request.auth.uid
           && changedOnly(["riderId", "riderName", "riderAcceptedAt", "updatedAt"]))

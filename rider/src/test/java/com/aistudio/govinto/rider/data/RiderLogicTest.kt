@@ -151,16 +151,25 @@ class RiderLogicTest {
         assertEquals(2500L + 2500L, RiderOrderLogic.earningsEstimatePaise(orders))
     }
 
-    // ---- Ek samay par ek order (Rohit 2026-12-17) ----
+    // ---- Batch delivery: kai order ek saath (Mala 2027-01-01) ----
 
     @Test
-    fun oneActiveOrderAtATime() {
+    fun manyActiveOrdersAtATime() {
         fun order(status: String) = RiderOrder(status = status)
         assertTrue(RiderOrderLogic.canAcceptMore(emptyList()))
-        // Ek bhi chal raha order ho to dusra accept nahi.
-        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("PACKED"))))
-        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("OUT_FOR_DELIVERY"))))
-        assertFalse(RiderOrderLogic.canAcceptMore(listOf(order("ACCEPTED"))))
+        // Chal raha order ho tab bhi dusra/teesa accept ho sakta hai.
+        assertTrue(RiderOrderLogic.canAcceptMore(listOf(order("PACKED"))))
+        assertTrue(
+            RiderOrderLogic.canAcceptMore(
+                listOf(order("PACKED"), order("OUT_FOR_DELIVERY"), order("ACCEPTED"))
+            )
+        )
+        // Upar ki seema (20) par rok lagti hai.
+        assertFalse(
+            RiderOrderLogic.canAcceptMore(
+                List(RiderOrderLogic.MAX_ACTIVE_ORDERS) { order("PACKED") }
+            )
+        )
         // Delivered/cancelled history rok nahi lagati.
         assertTrue(
             RiderOrderLogic.canAcceptMore(

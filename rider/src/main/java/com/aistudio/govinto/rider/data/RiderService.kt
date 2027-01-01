@@ -87,12 +87,13 @@ class RiderService {
 
     // ---- Rider profile (collection "riders", id == uid) ----
 
-    /** Busy = ek order accept hai, delivered nahi (activeOrderId marker).
-     *  Busy rider ko naye order ka notification/pool nahi dikhta. */
+    /** Batch plan: chal raha order ho tab bhi naye order ka
+     *  notification dikhega — isliye ye hamesha false hai. Marker
+     *  (activeOrderId/activeOrderIds) sirf jaankari ke liye hai. */
     suspend fun isBusy(): Boolean {
         val uid = auth.currentUser?.uid ?: return false
-        val doc = ridersCollection.document(uid).get().await()
-        return ((doc.get("activeOrderId") as? String) ?: "").isNotBlank()
+        ridersCollection.document(uid).get().await()
+        return false
     }
 
     suspend fun getMyProfile(): RiderProfile? {
@@ -297,10 +298,9 @@ class RiderService {
      * refuses the accept if another rider took the order a moment earlier or
      * the order is no longer PACKED. Status stays PACKED — pickupOrder
      * moves it to OUT_FOR_DELIVERY after verifying the pickup OTP.
-     * Ek samay par sirf ek order (Rohit 2026-12-17): accept ke saath
-     * riders/{uid}.activeOrderId marker lagta hai; marker bhara ho to
-     * dusra accept yahin rukta hai aur rules bhi rokta hai. Marker
-     * deliver/release par saaf hota hai.
+     * Batch delivery (Mala 2027-01-01): ek rider kai order accept kar
+     * sakta hai. riders/{uid}.activeOrderIds me saare chal rahe order,
+     * activeOrderId me sabse naya (purane app/sender ke liye).
      */
     suspend fun acceptOrder(orderId: String, riderName: String): RiderOrder {
         val uid = requireUid()
@@ -308,9 +308,11 @@ class RiderService {
         return firestore.runTransaction { transaction ->
             val riderRef = ridersCollection.document(uid)
             val riderDoc = transaction.get(riderRef)
-            val activeOrderId = riderDoc.get("activeOrderId") as? String ?: ""
-            require(activeOrderId.isBlank() || activeOrderId == orderId) {
-                "Pehle ye order pura karo — chal raha order deliver kiye bina dusra order accept nahi hoga."
+            val activeIds = (riderDoc.get("activeOrderIds") as? List<*>)
+                ?.filterIsInstance<String>() ?: emptyList()
+            require(activeIds.size < RiderOrderLogic.MAX_ACTIVE_ORDERS ||
+                orderId in activeIds) {
+                "Bahut zyada order chal rahe hain — pehle kuch deliver karo."
             }
             val ref = ordersCollection.document(orderId)
             val doc = transaction.get(ref)
@@ -327,7 +329,14 @@ class RiderService {
                     "updatedAt" to now
                 )
             )
-            transaction.update(riderRef, mapOf("activeOrderId" to orderId, "updatedAt" to now))
+            transaction.update(
+                riderRef,
+                mapOf(
+                    "activeOrderId" to orderId,
+                    "activeOrderIds" to (activeIds + orderId).distinct(),
+                    "updatedAt" to now
+                )
+            )
             current.copy(riderId = uid, riderName = riderName.trim(), riderAcceptedAt = now, updatedAt = now)
         }.await()
     }
@@ -340,12 +349,16 @@ class RiderService {
         val uid = requireUid()
         val now = System.currentTimeMillis()
         return firestore.runTransaction { transaction ->
+            val riderRef = ridersCollection.document(uid)
+            val riderDoc = transaction.get(riderRef)
             val ref = ordersCollection.document(orderId)
             val doc = transaction.get(ref)
             require(doc.exists()) { "Order not found" }
             val current = documentToOrder(doc)
             require(current.orderStatus == OrderStatus.PACKED) { "Order ab PACKED nahi hai" }
             require(current.riderId == uid) { "Ye order aapka nahi hai" }
+            val remaining = ((riderDoc.get("activeOrderIds") as? List<*>)
+                ?.filterIsInstance<String>() ?: emptyList()) - orderId
             transaction.update(
                 ref,
                 mapOf(
@@ -356,8 +369,12 @@ class RiderService {
                 )
             )
             transaction.update(
-                ridersCollection.document(uid),
-                mapOf("activeOrderId" to "", "updatedAt" to now)
+                riderRef,
+                mapOf(
+                    "activeOrderId" to (remaining.lastOrNull() ?: ""),
+                    "activeOrderIds" to remaining,
+                    "updatedAt" to now
+                )
             )
             current.copy(riderId = "", riderName = "", riderAcceptedAt = 0L, updatedAt = now)
         }.await()
@@ -408,6 +425,8 @@ class RiderService {
         val uid = requireUid()
         val now = System.currentTimeMillis()
         return firestore.runTransaction { transaction ->
+            val riderRef = ridersCollection.document(uid)
+            val riderDoc = transaction.get(riderRef)
             val ref = ordersCollection.document(orderId)
             val doc = transaction.get(ref)
             require(doc.exists()) { "Order not found" }
@@ -424,9 +443,15 @@ class RiderService {
                 ref,
                 mapOf("status" to OrderStatus.DELIVERED.name, "updatedAt" to now)
             )
+            val remaining = ((riderDoc.get("activeOrderIds") as? List<*>)
+                ?.filterIsInstance<String>() ?: emptyList()) - orderId
             transaction.update(
-                ridersCollection.document(uid),
-                mapOf("activeOrderId" to "", "updatedAt" to now)
+                riderRef,
+                mapOf(
+                    "activeOrderId" to (remaining.lastOrNull() ?: ""),
+                    "activeOrderIds" to remaining,
+                    "updatedAt" to now
+                )
             )
             current.copy(status = OrderStatus.DELIVERED.name, updatedAt = now)
         }.await()

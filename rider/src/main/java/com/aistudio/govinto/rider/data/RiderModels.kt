@@ -54,9 +54,10 @@ object RiderOrderLogic {
     const val PER_EXTRA_KM_PAISE: Long = 800L
     const val BASE_COVERS_KM: Double = 3.0
 
-    /** Ek samay par sirf EK order (Rohit 2026-12-17): accept kiya order
-     *  delivered kiye bina dusra order accept nahi hoga. */
-    const val MAX_ACTIVE_ORDERS: Int = 1
+    /** Batch delivery (Mala 2027-01-01): ek rider kai order accept
+     *  karke shaam ko ek saath deliver kar sakta hai. Upar ki seema
+     *  sirf galti se bahut zyada lene se rokne ke liye hai. */
+    const val MAX_ACTIVE_ORDERS: Int = 20
 
     /** Wrong delivery-OTP tries allowed per order before the UI locks. */
     const val MAX_OTP_ATTEMPTS: Int = 5

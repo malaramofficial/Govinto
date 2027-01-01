@@ -115,6 +115,8 @@ dependencies {
     // activity-compose 1.10.1). The vendor module does not need this
     // because its credentials/play-services deps pull a newer Fragment.
     implementation("androidx.fragment:fragment-ktx:1.8.2")
+    // Free OpenStreetMap map (osmdroid) — Google Maps paid nahi.
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)

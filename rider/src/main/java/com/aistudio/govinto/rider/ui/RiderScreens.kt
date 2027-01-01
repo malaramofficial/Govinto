@@ -1317,8 +1317,35 @@ private fun MyOrdersTab(
     myOrdersError: String?,
     onOpenOrder: (String) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showMap by remember { mutableStateOf(false) }
+    var shopLocations by remember {
+        mutableStateOf<Map<String, Pair<Double, Double>>>(emptyMap())
+    }
     val active = RiderOrderLogic.activeOrders(mine)
         .sortedByDescending { it.riderAcceptedAt.takeIf { accepted -> accepted > 0 } ?: it.createdAt }
+    LaunchedEffect(active.map { it.shopId }) {
+        val found = mutableMapOf<String, Pair<Double, Double>>()
+        active.forEach { order ->
+            viewModel.shopLocation(order)?.let { found[order.shopId] = it }
+        }
+        shopLocations = found
+    }
+    if (showMap) {
+        RiderMapScreen(
+            orders = mine,
+            shopLocations = shopLocations,
+            onClose = { showMap = false },
+            onDirections = { point ->
+                openDirections(
+                    context, point.lat, point.lng,
+                    if (point.isShop) point.order.shopName
+                    else point.order.deliveryAddress
+                )
+            }
+        )
+        return
+    }
     val delivered = mine.filter { it.orderStatus == OrderStatus.DELIVERED }
         .sortedByDescending { it.updatedAt }
     val cancelled = mine.filter { it.orderStatus == OrderStatus.CANCELLED }
@@ -1339,10 +1366,31 @@ private fun MyOrdersTab(
             ) {
                 if (active.isNotEmpty()) {
                     item {
-                        Text(
-                            "Chal rahe order (${active.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                "Chal rahe order (${active.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { showMap = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(
+                                    horizontal = 12.dp, vertical = 6.dp
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Filled.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Map dekhen", fontSize = 12.5.sp)
+                            }
+                        }
                     }
                     items(active, key = { it.cloudId }) { order ->
                         ActiveOrderCard(order, viewModel) { onOpenOrder(order.cloudId) }
