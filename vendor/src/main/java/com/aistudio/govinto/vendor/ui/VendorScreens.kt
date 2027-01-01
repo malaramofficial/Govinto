@@ -313,7 +313,7 @@ private fun EmptyCard(icon: androidx.compose.ui.graphics.vector.ImageVector, tex
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+        colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
@@ -607,7 +607,7 @@ private fun ShopScreen(viewModel: VendorViewModel, lang: String) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+                colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy)
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandBlue)
@@ -756,7 +756,7 @@ private fun ShopProfileView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+                colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -861,7 +861,7 @@ private fun OrdersScreen(viewModel: VendorViewModel, lang: String, newArrived: B
     GoVintoBackground(GoVintoBg.Orders) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
+            colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1046,7 +1046,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = BrandBlueLight)
+            colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Fee split: items subtotal + delivery fee = total, so the item
@@ -1207,7 +1207,7 @@ private fun OrderDetailScreen(viewModel: VendorViewModel, lang: String) {
                 // Packed order cancel NAHI hoga. Handover rider karega:
                 // dukaan-daar OTP batayega, rider apne app me dalega.
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = BrandBlueLight),
+                    colors = CardDefaults.cardColors(containerColor = BrandBlueLight, contentColor = DarkNavy),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
