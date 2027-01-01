@@ -129,7 +129,8 @@ class VendorMessagingService : FirebaseMessagingService() {
          * this service has not run yet.
          */
         fun soundUri(context: Context): Uri = Uri.parse(
-            "android.resource://" + context.packageName + "/" + R.raw.govinto_order_voice
+            "android.resource://" + context.packageName +
+                "/raw/govinto_order_voice"
         )
 
         /** Repeat alert ke liye wahi notification phir dikhao. */

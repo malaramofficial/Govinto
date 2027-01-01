@@ -5,27 +5,6 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
-// Order voice tune: mp3 repo me base64 text ke roop me hai
-// (src/main/sound/govinto_order_voice.mp3.b64) kyunki GitHub push
-// binary file nahi leta. Gradle shuru hote hi decode hokar
-// res/raw/govinto_order_voice.mp3 ban jata hai (generated file,
-// git me mat dalo), taaki R.raw.govinto_order_voice notification
-// sound ban sake.
-run {
-    val encoded = file("src/main/sound/govinto_order_voice.mp3.b64")
-    val decodedFile = file("src/main/res/raw/govinto_order_voice.mp3")
-    if (encoded.exists()) {
-        val bytes = java.util.Base64.getMimeDecoder()
-            .decode(encoded.readText())
-        if (!decodedFile.exists() ||
-            !decodedFile.readBytes().contentEquals(bytes)
-        ) {
-            decodedFile.parentFile.mkdirs()
-            decodedFile.writeBytes(bytes)
-        }
-    }
-}
-
 android {
     namespace = "com.aistudio.govinto.vendor"
     compileSdk = 35
