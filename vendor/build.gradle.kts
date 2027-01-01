@@ -7,25 +7,24 @@ plugins {
 
 // Order voice tune: mp3 repo me base64 text ke roop me hai
 // (src/main/sound/govinto_order_voice.mp3.b64) kyunki GitHub push
-// binary file nahi leta. Build ke samay decode hokar res/raw ban jata
-// hai, taaki R.raw.govinto_order_voice notification sound ban sake.
-val decodeOrderSound by tasks.registering {
-    val input = file("src/main/sound/govinto_order_voice.mp3.b64")
-    val outputDir = layout.buildDirectory.dir("generated/res/orderSound/raw")
-    inputs.file(input)
-    outputs.dir(outputDir)
-    doLast {
-        val out = outputDir.get().asFile
-        out.mkdirs()
-        val decoded = java.util.Base64.getMimeDecoder()
-            .decode(input.readText())
-        java.io.File(out, "govinto_order_voice.mp3").writeBytes(decoded)
+// binary file nahi leta. Gradle shuru hote hi decode hokar
+// res/raw/govinto_order_voice.mp3 ban jata hai (generated file,
+// git me mat dalo), taaki R.raw.govinto_order_voice notification
+// sound ban sake.
+run {
+    val encoded = file("src/main/sound/govinto_order_voice.mp3.b64")
+    val decodedFile = file("src/main/res/raw/govinto_order_voice.mp3")
+    if (encoded.exists()) {
+        val bytes = java.util.Base64.getMimeDecoder()
+            .decode(encoded.readText())
+        if (!decodedFile.exists() ||
+            !decodedFile.readBytes().contentEquals(bytes)
+        ) {
+            decodedFile.parentFile.mkdirs()
+            decodedFile.writeBytes(bytes)
+        }
     }
 }
-tasks.named("preBuild") { dependsOn(decodeOrderSound) }
-tasks.matching {
-    it.name.startsWith("merge") && it.name.endsWith("Resources")
-}.configureEach { dependsOn(decodeOrderSound) }
 
 android {
     namespace = "com.aistudio.govinto.vendor"
@@ -119,11 +118,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
-    sourceSets {
-        getByName("main") {
-            res.srcDir(layout.buildDirectory.dir("generated/res/orderSound").get().asFile)
-        }
-    }
 }
 
 kotlin {
