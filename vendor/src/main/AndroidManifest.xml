@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Bada order screen (full-screen intent). Android 14+ par ye
+         anumati sirf call/alarm type apps ko apne aap milti hai; baaki
+         ko Settings se deni pad sakti hai — na mile to heads-up banner. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- Service-area gate: shop GPS point at registration. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -33,10 +38,10 @@
             </intent-filter>
         </activity>
         <!-- Default FCM channel: background pushes land on the pre-created
-             govinto_vendor_new_order channel (see VendorMessagingService). -->
+             govinto_vendor_new_order_voice_v2 channel (see VendorMessagingService). -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="govinto_vendor_new_order" />
+            android:value="govinto_vendor_new_order_voice_v2" />
         <!-- FCM: shows a notification when a new order arrives while the app is closed. -->
         <service
             android:name=".data.VendorMessagingService"
@@ -45,6 +50,10 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- Har minute order tune repeat, jab tak accept/reject na ho. -->
+        <receiver
+            android:name=".data.OrderAlertReceiver"
+            android:exported="false" />
         <!-- Serves camera photos to the TakePicture contract (product photos). -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -5,6 +5,25 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+// Order voice tune: mp3 repo me base64 text ke roop me hai
+// (src/main/sound/govinto_order_voice.mp3.b64) kyunki GitHub push
+// binary file nahi leta. Build ke samay decode hokar res/raw ban jata
+// hai, taaki R.raw.govinto_order_voice notification sound ban sake.
+val decodeOrderSound by tasks.registering {
+    val input = file("src/main/sound/govinto_order_voice.mp3.b64")
+    val outputDir = layout.buildDirectory.dir("generated/res/orderSound/raw")
+    inputs.file(input)
+    outputs.dir(outputDir)
+    doLast {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        val decoded = java.util.Base64.getMimeDecoder()
+            .decode(input.readText())
+        java.io.File(out, "govinto_order_voice.mp3").writeBytes(decoded)
+    }
+}
+tasks.named("preBuild") { dependsOn(decodeOrderSound) }
+
 android {
     namespace = "com.aistudio.govinto.vendor"
     compileSdk = 35
@@ -97,6 +116,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    sourceSets {
+        getByName("main") {
+            res.srcDir(layout.buildDirectory.dir("generated/res/orderSound"))
+        }
+    }
 }
 
 kotlin {
