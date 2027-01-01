@@ -171,7 +171,12 @@ NOTIFIED_TTL_MS = 24 * 60 * 60 * 1000
 # drop it instead of delivering an ancient alert when a phone returns.
 PUSH_TTL_SECONDS = 3600
 
-VENDOR_CHANNEL = "govinto_vendor_new_order"
+# Voice tune wala naya channel (purane channel ki sound Android me
+# badli nahi ja sakti). Cancel par "naya order" awaaz galat hogi,
+# isliye cancel purane default-sound channel par jata hai.
+VENDOR_CHANNEL = "govinto_vendor_new_order_voice_v2"
+VENDOR_CANCEL_CHANNEL = "govinto_vendor_new_order"
+VENDOR_SOUND = "govinto_order_voice"  # res/raw resource naam
 RIDER_CHANNEL = "govinto_rider_new_order"
 CUSTOMER_CHANNEL = "govinto_customer_orders"
 
@@ -615,7 +620,7 @@ def clear_stale_token(db, collection, doc_id, order_id, label):
         return False
 
 
-def _android_config(order_id, audience, channel_id):
+def _android_config(order_id, audience, channel_id, sound="default"):
     """High priority (wake a closed app), 1 h TTL (drop stale pushes),
     collapse_key + notification tag per order+audience so a newer
     push for the same order replaces the old one instead of stacking."""
@@ -626,13 +631,13 @@ def _android_config(order_id, audience, channel_id):
         collapse_key=tag,
         notification=messaging.AndroidNotification(
             channel_id=channel_id,
-            sound="default",
+            sound=sound,
             tag=tag,
         ),
     )
 
 
-def _send_push(order_id, token, title, body, data, channel_id, label, db=None, token_ref=None):
+def _send_push(order_id, token, title, body, data, channel_id, label, db=None, token_ref=None, sound="default"):
     """One FCM send. Returns True on success, False on any failure —
     a bad token must never crash the run. token_ref=(collection,
     doc_id) enables stale-token cleanup on UNREGISTERED errors."""
@@ -642,7 +647,7 @@ def _send_push(order_id, token, title, body, data, channel_id, label, db=None, t
                 token=token,
                 notification=messaging.Notification(title=title, body=body),
                 data={**data, "orderId": str(order_id)},
-                android=_android_config(order_id, label, channel_id),
+                android=_android_config(order_id, label, channel_id, sound),
             )
         )
         print(f"[{order_id}] {label} push sent: {message_id}", flush=True)
@@ -683,9 +688,12 @@ def send_to_shop(db, order_id, order, title, body, data):
     if not _valid_token(token):
         print(f"[{order_id}] skip vendor push: shop {shop_id} has no fcmToken", flush=True)
         return "missing"
+    is_cancel = data.get("type") == "order_cancelled"
     ok = _send_push(
-        order_id, token, title, body, data, VENDOR_CHANNEL, "vendor",
+        order_id, token, title, body, data,
+        VENDOR_CANCEL_CHANNEL if is_cancel else VENDOR_CHANNEL, "vendor",
         db=db, token_ref=("shops", shop_id),
+        sound="default" if is_cancel else VENDOR_SOUND,
     )
     return "sent" if ok else "failed"
 
