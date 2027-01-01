@@ -289,10 +289,31 @@ class ShopService {
                 distance
             }
 
+            // Firestore transaction: SAARI reads pehle, SAARI writes
+            // baad me. Purana code har product par read -> stock
+            // update -> agla read karta tha; do ya zyada samaan par
+            // dusri read write ke baad padti thi aur transaction
+            // INVALID_ARGUMENT se fail ho jati thi (2027-01-01,
+            // Rs 180 = 100+80 wala cart). Ek samaan par chal jata
+            // tha, isliye pehle pakda nahi gaya. Sequencer ye
+            // kram pakka karta hai — pehle har product read, phir
+            // stock updates + order write.
+            val productRefs = cart.items.map {
+                shopRef.collection("products").document(it.product.productId)
+            }
+            OrderTransactionSequencer.readsThenWrites(
+                reads = productRefs.map { ref -> { tx.get(ref) } }
+            ) { productSnaps ->
             var subtotal = 0L
-            val items = cart.items.map { cartItem ->
-                val productRef = shopRef.collection("products").document(cartItem.product.productId)
-                val snap = tx.get(productRef)
+            // Ek hi product cart me do baar ho to stock ek hi baar,
+            // kul qty se ghatega (dusra update pehle ko overwrite
+            // karke stock kam ghata deta).
+            // productId -> (ref, kul qty, stock)
+            val stockDecrements =
+                linkedMapOf<String, Triple<com.google.firebase.firestore.DocumentReference, Long, Long>>()
+            val items = cart.items.mapIndexed { index, cartItem ->
+                val productRef = productRefs[index]
+                val snap = productSnaps[index]
                 val displayName = snap.getString("nameHi")?.takeIf { it.isNotBlank() }
                     ?: snap.getString("nameEn").orEmpty()
                 require(snap.exists()) { "एक सामान अब उपलब्ध नहीं है। कार्ट फिर से देखें।" }
@@ -319,12 +340,13 @@ class ShopService {
                 // Legacy product (sirf "stock") par bhi order rukna
                 // nahi chahiye — stock check upar ho chuka hai.
                 if (!isDemoShop && snap.get("stockQty") is Number) {
-                    tx.update(
-                        productRef, mapOf(
-                            "stockQty" to stock - cartItem.qty,
-                            "updatedAt" to createdAt
-                        )
-                    )
+                    val prev = stockDecrements[cartItem.product.productId]
+                    val totalQty = (prev?.second ?: 0L) + cartItem.qty
+                    require(stock >= totalQty) {
+                        "$displayName का सिर्फ़ $stock स्टॉक बचा है।"
+                    }
+                    stockDecrements[cartItem.product.productId] =
+                        Triple(productRef, totalQty, stock)
                 }
                 subtotal += pricePaise * cartItem.qty
                 OrderItem(
@@ -334,6 +356,15 @@ class ShopService {
                     quantity = cartItem.qty,
                     unit = snap.getString("unit").orEmpty(),
                     pricePaise = pricePaise
+                )
+            }
+            // Ab writes: pehle stock ghatao, phir neeche order set.
+            stockDecrements.values.forEach { (ref, totalQty, stock) ->
+                tx.update(
+                    ref, mapOf(
+                        "stockQty" to stock - totalQty,
+                        "updatedAt" to createdAt
+                    )
                 )
             }
             // Minimum order nahi hai (Rohit 2026-12-18) — chhota order
@@ -405,6 +436,7 @@ class ShopService {
             if (clientOrderId.isNotBlank()) data["clientOrderId"] = clientOrderId
             tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn, createdAt)
+            }
         }.await()
 
         return CustomerOrder(
