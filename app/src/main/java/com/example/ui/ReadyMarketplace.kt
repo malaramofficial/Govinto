@@ -11,6 +11,9 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -131,6 +134,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -417,14 +423,20 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
     // aur navigationBarsPadding se pill system nav ke upar rehta hai.
     // Bahari Box sirf isliye hai ki green order popup har tab ke upar
     // overlay ki tarah slide ho sake.
+    // Stack recede: cart-switch sheet khule to peeche ki screen 0.92
+    // scale par sikudti hai aur halki dim hoti hai (premium point 8).
+    val recedeScale by animateFloatAsState(
+        targetValue = if (pendingProduct != null) 0.92f else 1f,
+        animationSpec = tween(280), label = "stackRecede"
+    )
     Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().graphicsLayer { scaleX = recedeScale; scaleY = recedeScale }) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = { Box(Modifier.fillMaxWidth().background(Color(0xFFF7F9FE)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) { NavigationBar(modifier = Modifier.clip(RoundedCornerShape(28.dp)).shadow(6.dp, RoundedCornerShape(28.dp)), containerColor = TrueWhite, windowInsets = WindowInsets(0, 0, 0, 0)) {
-        NavigationBarItem(selected = screen == "home", onClick = { vm.setScreen("home") }, icon = { Icon(Icons.Default.Home, null) }, label = { Text(if (hi) "दुकानें" else "Shops", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
-        NavigationBarItem(selected = screen == "orders", onClick = { vm.setScreen("orders") }, icon = { Icon(Icons.Default.ShoppingBag, null) }, label = { Text(if (hi) "ऑर्डर" else "Orders", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
-        NavigationBarItem(selected = screen == "profile", onClick = { vm.setScreen("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text(if (hi) "प्रोफ़ाइल" else "Profile", fontSize = 11.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = TrustBlue700, selectedTextColor = TrustBlue700, indicatorColor = TrustBlue100))
-    } } }) { pad ->
+        bottomBar = { Box(Modifier.fillMaxWidth().background(Color(0xFFF7F9FE)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            // Tab pill glide: ek pill spring se tab ke beech fisalta hai.
+            PremiumTabBar(screen = screen, hi = hi) { vm.setScreen(it) }
+        } }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (screen == "home" && selectedShop != null) {
                 if (checkoutOpen) ReadyCheckout(vm, selectedShop!!, hi) else ReadyShopDetail(vm, selectedShop!!, hi)
@@ -432,6 +444,10 @@ private fun ReadyMainScreen(vm: ReadyMarketplaceViewModel, session: com.example.
                 when (screen) { "home" -> ReadyHome(vm, hi); "orders" -> ReadyOrders(vm, hi, session.isLoggedIn); "profile" -> ReadyProfile(vm, session, hi) }
             }
         }
+    }
+    if (pendingProduct != null) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
+    }
     }
     // Order place / status badlav ka green popup — sabse upar overlay.
     OrderStatusPopupOverlay(vm)
@@ -886,6 +902,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val deliveryLocation by vm.deliveryLocation.collectAsState()
     val isReviewer by vm.isReviewer.collectAsState()
     val searching = search.isNotBlank()
+    val (favoriteShops, toggleFavoriteShop) = rememberFavoriteShops()
     // Home par location wali patti nahi hai (jagah dukaanon ke liye).
     // Sirf location na mile to chhota sa status — woh bhi thodi der baad,
     // taaki startup popup/fetch ke dauran jhalak na mare.
@@ -1076,10 +1093,12 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         if (searching) {
             // ---- Item results across all open shops ----
             if (searchLoading && searchResults.isEmpty()) {
-                Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    CircularProgressIndicator(color = TrustBlue700)
+                // Skeleton handoff: asal product row ke shape me, phir
+                // 200ms crossfade se asal results (premium point 1).
+                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(if (hi) "सभी दुकानों में सामान खोज रहे हैं…" else "Searching items in all shops…", color = Slate600, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text(if (hi) "सभी दुकानों में सामान खोज रहे हैं…" else "Searching items in all shops…", color = Slate600, fontWeight = FontWeight.Bold)
+                    PremiumSkeletonProductRows(4)
                 }
             } else if (searchResults.isEmpty() && items.isEmpty()) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -1109,7 +1128,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                     }
                     if (items.isNotEmpty()) {
                         item { Text(if (hi) "दुकानें" else "Shops", fontWeight = FontWeight.Black, fontSize = 16.sp, color = TrustBlue700) }
-                        items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop), isReviewer) { vm.openShop(shop) } }
+                        items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop), isReviewer, favorite = shop.shopId in favoriteShops, onToggleFavorite = { toggleFavoriteShop(shop.shopId) }) { vm.openShop(shop) } }
                     }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
@@ -1150,16 +1169,16 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                 }
                 if (items.isEmpty() && shopsLoading) {
                     item {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = TrustBlue700)
-                            Spacer(Modifier.height(12.dp))
-                            Text(if (hi) "दुकानें लोड हो रही हैं…" else "Loading shops…", color = Slate600, fontWeight = FontWeight.Bold)
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(if (hi) "दुकानें लोड हो रही हैं…" else "Loading shops…", color = Slate600, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(Modifier.height(10.dp))
+                            PremiumSkeletonShopCards(4)
                         }
                     }
                 } else if (items.isEmpty()) {
                     item { EmptyShops(hi) }
                 } else {
-                    items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop), isReviewer) { vm.openShop(shop) } }
+                    items(items) { shop -> ReadyShopCard(shop, hi, vm.distanceToShop(shop), isReviewer, favorite = shop.shopId in favoriteShops, onToggleFavorite = { toggleFavoriteShop(shop.shopId) }) { vm.openShop(shop) } }
                 }
                 item { Spacer(Modifier.height(8.dp)) }
             }
@@ -1198,9 +1217,14 @@ private fun ReadySearchResultCard(
     val outOfStock = !product.available || product.stock <= 0
     val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
     val atCap = qty >= cap && cap > 0
+    var photoOpen by remember(product.productId) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    if (photoOpen && product.imageUrl.isNotBlank()) {
+        PremiumPhotoSheet(product.imageUrl, displayProductName(product, hi), PriceFormat.formatPaise(product.pricePaise)) { photoOpen = false }
+    }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+            if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).clickable { photoOpen = true }, contentScale = ContentScale.Crop)
             else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(shopCategoryColor(shop.category)), contentAlignment = Alignment.Center) { Icon(productIcon(product), null, Modifier.size(30.dp), tint = shopCategoryInk(shop.category)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -1234,9 +1258,9 @@ private fun ReadySearchResultCard(
                 OutlinedButton(onClick = onAdd, enabled = blockReason == null, modifier = Modifier.width(96.dp).height(44.dp)) { Text(if (hi) "जोड़ें" else "Add", fontWeight = FontWeight.Bold) }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onLess, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
-                    Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
-                    IconButton(onClick = onMore, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onLess() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
+                    Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { RollingNumberText("$qty", color = Slate900, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onMore() }, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
                     }
                 }
@@ -1248,7 +1272,7 @@ private fun ReadySearchResultCard(
 
 @Composable private fun EmptyShops(hi: Boolean) { Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Icon(Icons.Default.SearchOff, null, Modifier.size(54.dp), tint = Slate600); Spacer(Modifier.height(10.dp)); Text(if (hi) "अभी कोई दुकान नहीं मिली" else "No shops found yet", fontWeight = FontWeight.Bold); Text(if (hi) "दूसरा शब्द या श्रेणी आज़माएँ" else "Try another search or category", color = Slate600, fontSize = 13.sp) } }
 
-@Composable private fun ReadyShopCard(shop: Shop, hi: Boolean, distanceKm: Double? = null, isReviewer: Boolean = false, onOpen: () -> Unit) {
+@Composable private fun ReadyShopCard(shop: Shop, hi: Boolean, distanceKm: Double? = null, isReviewer: Boolean = false, favorite: Boolean = false, onToggleFavorite: () -> Unit = {}, onOpen: () -> Unit) {
     // Service-area gate: an out-of-range shop stays visible (never silently
     // hidden) but is badged so the customer knows delivery is not available.
     // Reviewer account ko ye badge nahi — uske liye har khuli dukaan orderable hai.
@@ -1321,11 +1345,14 @@ private fun ReadySearchResultCard(
                     )
                 }
             }
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(Slate100),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Slate600)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LiquidHeartButton(favorite = favorite, hi = hi, onToggle = onToggleFavorite)
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(Slate100),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Slate600)
+                }
             }
         }
     }
@@ -1355,7 +1382,7 @@ private fun itemCountLabel(qty: Int, hi: Boolean): String =
 @Composable
 private fun CartBarTotal(totalPaise: Long, feePaise: Long, hi: Boolean) {
     Column {
-        Text(PriceFormat.formatPaise(totalPaise), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+        RollingNumberText(PriceFormat.formatPaise(totalPaise), color = Color.White, fontSize = 20.sp)
         Text(
             if (feePaise == 0L) if (hi) "डिलीवरी मुफ़्त" else "Free delivery"
             else if (hi) "डिलीवरी शुल्क सहित" else "Including delivery fee",
@@ -1463,39 +1490,31 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
         // neeche ki row bar/nav ke peeche nahi chhupati (bottom
         // padding bar ki unchai se zyada rakha hai).
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        if (products.isEmpty() && (productsLoading || productsLoadedFor != shop.shopId)) {
-            // Saaman load ho raha hai — skeleton rows, "saaman nahi
-            // hai" galat sandesh kabhi nahi (loadedFor gate race-proof).
+        // Skeleton handoff: loading -> asal list 200ms crossfade se.
+        Crossfade(
+            targetState = when {
+                products.isEmpty() && (productsLoading || productsLoadedFor != shop.shopId) -> "loading"
+                products.isEmpty() -> "empty"
+                visibleProducts.isEmpty() -> "nomatch"
+                else -> "list"
+            },
+            animationSpec = tween(200), label = "skeletonHandoff"
+        ) { state ->
+        if (state == "loading") {
+            // Saaman load ho raha hai — asal product row ke shape ke
+            // skeleton, "saaman nahi hai" galat sandesh kabhi nahi.
             Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(color = TrustBlue700, modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (hi) "दुकान का सामान लोड हो रहा है…" else "Loading this shop's items…", color = Slate600, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(16.dp))
-                repeat(5) {
-                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Slate100))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Box(Modifier.fillMaxWidth(0.65f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(Slate100))
-                                Spacer(Modifier.height(8.dp))
-                                Box(Modifier.fillMaxWidth(0.4f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Slate100))
-                            }
-                            Box(Modifier.size(width = 64.dp, height = 36.dp).clip(RoundedCornerShape(12.dp)).background(Slate100))
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
+                Text(if (hi) "दुकान का सामान लोड हो रहा है…" else "Loading this shop's items…", color = Slate600, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                PremiumSkeletonProductRows(5)
             }
-        } else if (products.isEmpty()) {
+        } else if (state == "empty") {
             Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Default.Storefront, null, Modifier.size(54.dp), tint = Slate600)
                 Spacer(Modifier.height(10.dp))
                 Text(if (hi) "इस दुकान में अभी सामान नहीं है" else "No products in this shop yet", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
-        } else if (visibleProducts.isEmpty()) {
+        } else if (state == "nomatch") {
             Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Default.SearchOff, null, Modifier.size(54.dp), tint = Slate600)
                 Spacer(Modifier.height(10.dp))
@@ -1517,6 +1536,7 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                         onLess = { vm.setCartQty(product.productId, qty - 1) })
                 }
             }
+        }
         }
         if (!cart.isEmpty) {
             // Cart dusri dukaan ka ho to saaf batao — checkout cart wali
@@ -1551,9 +1571,14 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     val outOfStock = !product.available || product.stock <= 0
     val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
     val atCap = qty >= cap && cap > 0
+    var photoOpen by remember(product.productId) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    if (photoOpen && product.imageUrl.isNotBlank()) {
+        PremiumPhotoSheet(product.imageUrl, displayProductName(product, hi), PriceFormat.formatPaise(product.pricePaise)) { photoOpen = false }
+    }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+            if (product.imageUrl.isNotBlank()) AsyncImage(model = product.imageUrl, contentDescription = product.nameEn, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).clickable { photoOpen = true }, contentScale = ContentScale.Crop)
             else Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(TrustBlue100), contentAlignment = Alignment.Center) { Icon(productIcon(product), null, Modifier.size(30.dp), tint = TrustBlue700) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -1580,9 +1605,9 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                     OutlinedButton(onClick = onAdd, enabled = blockReason == null, modifier = Modifier.width(96.dp).height(44.dp)) { Text(if (hi) "जोड़ें" else "Add", fontWeight = FontWeight.Bold) }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onLess, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
-                        Text("$qty", fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
-                        IconButton(onClick = onMore, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onLess() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700) }
+                        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { RollingNumberText("$qty", color = Slate900, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                        IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onMore() }, enabled = blockReason == null && !atCap, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = if (blockReason == null && !atCap) TrustBlue700 else Slate600)
                         }
                     }
@@ -1731,7 +1756,7 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider(color = Slate100)
                         Spacer(Modifier.height(8.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "कुल (नकद देना है)" else "Total (pay in cash)", fontWeight = FontWeight.Black, fontSize = 17.sp); Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), fontWeight = FontWeight.Black, fontSize = 17.sp, color = TrustBlue700) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (hi) "कुल (नकद देना है)" else "Total (pay in cash)", fontWeight = FontWeight.Black, fontSize = 17.sp); RollingNumberText(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = TrustBlue700, fontSize = 17.sp) }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1818,13 +1843,21 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column {
                 Text(if (hi) "कुल (नकद)" else "Total (cash)", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = TrustBlue700, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                RollingNumberText(PriceFormat.formatPaise(cart.totalPaise(distanceKm)), color = TrustBlue700, fontSize = 20.sp)
             }
             Spacer(Modifier.width(16.dp))
-            Button(onClick = { vm.placeOrder() }, enabled = !placing && phoneValid && !outOfRange && blockReason == null && !locationMissing && !locationStale, modifier = Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(14.dp)) {
-                if (placing) { CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text(if (hi) "ऑर्डर हो रहा है…" else "Placing order…", fontWeight = FontWeight.Bold) }
-                else Text(if (hi) "ऑर्डर करें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}" else "Place order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}", fontWeight = FontWeight.Bold)
-            }
+            // Hold-to-confirm (COD): 1 second dabaye rakho, beech me
+            // chhoda to order nahi hoga. Button khud progress bharta
+            // hai, pakka hone par checkmark, phir order chalta hai.
+            HoldToConfirmOrderButton(
+                enabled = !placing && phoneValid && !outOfRange && blockReason == null && !locationMissing && !locationStale,
+                placing = placing,
+                hi = hi,
+                label = if (hi) "ऑर्डर के लिए दबाकर रखें • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}"
+                        else "Hold to order • ${PriceFormat.formatPaise(cart.totalPaise(distanceKm))}",
+                modifier = Modifier.weight(1f),
+                onConfirm = { vm.placeOrder() }
+            )
         }
     }
     }
