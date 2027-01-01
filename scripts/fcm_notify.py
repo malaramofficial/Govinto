@@ -179,7 +179,12 @@ VENDOR_CANCEL_CHANNEL = "govinto_vendor_new_order"
 # Tune channel ki sound hai (app MediaStore me dalta hai); payload
 # me sound naam nahi bhejte, varna default se takra sakta hai.
 VENDOR_SOUND = None
-RIDER_CHANNEL = "govinto_rider_new_order"
+# Rider voice tune channel (Vendor jaisa): data-only payload, app
+# khud "गोविंटो पर डिलीवरी का नया ऑर्डर आया है" tune bajata hai.
+# Purana live rider app bhi data title/body se apna notification
+# dikhayega (purane channel par) — toote ga nahi.
+RIDER_CHANNEL = "govinto_rider_new_order_voice_v1"
+RIDER_SOUND = None
 CUSTOMER_CHANNEL = "govinto_customer_orders"
 
 # Vendor-new only while the order is still actionable for the shop.
@@ -783,6 +788,7 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
         if _send_push(
             order_id, token, title, body, data, RIDER_CHANNEL, "rider",
             db=db, token_ref=("riders", rider_uid),
+            sound=RIDER_SOUND, data_only=True,
         ):
             notified[key] = now_ms
             sent += 1
