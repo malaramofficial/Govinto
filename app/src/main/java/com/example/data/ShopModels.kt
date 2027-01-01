@@ -123,7 +123,9 @@ data class Shop(
      * `isApproved=false` (or `approved=false`). Missing field = approved,
      * because existing vendor shops carry no such flag.
      */
-    val isApproved: Boolean = true
+    val isApproved: Boolean = true,
+    /** Dukaan ki photo (Firestore `photoUrl`), khali = icon dikhega. */
+    val photoUrl: String = ""
 )
 
 /**
@@ -196,8 +198,27 @@ data class ShopProduct(
     val stock: Int = 0,
     val imageUrl: String = "",
     val available: Boolean = true,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * "packet" (default, purane product) ya "per_kg" — kilo-bhaav.
+     * per_kg par pricePaise = 1 kilo ka daam, stock = 250g ki ikai
+     * (1 kg = 4), taaki rules ka 20-wala stock cap na toote.
+     */
+    val priceType: String = "packet"
+) {
+    val isPerKg: Boolean get() = priceType == "per_kg"
+    /** Chune hue wazan ka daam, paise me gol karke. */
+    fun priceForGrams(grams: Int): Long =
+        if (!isPerKg || grams <= 0) pricePaise
+        else (pricePaise * grams + 500) / 1000
+}
+
+fun weightLabel(grams: Int): String = when {
+    grams <= 0 -> ""
+    grams < 1000 -> "${grams}g"
+    grams % 1000 == 0 -> "${grams / 1000}kg"
+    else -> "${grams / 1000}.${(grams % 1000) / 100}kg"
+}
 
 /**
  * One line of an order. Stored in Firestore as a map and in Room as JSON.
@@ -211,7 +232,9 @@ data class OrderItem(
     val nameHi: String = "",
     val quantity: Int = 0,
     val unit: String = "",
-    val pricePaise: Long = 0
+    val pricePaise: Long = 0,
+    /** Kilo-bhaav order me chuna wazan (gram); 0 = packet. */
+    val weightGrams: Int = 0
 ) {
     /** Display name: English first (Hindi shown by the UI when hi is on). */
     val name: String get() = nameEn.ifBlank { nameHi }
@@ -267,8 +290,12 @@ data class CustomerOrder(
 }
 
 /** The customer's cart: items from a single shop only. Pure Kotlin, unit-testable. */
-data class CartItem(val product: ShopProduct, val qty: Int) {
-    val lineTotalPaise: Long get() = product.pricePaise * qty
+data class CartItem(val product: ShopProduct, val qty: Int, val weightGrams: Int = 0) {
+    /** Ek pack/chune-wazan ka daam. */
+    val unitPricePaise: Long get() = product.priceForGrams(weightGrams)
+    val lineTotalPaise: Long get() = unitPricePaise * qty
+    /** Stock ki ikai: packet=1, kilo me 250g=1 (1kg=4). */
+    val stockUnitsPerPack: Int get() = if (product.isPerKg && weightGrams > 0) weightGrams / 250 else 1
 }
 
 data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()) {
@@ -281,37 +308,39 @@ data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()
     fun totalPaise(distanceKm: Double? = null): Long = subtotalPaise() + deliveryFeePaise(distanceKm)
 
     /** Adds to the cart; adding from a different shop starts a fresh cart for that shop. */
-    fun add(product: ShopProduct, qty: Int = 1): Cart {
+    fun add(product: ShopProduct, qty: Int = 1, weightGrams: Int = 0): Cart {
         require(qty > 0) { "Quantity must be positive" }
         require(product.stock > 0) { "Product is out of stock" }
         require(product.pricePaise > 0) { "Product price is not set" }
+        val grams = if (product.isPerKg) (if (weightGrams > 0) weightGrams else 500) else 0
+        val unitsPerPack = if (grams > 0) grams / 250 else 1
         // Cap at stock AND at MAX_QTY_PER_PRODUCT (rules decrement cap, R3-03):
         // qty 21+ would fail the whole placeOrder transaction.
-        val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+        val cap = minOf(product.stock / unitsPerPack, MAX_QTY_PER_PRODUCT)
         val cappedQty = minOf(qty, cap)
-        if (shopId.isNotBlank() && shopId != product.shopId) return Cart(product.shopId, listOf(CartItem(product, cappedQty)))
-        val existing = items.find { it.product.productId == product.productId }
+        if (shopId.isNotBlank() && shopId != product.shopId) return Cart(product.shopId, listOf(CartItem(product, cappedQty, grams)))
+        val existing = items.find { it.product.productId == product.productId && it.weightGrams == grams }
         val updated = if (existing == null) {
-            items + CartItem(product, cappedQty)
+            items + CartItem(product, cappedQty, grams)
         } else {
             val cappedTotal = minOf(existing.qty + cappedQty, cap)
-            items.map { if (it.product.productId == product.productId) it.copy(product = product, qty = cappedTotal) else it }
+            items.map { if (it.product.productId == product.productId && it.weightGrams == grams) it.copy(product = product, qty = cappedTotal) else it }
         }
         return Cart(product.shopId, updated)
     }
 
-    fun setQty(productId: String, qty: Int): Cart {
-        if (qty <= 0) return remove(productId)
+    fun setQty(productId: String, qty: Int, weightGrams: Int = 0): Cart {
+        if (qty <= 0) return remove(productId, weightGrams)
         return copy(items = items.map {
-            if (it.product.productId == productId) {
-                val cap = if (it.product.stock > 0) minOf(it.product.stock, MAX_QTY_PER_PRODUCT) else MAX_QTY_PER_PRODUCT
+            if (it.product.productId == productId && it.weightGrams == weightGrams) {
+                val cap = if (it.product.stock > 0) minOf(it.product.stock / it.stockUnitsPerPack, MAX_QTY_PER_PRODUCT) else MAX_QTY_PER_PRODUCT
                 it.copy(qty = minOf(qty, cap))
             } else it
         })
     }
 
-    fun remove(productId: String): Cart =
-        copy(items = items.filter { it.product.productId != productId })
+    fun remove(productId: String, weightGrams: Int = 0): Cart =
+        copy(items = items.filter { !(it.product.productId == productId && it.weightGrams == weightGrams) })
 
     fun toOrderItems(): List<OrderItem> = items.map {
         OrderItem(
@@ -319,8 +348,9 @@ data class Cart(val shopId: String = "", val items: List<CartItem> = emptyList()
             nameEn = it.product.nameEn,
             nameHi = it.product.nameHi,
             quantity = it.qty,
-            unit = it.product.unit,
-            pricePaise = it.product.pricePaise
+            unit = if (it.weightGrams > 0) weightLabel(it.weightGrams) else it.product.unit,
+            pricePaise = it.unitPricePaise,
+            weightGrams = it.weightGrams
         )
     }
 }
@@ -336,6 +366,7 @@ fun List<OrderItem>.toItemsJson(): String {
                 put("quantity", item.quantity)
                 put("unit", item.unit)
                 put("pricePaise", item.pricePaise)
+                put("weightGrams", item.weightGrams)
             }
         )
     }
@@ -353,7 +384,8 @@ fun String.toOrderItems(): List<OrderItem> = runCatching {
             nameHi = obj.optString("nameHi"),
             quantity = if (obj.has("quantity")) obj.optInt("quantity") else obj.optInt("qty"),
             unit = obj.optString("unit"),
-            pricePaise = obj.optLong("pricePaise")
+            pricePaise = obj.optLong("pricePaise"),
+            weightGrams = obj.optInt("weightGrams")
         )
     }
 }.getOrDefault(emptyList())

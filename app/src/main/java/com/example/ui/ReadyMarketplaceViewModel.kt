@@ -232,6 +232,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
     val pendingCartProduct = MutableStateFlow<ShopProduct?>(null)
     /** Shop of the pending product when it came from search (selected on confirm). */
     private var pendingCartShop: Shop? = null
+    private var pendingCartGrams: Int = 0
     val checkoutOpen = MutableStateFlow(false)
     val checkoutName = MutableStateFlow("")
     val checkoutPhone = MutableStateFlow("")
@@ -894,16 +895,17 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
     }
 
-    fun addToCart(product: ShopProduct, qty: Int = 1) {
+    fun addToCart(product: ShopProduct, qty: Int = 1, weightGrams: Int = 0) {
         productBlockReason(product)?.let { cartMessage.value = it; return }
         cartMessage.value = ""
         val current = cart.value
         if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
             // MJ-4: never silently wipe the other shop's cart — ask first.
             pendingCartProduct.value = product
+            pendingCartGrams = weightGrams
             return
         }
-        cart.value = current.add(product, qty)
+        cart.value = current.add(product, qty, weightGrams)
     }
 
     /** User confirmed: drop the old shop's cart and add the pending product. */
@@ -918,7 +920,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         // Search add: checkout needs the product's shop selected.
         pendingCartShop?.let { _selectedShop.value = it }
         pendingCartShop = null
-        cart.value = Cart().add(product, 1)
+        cart.value = Cart().add(product, 1, pendingCartGrams)
     }
 
     fun dismissCartSwitch() {
@@ -932,7 +934,7 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
      * the add actually happens: if the cart holds another shop's items, the
      * usual confirm dialog decides first.
      */
-    fun addFromSearch(hit: ProductSearchHit) {
+    fun addFromSearch(hit: ProductSearchHit, weightGrams: Int = 0) {
         val product = hit.product
         val shop = hit.shop
         shopOrderBlockReason(shop)?.let { cartMessage.value = it; return }
@@ -944,11 +946,12 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         val current = cart.value
         if (current.items.isNotEmpty() && current.shopId.isNotBlank() && current.shopId != product.shopId) {
             pendingCartProduct.value = product
+            pendingCartGrams = weightGrams
             pendingCartShop = shop
             return
         }
         _selectedShop.value = shop
-        cart.value = current.add(product, 1)
+        cart.value = current.add(product, 1, weightGrams)
         rememberSearch(shopSearch.value)
     }
 
@@ -968,8 +971,8 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
     }
 
-    fun setCartQty(productId: String, qty: Int) {
-        val currentQty = cart.value.items.find { it.product.productId == productId }?.qty ?: 0
+    fun setCartQty(productId: String, qty: Int, weightGrams: Int = 0) {
+        val currentQty = cart.value.items.find { it.product.productId == productId && it.weightGrams == weightGrams }?.qty ?: 0
         // Increasing is blocked with a reason when the shop/product became
         // unorderable; decreasing/removing always works.
         if (qty > currentQty) {
@@ -981,15 +984,16 @@ class ReadyMarketplaceViewModel(application: Application, private val repository
         }
         cartMessage.value = ""
         val product = shopProducts.value.find { it.productId == productId }
+        val unitsPerPack = if (weightGrams > 0) weightGrams / 250 else 1
         val cap = if (product != null && product.stock > 0) {
-            minOf(product.stock, MAX_QTY_PER_PRODUCT)
+            minOf(product.stock / unitsPerPack, MAX_QTY_PER_PRODUCT)
         } else MAX_QTY_PER_PRODUCT
         if (qty > cap) {
             cartMessage.value = if (hi()) {
                 "एक सामान ज़्यादा से ज़्यादा $cap ही ऑर्डर हो सकता है।"
             } else "At most $cap of one item per order."
         }
-        cart.value = cart.value.setQty(productId, minOf(qty, cap))
+        cart.value = cart.value.setQty(productId, minOf(qty, cap), weightGrams)
     }
 
     fun removeFromCart(productId: String) {

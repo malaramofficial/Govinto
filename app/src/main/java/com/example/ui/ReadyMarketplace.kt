@@ -1101,15 +1101,15 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
                         items(searchResults.chunked(2)) { rowHits ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 rowHits.forEach { hit ->
-                                    val qty = cart.items.find { it.product.productId == hit.product.productId }?.qty ?: 0
                                     Box(Modifier.weight(1f)) {
                                         ReadySearchResultCard(
-                                            hit = hit, hi = hi, qty = qty,
+                                            hit = hit, hi = hi,
+                                            qtyForGrams = { g -> cart.items.find { it.product.productId == hit.product.productId && it.weightGrams == g }?.qty ?: 0 },
                                             distanceKm = vm.distanceToShop(hit.shop),
                                             blockReason = vm.searchBlockReason(hit),
-                                            onAdd = { vm.addFromSearch(hit) },
-                                            onMore = { vm.setCartQty(hit.product.productId, qty + 1) },
-                                            onLess = { vm.setCartQty(hit.product.productId, qty - 1) },
+                                            onAdd = { g -> vm.addFromSearch(hit, g) },
+                                            onMore = { g -> vm.setCartQty(hit.product.productId, (cart.items.find { it.product.productId == hit.product.productId && it.weightGrams == g }?.qty ?: 0) + 1, g) },
+                                            onLess = { g -> vm.setCartQty(hit.product.productId, (cart.items.find { it.product.productId == hit.product.productId && it.weightGrams == g }?.qty ?: 0) - 1, g) },
                                             onOpenShop = { vm.openShop(hit.shop) }
                                         )
                                     }
@@ -1216,13 +1216,15 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
 /** Flipkart-style product card: badi photo, rating goli, daam+MRP+off, delivery, +ADD. */
 @Composable
 private fun ReadySearchResultCard(
-    hit: com.example.data.ProductSearchHit, hi: Boolean, qty: Int, distanceKm: Double?,
-    blockReason: String?, onAdd: () -> Unit, onMore: () -> Unit, onLess: () -> Unit, onOpenShop: () -> Unit
+    hit: com.example.data.ProductSearchHit, hi: Boolean, qtyForGrams: (Int) -> Int, distanceKm: Double?,
+    blockReason: String?, onAdd: (Int) -> Unit, onMore: (Int) -> Unit, onLess: (Int) -> Unit, onOpenShop: () -> Unit
 ) {
     val product = hit.product
     val shop = hit.shop
+    var grams by remember(product.productId) { mutableStateOf(if (product.isPerKg) 500 else 0) }
+    val qty = qtyForGrams(grams)
     val outOfStock = !product.available || product.stock <= 0
-    val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+    val cap = minOf(if (grams > 0) product.stock / (grams / 250) else product.stock, MAX_QTY_PER_PRODUCT)
     val atCap = qty >= cap && cap > 0
     var photoOpen by remember(product.productId) { mutableStateOf(false) }
     if (photoOpen && product.imageUrl.isNotBlank()) {
@@ -1237,8 +1239,11 @@ private fun ReadySearchResultCard(
             }
             Spacer(Modifier.height(8.dp))
             Text(displayProductName(product, hi), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (product.unit.isNotBlank()) Text(product.unit, color = Slate600, fontSize = 12.sp)
-            FlipkartPriceRow(product.pricePaise, product.mrpPaise, hi)
+            if (product.isPerKg) {
+                Text("${PriceFormat.formatPaise(product.pricePaise)}/kg", color = Slate600, fontSize = 12.sp)
+                WeightChips(grams) { grams = it }
+            } else if (product.unit.isNotBlank()) Text(product.unit, color = Slate600, fontSize = 12.sp)
+            FlipkartPriceRow(product.priceForGrams(grams), if (grams > 0) (product.mrpPaise * grams + 500) / 1000 else product.mrpPaise, hi)
             Text(
                 buildString {
                     append(shop.name)
@@ -1262,7 +1267,7 @@ private fun ReadySearchResultCard(
             if (outOfStock || product.pricePaise <= 0) {
                 Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.height(40.dp))
             } else {
-                AddStepper(qty, hi, enabled = blockReason == null, atCap = atCap, onAdd = onAdd, onMore = onMore, onLess = onLess)
+                AddStepper(qty, hi, enabled = blockReason == null, atCap = atCap, onAdd = { onAdd(grams) }, onMore = { onMore(grams) }, onLess = { onLess(grams) })
             }
         }
     }
@@ -1270,14 +1275,38 @@ private fun ReadySearchResultCard(
 
 @Composable private fun EmptyShops(hi: Boolean) { Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Icon(Icons.Default.SearchOff, null, Modifier.size(54.dp), tint = Slate600); Spacer(Modifier.height(10.dp)); Text(if (hi) "अभी कोई दुकान नहीं मिली" else "No shops found yet", fontWeight = FontWeight.Bold); Text(if (hi) "दूसरा शब्द या श्रेणी आज़माएँ" else "Try another search or category", color = Slate600, fontSize = 13.sp) } }
 
+@Composable private fun WeightChips(selectedGrams: Int, onSelect: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(250, 500, 1000, 2000).forEach { grams ->
+            val selected = grams == selectedGrams
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (selected) FkBlue else FkGreyBg,
+                modifier = Modifier.clickable { onSelect(grams) }
+            ) {
+                Text(
+                    com.example.data.weightLabel(grams),
+                    color = if (selected) Color.White else Slate900,
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable private fun ReadyShopCard(shop: Shop, hi: Boolean, distanceKm: Double? = null, isReviewer: Boolean = false, favorite: Boolean = false, onToggleFavorite: () -> Unit = {}, onOpen: () -> Unit) {
     val outOfRange = !shop.isDemoShop && !isReviewer && distanceKm != null && distanceKm > DeliveryPolicy.effectiveRadiusKm(shop.deliveryRadiusKm)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = TrueWhite), border = BorderStroke(1.dp, Slate100)) {
         Column(Modifier.padding(10.dp)) {
             Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(6.dp)).background(shopCategoryColor(shop.category))) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(TrueWhite), contentAlignment = Alignment.Center) {
-                        Icon(shopCategoryIcon(shop.category), null, Modifier.size(30.dp), tint = shopCategoryInk(shop.category))
+                if (shop.photoUrl.isNotBlank()) {
+                    AsyncImage(model = shop.photoUrl, contentDescription = shop.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(56.dp).clip(CircleShape).background(TrueWhite), contentAlignment = Alignment.Center) {
+                            Icon(shopCategoryIcon(shop.category), null, Modifier.size(30.dp), tint = shopCategoryInk(shop.category))
+                        }
                     }
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
@@ -1486,12 +1515,11 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
                 items(visibleProducts.chunked(2)) { rowProducts ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         rowProducts.forEach { product ->
-                            val qty = cartQtyByProduct[product.productId] ?: 0
                             Box(Modifier.weight(1f)) {
-                                ReadyProductRow(product, qty, hi, blockReason = vm.productBlockReason(product), displayReason = vm.productBlockReason(product, includeShopReason = false),
-                                    onAdd = { vm.addToCart(product) },
-                                    onMore = { vm.setCartQty(product.productId, qty + 1) },
-                                    onLess = { vm.setCartQty(product.productId, qty - 1) })
+                                ReadyProductRow(product, { g -> cart.items.find { it.product.productId == product.productId && it.weightGrams == g }?.qty ?: 0 }, hi, blockReason = vm.productBlockReason(product), displayReason = vm.productBlockReason(product, includeShopReason = false),
+                                    onAdd = { g -> vm.addToCart(product, 1, g) },
+                                    onMore = { g -> vm.setCartQty(product.productId, (cart.items.find { it.product.productId == product.productId && it.weightGrams == g }?.qty ?: 0) + 1, g) },
+                                    onLess = { g -> vm.setCartQty(product.productId, (cart.items.find { it.product.productId == product.productId && it.weightGrams == g }?.qty ?: 0) - 1, g) })
                             }
                         }
                         if (rowProducts.size == 1) Spacer(Modifier.weight(1f))
@@ -1529,9 +1557,11 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
     }
 }
 
-@Composable private fun ReadyProductRow(product: ShopProduct, qty: Int, hi: Boolean, blockReason: String?, displayReason: String?, onAdd: () -> Unit, onMore: () -> Unit, onLess: () -> Unit) {
+@Composable private fun ReadyProductRow(product: ShopProduct, qtyForGrams: (Int) -> Int, hi: Boolean, blockReason: String?, displayReason: String?, onAdd: (Int) -> Unit, onMore: (Int) -> Unit, onLess: (Int) -> Unit) {
+    var grams by remember(product.productId) { mutableStateOf(if (product.isPerKg) 500 else 0) }
+    val qty = qtyForGrams(grams)
     val outOfStock = !product.available || product.stock <= 0
-    val cap = minOf(product.stock, MAX_QTY_PER_PRODUCT)
+    val cap = minOf(if (grams > 0) product.stock / (grams / 250) else product.stock, MAX_QTY_PER_PRODUCT)
     val atCap = qty >= cap && cap > 0
     var photoOpen by remember(product.productId) { mutableStateOf(false) }
     if (photoOpen && product.imageUrl.isNotBlank()) {
@@ -1546,19 +1576,26 @@ private fun ReadyShopDetail(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boole
             }
             Spacer(Modifier.height(8.dp))
             Text(displayProductName(product, hi), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (product.unit.isNotBlank()) Text(product.unit, color = Slate600, fontSize = 12.sp)
-            FlipkartPriceRow(product.pricePaise, product.mrpPaise, hi)
+            if (product.isPerKg) {
+                Text("${PriceFormat.formatPaise(product.pricePaise)}/kg", color = Slate600, fontSize = 12.sp)
+                WeightChips(grams) { grams = it }
+            } else if (product.unit.isNotBlank()) Text(product.unit, color = Slate600, fontSize = 12.sp)
+            FlipkartPriceRow(product.priceForGrams(grams), if (grams > 0) (product.mrpPaise * grams + 500) / 1000 else product.mrpPaise, hi)
             Text(if (hi) "24 घंटे में डिलीवरी" else "Delivery within 24 hours", color = FkGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             if (displayReason != null) {
                 Text(displayReason, color = MaterialTheme.colorScheme.error, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2)
             } else if (!outOfStock && product.stock <= 5) {
-                Text(if (hi) "सिर्फ़ ${product.stock} बचे हैं" else "Only ${product.stock} left", color = Color(0xFFC2185B), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (product.isPerKg) (if (hi) "सिर्फ़ ${com.example.data.weightLabel(product.stock * 250)} बचा है" else "Only ${com.example.data.weightLabel(product.stock * 250)} left")
+                    else if (hi) "सिर्फ़ ${product.stock} बचे हैं" else "Only ${product.stock} left",
+                    color = Color(0xFFC2185B), fontSize = 11.sp, fontWeight = FontWeight.Bold
+                )
             }
             Spacer(Modifier.height(8.dp))
             if (outOfStock || product.pricePaise <= 0) {
                 Text(if (hi) "उपलब्ध नहीं" else "Unavailable", color = Slate600, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.height(40.dp))
             } else {
-                AddStepper(qty, hi, enabled = blockReason == null, atCap = atCap, onAdd = onAdd, onMore = onMore, onLess = onLess)
+                AddStepper(qty, hi, enabled = blockReason == null, atCap = atCap, onAdd = { onAdd(grams) }, onMore = { onMore(grams) }, onLess = { onLess(grams) })
             }
         }
     }
@@ -1662,13 +1699,13 @@ private fun ReadyCheckout(vm: ReadyMarketplaceViewModel, shop: Shop, hi: Boolean
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(displayProductName(item.product, hi), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                            Text("${PriceFormat.formatPaise(item.product.pricePaise)}${if (item.product.unit.isNotBlank()) " • ${item.product.unit}" else ""}", color = Slate600, fontSize = 11.sp)
+                            Text("${PriceFormat.formatPaise(item.unitPricePaise)}${if (item.weightGrams > 0) " • ${com.example.data.weightLabel(item.weightGrams)}" else if (item.product.unit.isNotBlank()) " • ${item.product.unit}" else ""}", color = Slate600, fontSize = 11.sp)
                         }
-                        IconButton(onClick = { vm.setCartQty(item.product.productId, item.qty - 1) }, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { vm.setCartQty(item.product.productId, item.qty - 1, item.weightGrams) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.Remove, contentDescription = if (hi) "कम करें" else "Decrease", tint = TrustBlue700)
                         }
                         Text("${item.qty}", fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { vm.setCartQty(item.product.productId, item.qty + 1) }, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { vm.setCartQty(item.product.productId, item.qty + 1, item.weightGrams) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.Add, contentDescription = if (hi) "बढ़ाएँ" else "Increase", tint = TrustBlue700)
                         }
                         Text(PriceFormat.formatPaise(item.lineTotalPaise), fontWeight = FontWeight.SemiBold)

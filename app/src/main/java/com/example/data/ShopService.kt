@@ -321,13 +321,22 @@ class ShopService {
                     "$displayName अभी उपलब्ध नहीं है।"
                 }
                 val stock = (snap.numberField("stockQty") ?: snap.numberField("stock"))?.toLong() ?: 0L
-                require(stock >= cartItem.qty) {
+                // Kilo-bhaav: server ka priceType hi sach hai. Stock
+                // 250g ki ikai me hai, daam 1 kilo ka — chune wazan
+                // ka daam yahin banta hai, cart par bharosa nahi.
+                val serverPerKg = snap.getString("priceType") == "per_kg"
+                val grams = if (serverPerKg) {
+                    if (cartItem.weightGrams in listOf(250, 500, 1000, 2000)) cartItem.weightGrams else 500
+                } else 0
+                val stockUnits = cartItem.qty.toLong() * (if (grams > 0) grams / 250 else 1)
+                require(stock >= stockUnits) {
                     "$displayName का सिर्फ़ $stock स्टॉक बचा है।"
                 }
                 // Server price wins — never trust the cached cart price.
                 // Number-coerced: a Double pricePaise must not become Rs 0.
-                val pricePaise = snap.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L
-                require(pricePaise > 0) { "$displayName की कीमत set नहीं है — ऑर्डर नहीं हो सकता।" }
+                val serverPricePaise = snap.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L
+                require(serverPricePaise > 0) { "$displayName की कीमत set नहीं है — ऑर्डर नहीं हो सकता।" }
+                val pricePaise = if (grams > 0) (serverPricePaise * grams + 500) / 1000 else serverPricePaise
                 // Stock ghataana sirf tab jab product doc me stockQty
                 // field asal me ho. Demo dukaan ke products console se
                 // bane hain (sirf "stock" field, stockQty nahi) aur
@@ -341,7 +350,7 @@ class ShopService {
                 // nahi chahiye — stock check upar ho chuka hai.
                 if (!isDemoShop && snap.get("stockQty") is Number) {
                     val prev = stockDecrements[cartItem.product.productId]
-                    val totalQty = (prev?.second ?: 0L) + cartItem.qty
+                    val totalQty = (prev?.second ?: 0L) + stockUnits
                     require(stock >= totalQty) {
                         "$displayName का सिर्फ़ $stock स्टॉक बचा है।"
                     }
@@ -354,8 +363,9 @@ class ShopService {
                     nameEn = snap.getString("nameEn").orEmpty(),
                     nameHi = snap.getString("nameHi").orEmpty(),
                     quantity = cartItem.qty,
-                    unit = snap.getString("unit").orEmpty(),
-                    pricePaise = pricePaise
+                    unit = if (grams > 0) weightLabel(grams) else snap.getString("unit").orEmpty(),
+                    pricePaise = pricePaise,
+                    weightGrams = grams
                 )
             }
             // Ab writes: pehle stock ghatao, phir neeche order set.
@@ -393,7 +403,8 @@ class ShopService {
                         "nameHi" to it.nameHi,
                         "quantity" to it.quantity,
                         "unit" to it.unit,
-                        "pricePaise" to it.pricePaise
+                        "pricePaise" to it.pricePaise,
+                        "weightGrams" to it.weightGrams
                     )
                 },
                 "subtotalPaise" to subtotal,
@@ -542,6 +553,7 @@ class ShopService {
             // Only an explicit false hides a shop; legacy vendor shops have
             // no approval field and must stay visible.
             isApproved = doc.getBoolean("isApproved") ?: doc.getBoolean("approved") ?: true,
+            photoUrl = doc.getString("photoUrl").orEmpty(),
             createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
         )
     }
@@ -562,6 +574,7 @@ class ShopService {
         stock = ((doc.numberField("stockQty") ?: doc.numberField("stock"))?.toLong() ?: 0L)
             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         imageUrl = doc.getString("imageUrl").orEmpty(),
+        priceType = doc.getString("priceType")?.takeIf { it == "per_kg" } ?: "packet",
         available = doc.getBoolean("isAvailable") ?: doc.getBoolean("available") ?: true,
         createdAt = doc.numberField("createdAt")?.toLong() ?: System.currentTimeMillis()
     )
