@@ -900,6 +900,7 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
     val areaName = remember(allShops, deliveryLocation) {
         nearestShopAreaName(allShops, deliveryLocation)
     }
+    var voiceMessage by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(FkGreyBg)) {
         // Flipkart style neela header: logo, location, bhasha, cart,
         // aur usi ke andar bada safed search bar.
@@ -962,7 +963,6 @@ private fun ReadyHome(vm: ReadyMarketplaceViewModel, hi: Boolean) {
         // shop, with suggestions while typing (Hindi, Roman, wrong spelling).
         // Mic: bolkar khojna — system speech recognizer, koi alag permission
         // nahi chahiye; bola hua shabd seedha search me bhar jata hai.
-        var voiceMessage by remember { mutableStateOf("") }
         val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
