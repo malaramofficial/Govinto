@@ -27,6 +27,3 @@ my-upload-key.jks
 apk-output/
 .build-outputs/
 app/build/
-
-# Generated at build time from assets b64 (vendor order tune)
-vendor/src/main/res/raw/govinto_order_voice.mp3
