@@ -303,6 +303,23 @@ class RiderService {
      * activeOrderId me sabse naya (purane app/sender ke liye).
      */
     suspend fun acceptOrder(orderId: String, riderName: String): RiderOrder {
+        // Live rules abhi purane ho sakte hain (activeOrderIds list nahi
+        // jaante) — pehle naye tareeke se, PERMISSION_DENIED par purane
+        // single-marker tareeke se, taaki rules deploy se pehle bhi
+        // pehla order accept ho jaye.
+        return try {
+            acceptOrderInternal(orderId, riderName, legacyMarker = false)
+        } catch (e: Exception) {
+            if (e.message?.contains("PERMISSION_DENIED") == true ||
+                e.javaClass.simpleName.contains("FirebaseFirestoreException")
+            ) acceptOrderInternal(orderId, riderName, legacyMarker = true)
+            else throw e
+        }
+    }
+
+    private suspend fun acceptOrderInternal(
+        orderId: String, riderName: String, legacyMarker: Boolean
+    ): RiderOrder {
         val uid = requireUid()
         val now = System.currentTimeMillis()
         return firestore.runTransaction { transaction ->
@@ -331,7 +348,10 @@ class RiderService {
             )
             transaction.update(
                 riderRef,
-                mapOf(
+                if (legacyMarker) mapOf(
+                    "activeOrderId" to orderId,
+                    "updatedAt" to now
+                ) else mapOf(
                     "activeOrderId" to orderId,
                     "activeOrderIds" to (activeIds + orderId).distinct(),
                     "updatedAt" to now
@@ -370,7 +390,10 @@ class RiderService {
             )
             transaction.update(
                 riderRef,
-                mapOf(
+                if (riderDoc.get("activeOrderIds") == null) mapOf(
+                    "activeOrderId" to (remaining.lastOrNull() ?: ""),
+                    "updatedAt" to now
+                ) else mapOf(
                     "activeOrderId" to (remaining.lastOrNull() ?: ""),
                     "activeOrderIds" to remaining,
                     "updatedAt" to now
@@ -447,7 +470,10 @@ class RiderService {
                 ?.filterIsInstance<String>() ?: emptyList()) - orderId
             transaction.update(
                 riderRef,
-                mapOf(
+                if (riderDoc.get("activeOrderIds") == null) mapOf(
+                    "activeOrderId" to (remaining.lastOrNull() ?: ""),
+                    "updatedAt" to now
+                ) else mapOf(
                     "activeOrderId" to (remaining.lastOrNull() ?: ""),
                     "activeOrderIds" to remaining,
                     "updatedAt" to now

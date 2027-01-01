@@ -1082,6 +1082,34 @@ private fun AvailableOrdersTab(
 ) {
     val profile by viewModel.profile.collectAsState()
     val actionInFlight by viewModel.actionInFlight.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showMap by remember { mutableStateOf(false) }
+    var shopLocations by remember {
+        mutableStateOf<Map<String, Pair<Double, Double>>>(emptyMap())
+    }
+    val mapOrders = (available + mine).distinctBy { it.cloudId }
+    LaunchedEffect(mapOrders.map { it.shopId }) {
+        val found = mutableMapOf<String, Pair<Double, Double>>()
+        mapOrders.forEach { order ->
+            viewModel.shopLocation(order)?.let { found[order.shopId] = it }
+        }
+        shopLocations = found
+    }
+    if (showMap) {
+        RiderMapScreen(
+            orders = mapOrders,
+            shopLocations = shopLocations,
+            onClose = { showMap = false },
+            onDirections = { point ->
+                openDirections(
+                    context, point.lat, point.lng,
+                    if (point.isShop) point.order.shopName
+                    else point.order.deliveryAddress
+                )
+            }
+        )
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         // Aaj ka summary strip
         Row(
@@ -1108,6 +1136,15 @@ private fun AvailableOrdersTab(
                 icon = Icons.Filled.TwoWheeler,
                 modifier = Modifier.weight(1f)
             )
+        }
+        OutlinedButton(
+            onClick = { showMap = true },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+        ) {
+            Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Map dekhen — order kahan kahan hain", fontSize = 12.5.sp)
         }
         if (profile?.isOnline != true) {
             InfoBanner(
@@ -1351,6 +1388,15 @@ private fun MyOrdersTab(
     val cancelled = mine.filter { it.orderStatus == OrderStatus.CANCELLED }
         .sortedByDescending { it.updatedAt }
     Column(Modifier.fillMaxSize()) {
+        OutlinedButton(
+            onClick = { showMap = true },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp)
+        ) {
+            Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Map dekhen", fontSize = 12.5.sp)
+        }
         myOrdersError?.let { ErrorBanner(it) { viewModel.retryMyOrders() } }
         if (mine.isEmpty()) {
             EmptyState(

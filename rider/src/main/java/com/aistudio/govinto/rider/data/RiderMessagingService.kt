@@ -91,7 +91,7 @@ class RiderMessagingService : FirebaseMessagingService() {
     }
 
     companion object {
-        const val CHANNEL_ID = "govinto_rider_new_order_voice_v1"
+        const val CHANNEL_ID = "govinto_rider_new_order_voice_v2"
         const val LEGACY_CHANNEL_ID = "govinto_rider_new_order"
         private const val BASE_NOTIFICATION_ID = 2001
 

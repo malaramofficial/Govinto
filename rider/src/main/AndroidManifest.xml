@@ -37,7 +37,7 @@
              pushes land on the pre-created channel. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="govinto_rider_new_order_voice_v1" />
+            android:value="govinto_rider_new_order_voice_v2" />
         <service
             android:name=".data.RiderMessagingService"
             android:exported="false">
