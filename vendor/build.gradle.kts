@@ -141,22 +141,15 @@ dependencies {
 }
 
 // Order voice tune: mp3 repo me base64 text hai (binary push nahi hota).
-// Configuration par decode karke generated res/raw me dalo taaki
+// Configuration par decode karke src/main/res/raw me dalo taaki
 // notification channel ki sound android.resource uri ho — MediaStore
-// par nirbhar nahi. AGP 9 me sourceSets.res.srcDir(Provider) allowed
-// nahi hai (android.sourceset.disallowProvider=true default), isliye
-// Variant API se static source directory jodo.
-val orderSoundRawDir = file("build/generated/orderSoundRes/raw")
+// par nirbhar nahi. Generated mp3 .gitignore me hai, commit nahi hota.
+// (AGP 9 me sourceSets.res.srcDir(Provider) allowed nahi hai, isliye
+// seedha res/raw — koi source-set API hi nahi.)
+val orderSoundRawDir = file("src/main/res/raw")
 orderSoundRawDir.mkdirs()
 orderSoundRawDir.resolve("govinto_order_voice.mp3").writeBytes(
     java.util.Base64.getMimeDecoder().decode(
         file("src/main/assets/govinto_order_voice.mp3.b64").readText()
     )
 )
-androidComponents {
-    onVariants { variant ->
-        variant.sources.res?.addStaticSourceDirectory(
-            "build/generated/orderSoundRes"
-        )
-    }
-}
