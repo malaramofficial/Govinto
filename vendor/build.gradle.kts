@@ -1,10 +1,3 @@
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.TaskAction
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -19,8 +12,8 @@ android {
         applicationId = "com.govinto.vendor"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 4
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
         // never from hardcoded source. Same cloud + unsigned preset as the
@@ -145,43 +138,4 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
-}
-
-// Order voice tune: mp3 repo me base64 text hai (binary push nahi hota).
-// Ek proper task build par decode karke generated res/raw banata hai
-// taaki notification channel ki sound android.resource uri ho —
-// MediaStore par nirbhar nahi. AGP 9 me sourceSets.res.srcDir(Provider)
-// allowed nahi hai aur configuration-cache ke kaaran config-time file
-// write bhi nahi chalega, isliye Variant API generated directory.
-abstract class DecodeOrderSound : DefaultTask() {
-    @get:InputFile
-    abstract val inputFile: RegularFileProperty
-
-    @get:OutputDirectory
-    abstract val outputDir: DirectoryProperty
-
-    @TaskAction
-    fun decode() {
-        val rawDir = outputDir.get().asFile.resolve("raw")
-        rawDir.mkdirs()
-        rawDir.resolve("govinto_order_voice.mp3").writeBytes(
-            java.util.Base64.getMimeDecoder()
-                .decode(inputFile.get().asFile.readText())
-        )
-    }
-}
-
-val decodeOrderSound by tasks.registering(DecodeOrderSound::class) {
-    inputFile.set(
-        layout.projectDirectory
-            .file("src/main/assets/govinto_order_voice.mp3.b64")
-    )
-    outputDir.set(layout.buildDirectory.dir("generated/orderSoundRes"))
-}
-androidComponents {
-    onVariants { variant ->
-        variant.sources.res?.addGeneratedSourceDirectory(
-            decodeOrderSound
-        ) { it.outputDir }
-    }
 }

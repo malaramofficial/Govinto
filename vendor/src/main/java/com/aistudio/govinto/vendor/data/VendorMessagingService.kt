@@ -128,26 +128,15 @@ class VendorMessagingService : FirebaseMessagingService() {
          * naming this channel is never dropped on a fresh install where
          * this service has not run yet.
          */
-        fun soundUri(context: Context): Uri {
-            // Tune app ke andar res/raw me hai (build par b64 se decode).
-            // MediaStore wala rasta phone par fail ho to channel default
-            // sound par lock ho jata tha — isliye resource uri.
-            // R.raw reference ki jagah naam se dhoondho: generated res
-            // wiring kabhi compile-time R me na aaye to bhi build nahi
-            // rukega, aur tune packaged ho to yahi uri milegi.
-            val resId = context.resources.getIdentifier(
-                "govinto_order_voice", "raw", context.packageName
-            )
-            return if (resId != 0) {
-                Uri.parse(
-                    "android.resource://" + context.packageName + "/" + resId
-                )
-            } else {
-                android.media.RingtoneManager.getDefaultUri(
+        fun soundUri(context: Context): Uri =
+            // Tune assets b64 se MediaStore notification sound banti hai.
+            // Gradle res/raw decode wale saare prayas CI fail karte rahe
+            // (AGP9 + configuration-cache), isliye wahi rasta jo CI pass
+            // tha — naya channel v4 taaki purana lock channel na mile.
+            OrderSound.ensureSoundUri(context)
+                ?: android.media.RingtoneManager.getDefaultUri(
                     android.media.RingtoneManager.TYPE_NOTIFICATION
                 )
-            }
-        }
 
         /** Repeat alert ke liye wahi notification phir dikhao. */
         fun showRepeatNotification(
