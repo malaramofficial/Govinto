@@ -12,8 +12,8 @@ android {
         applicationId = "com.govinto.vendor"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2"
+        versionCode = 5
+        versionName = "1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cloudinary values come from gradle.properties / local.properties / env,
         // never from hardcoded source. Same cloud + unsigned preset as the
@@ -138,4 +138,29 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+// Order voice tune: mp3 repo me base64 text hai (binary push nahi hota).
+// Build par decode karke res/raw me dalo taaki notification channel ki
+// sound android.resource uri ho — MediaStore par nirbhar nahi.
+val orderSoundResDir = layout.buildDirectory.dir("generated/orderSoundRes")
+val decodeOrderSound by tasks.registering {
+    val b64File = file("src/main/assets/govinto_order_voice.mp3.b64")
+    inputs.file(b64File)
+    outputs.dir(orderSoundResDir)
+    doLast {
+        val rawDir = orderSoundResDir.get().asFile.resolve("raw")
+        rawDir.mkdirs()
+        val bytes = java.util.Base64.getMimeDecoder()
+            .decode(b64File.readText())
+        rawDir.resolve("govinto_order_voice.mp3").writeBytes(bytes)
+    }
+}
+android.sourceSets.getByName("main").res.srcDir(orderSoundResDir)
+tasks.configureEach {
+    if (name.contains("merge", ignoreCase = true) &&
+        name.contains("Resources", ignoreCase = true)
+    ) {
+        dependsOn(decodeOrderSound)
+    }
 }

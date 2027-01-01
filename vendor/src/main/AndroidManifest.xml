@@ -38,10 +38,10 @@
             </intent-filter>
         </activity>
         <!-- Default FCM channel: background pushes land on the pre-created
-             govinto_vendor_new_order_voice_v3 channel (see VendorMessagingService). -->
+             govinto_vendor_new_order_voice_v4 channel (see VendorMessagingService). -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="govinto_vendor_new_order_voice_v3" />
+            android:value="govinto_vendor_new_order_voice_v4" />
         <!-- FCM: shows a notification when a new order arrives while the app is closed. -->
         <service
             android:name=".data.VendorMessagingService"
