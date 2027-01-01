@@ -174,9 +174,11 @@ PUSH_TTL_SECONDS = 3600
 # Voice tune wala naya channel (purane channel ki sound Android me
 # badli nahi ja sakti). Cancel par "naya order" awaaz galat hogi,
 # isliye cancel purane default-sound channel par jata hai.
-VENDOR_CHANNEL = "govinto_vendor_new_order_voice_v2"
+VENDOR_CHANNEL = "govinto_vendor_new_order_voice_v3"
 VENDOR_CANCEL_CHANNEL = "govinto_vendor_new_order"
-VENDOR_SOUND = "govinto_order_voice"  # res/raw resource naam
+# Tune channel ki sound hai (app MediaStore me dalta hai); payload
+# me sound naam nahi bhejte, varna default se takra sakta hai.
+VENDOR_SOUND = None
 RIDER_CHANNEL = "govinto_rider_new_order"
 CUSTOMER_CHANNEL = "govinto_customer_orders"
 
