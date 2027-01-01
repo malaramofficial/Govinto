@@ -141,26 +141,22 @@ dependencies {
 }
 
 // Order voice tune: mp3 repo me base64 text hai (binary push nahi hota).
-// Build par decode karke res/raw me dalo taaki notification channel ki
-// sound android.resource uri ho — MediaStore par nirbhar nahi.
-val orderSoundResDir = layout.buildDirectory.dir("generated/orderSoundRes")
-val decodeOrderSound by tasks.registering {
-    val b64File = file("src/main/assets/govinto_order_voice.mp3.b64")
-    inputs.file(b64File)
-    outputs.dir(orderSoundResDir)
-    doLast {
-        val rawDir = orderSoundResDir.get().asFile.resolve("raw")
-        rawDir.mkdirs()
-        val bytes = java.util.Base64.getMimeDecoder()
-            .decode(b64File.readText())
-        rawDir.resolve("govinto_order_voice.mp3").writeBytes(bytes)
-    }
-}
-android.sourceSets.getByName("main").res.srcDir(orderSoundResDir)
-tasks.configureEach {
-    if (name.contains("merge", ignoreCase = true) &&
-        name.contains("Resources", ignoreCase = true)
-    ) {
-        dependsOn(decodeOrderSound)
+// Configuration par decode karke generated res/raw me dalo taaki
+// notification channel ki sound android.resource uri ho — MediaStore
+// par nirbhar nahi. AGP 9 me sourceSets.res.srcDir(Provider) allowed
+// nahi hai (android.sourceset.disallowProvider=true default), isliye
+// Variant API se static source directory jodo.
+val orderSoundRawDir = file("build/generated/orderSoundRes/raw")
+orderSoundRawDir.mkdirs()
+orderSoundRawDir.resolve("govinto_order_voice.mp3").writeBytes(
+    java.util.Base64.getMimeDecoder().decode(
+        file("src/main/assets/govinto_order_voice.mp3.b64").readText()
+    )
+)
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addStaticSourceDirectory(
+            "build/generated/orderSoundRes"
+        )
     }
 }
