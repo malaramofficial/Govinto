@@ -613,3 +613,5 @@ class ShopService {
         )
     }
 }
+
+// CI retrigger: order-fail fix verify.
