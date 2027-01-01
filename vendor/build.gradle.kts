@@ -23,6 +23,9 @@ val decodeOrderSound by tasks.registering {
     }
 }
 tasks.named("preBuild") { dependsOn(decodeOrderSound) }
+tasks.matching {
+    it.name.startsWith("merge") && it.name.endsWith("Resources")
+}.configureEach { dependsOn(decodeOrderSound) }
 
 android {
     namespace = "com.aistudio.govinto.vendor"
@@ -118,7 +121,7 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     sourceSets {
         getByName("main") {
-            res.srcDir(layout.buildDirectory.dir("generated/res/orderSound"))
+            res.srcDir(layout.buildDirectory.dir("generated/res/orderSound").get().asFile)
         }
     }
 }
