@@ -174,7 +174,7 @@ PUSH_TTL_SECONDS = 3600
 # Voice tune wala naya channel (purane channel ki sound Android me
 # badli nahi ja sakti). Cancel par "naya order" awaaz galat hogi,
 # isliye cancel purane default-sound channel par jata hai.
-VENDOR_CHANNEL = "govinto_vendor_new_order_voice_v3"
+VENDOR_CHANNEL = "govinto_vendor_new_order_voice_v4"
 VENDOR_CANCEL_CHANNEL = "govinto_vendor_new_order"
 # Tune channel ki sound hai (app MediaStore me dalta hai); payload
 # me sound naam nahi bhejte, varna default se takra sakta hai.
@@ -639,19 +639,36 @@ def _android_config(order_id, audience, channel_id, sound="default"):
     )
 
 
-def _send_push(order_id, token, title, body, data, channel_id, label, db=None, token_ref=None, sound="default"):
+def _send_push(order_id, token, title, body, data, channel_id, label, db=None, token_ref=None, sound="default", data_only=False):
     """One FCM send. Returns True on success, False on any failure —
     a bad token must never crash the run. token_ref=(collection,
     doc_id) enables stale-token cleanup on UNREGISTERED errors."""
     try:
-        message_id = messaging.send(
-            messaging.Message(
+        if data_only:
+            # DATA-ONLY: notification payload hota to background me
+            # Android khud system tray me dikhata hai — app ka code
+            # (custom voice channel + har-minute repeat) chalta hi
+            # nahi, aur channel na mile to default tune bajti hai.
+            # Data-only par onMessageReceived hamesha chalta hai aur
+            # app khud voice channel par notification dikhata hai.
+            message = messaging.Message(
+                token=token,
+                data={**data, "orderId": str(order_id),
+                      "title": title, "body": body},
+                android=messaging.AndroidConfig(
+                    priority="high",
+                    ttl=datetime.timedelta(seconds=PUSH_TTL_SECONDS),
+                    collapse_key=f"{order_id}-{label}",
+                ),
+            )
+        else:
+            message = messaging.Message(
                 token=token,
                 notification=messaging.Notification(title=title, body=body),
                 data={**data, "orderId": str(order_id)},
                 android=_android_config(order_id, label, channel_id, sound),
             )
-        )
+        message_id = messaging.send(message)
         print(f"[{order_id}] {label} push sent: {message_id}", flush=True)
         return True
     except Exception as err:
@@ -696,6 +713,7 @@ def send_to_shop(db, order_id, order, title, body, data):
         VENDOR_CANCEL_CHANNEL if is_cancel else VENDOR_CHANNEL, "vendor",
         db=db, token_ref=("shops", shop_id),
         sound="default" if is_cancel else VENDOR_SOUND,
+        data_only=not is_cancel,
     )
     return "sent" if ok else "failed"
 
