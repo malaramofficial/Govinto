@@ -394,10 +394,11 @@ def rider_eligible(rider):
     """Approved riders only, not switched offline, and not busy on
     another order. Missing approved = not approved; missing
     isOnline = online (legacy); missing/empty activeOrderId = free."""
+    # Batch delivery: chal raha order ho tab bhi naya packed order
+    # rider ko milega (Mala 2027-01-01).
     return (
         rider.get("approved") is True
         and rider.get("isOnline") is not False
-        and not rider_busy(rider)
     )
 
 
@@ -757,12 +758,7 @@ def send_to_riders(db, order_id, order, title, body, data, notified, now_ms,
         if rider.get("isOnline") is False:
             offline += 1
             continue
-        if rider_busy(rider):
-            # Busy on another order: no push now, and do NOT mark the
-            # dedup key — he must still get this push on a later poll
-            # once that order is completed, if it is still in the pool.
-            busy += 1
-            continue
+        # Batch delivery: busy rider ko bhi push jayega.
         key = rider_key(order_id, rider_uid)
         if key in notified:
             already += 1
