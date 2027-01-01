@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShopProduct::class,
         CustomerOrder::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -228,6 +228,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v11 -> v12 (Flipkart-style cards): shop_products.mrpPaise /
+         * rating / ratingCount — kata MRP, % off aur rating goli sirf
+         * asal data par. New columns with defaults only.
+         */
+        val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE shop_products ADD COLUMN mrpPaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE shop_products ADD COLUMN rating REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE shop_products ADD COLUMN ratingCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_9_10: Migration = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE customer_orders ADD COLUMN riderPhone TEXT NOT NULL DEFAULT ''")
@@ -241,7 +254,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "govinto_database"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .build()
                 INSTANCE = instance
                 instance

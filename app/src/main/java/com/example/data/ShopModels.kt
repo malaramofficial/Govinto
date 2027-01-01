@@ -182,6 +182,15 @@ data class ShopProduct(
     val nameHi: String = "",
     /** Price in paise (minor units): Rs 99.50 = 9950. See PriceFormat. */
     val pricePaise: Long = 0,
+    /**
+     * MRP in paise, vendor/Firestore `mrpPaise` se. 0 = MRP set nahi —
+     * UI kata MRP / % off tabhi dikhata hai jab mrpPaise > pricePaise
+     * (jhootha discount kabhi nahi).
+     */
+    val mrpPaise: Long = 0,
+    /** Asal rating (Firestore `rating`), 0 = rating nahi hai, goli nahi dikhegi. */
+    val rating: Float = 0f,
+    val ratingCount: Int = 0,
     /** e.g. "1 kg", "1 pc", "1 litre". */
     val unit: String = "",
     val stock: Int = 0,

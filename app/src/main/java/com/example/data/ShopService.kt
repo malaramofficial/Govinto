@@ -521,6 +521,12 @@ class ShopService {
         nameEn = doc.getString("nameEn").orEmpty(),
         nameHi = doc.getString("nameHi").orEmpty(),
         pricePaise = doc.numberField("pricePaise")?.toDouble()?.roundToLong() ?: 0L,
+        // MRP/rating sirf jab vendor ne asal me set kiya ho — na ho to
+        // 0 rehta hai aur UI discount/rating dikhata hi nahi.
+        mrpPaise = doc.numberField("mrpPaise")?.toDouble()?.roundToLong() ?: 0L,
+        rating = (doc.numberField("rating")?.toFloat() ?: 0f).coerceIn(0f, 5f),
+        ratingCount = ((doc.numberField("ratingCount")?.toLong() ?: 0L))
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         unit = doc.getString("unit").orEmpty(),
         stock = ((doc.numberField("stockQty") ?: doc.numberField("stock"))?.toLong() ?: 0L)
             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
