@@ -112,7 +112,7 @@ class VendorMessagingService : FirebaseMessagingService() {
     companion object {
         // Naya channel: purane channel ki sound Android me badli nahi ja
         // sakti, isliye voice tune ke liye naya channel id.
-        const val CHANNEL_ID = "govinto_vendor_new_order_voice_v2"
+        const val CHANNEL_ID = "govinto_vendor_new_order_voice_v3"
         // Cancel par "naya order" wali awaaz galat hogi — purana
         // default-sound channel cancel ke liye rehta hai.
         const val CANCEL_CHANNEL_ID = "govinto_vendor_new_order"
@@ -128,10 +128,11 @@ class VendorMessagingService : FirebaseMessagingService() {
          * naming this channel is never dropped on a fresh install where
          * this service has not run yet.
          */
-        fun soundUri(context: Context): Uri = Uri.parse(
-            "android.resource://" + context.packageName +
-                "/raw/govinto_order_voice"
-        )
+        fun soundUri(context: Context): Uri =
+            OrderSound.ensureSoundUri(context)
+                ?: android.media.RingtoneManager.getDefaultUri(
+                    android.media.RingtoneManager.TYPE_NOTIFICATION
+                )
 
         /** Repeat alert ke liye wahi notification phir dikhao. */
         fun showRepeatNotification(
