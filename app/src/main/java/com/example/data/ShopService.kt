@@ -3,7 +3,6 @@ package com.example.data
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -230,17 +229,28 @@ class ShopService {
         val createdAt = System.currentTimeMillis()
         val shopRef = shopsCollection.document(shop.shopId)
 
-        // NOTE (2027-01-01 order-fail fix): yahan tx.get(doc) se pehle
-        // maujood order check NAHI kar sakte. Naya order document abhi
-        // bana hi nahi hota, aur firestore.rules ka orders read niyam
+        // NOTE (2027-01-01 order-fail fix): transaction ke andar
+        // tx.get(doc) se pehle maujood order check NAHI kar sakte.
+        // Naya order document abhi bana hi nahi hota, aur
+        // firestore.rules ka orders read niyam
         // resource.data.customerUid maangta hai — na-maujood document
         // par resource null hota hai, read DENY ho jata hai, aur poori
         // transaction fail ho jati thi (har naya order ruk gaya tha).
-        // Isliye neeche tx.create() hai: ID pehle se maujood ho to
-        // ALREADY_EXISTS aayega, transaction abort hogi (stock bhi
-        // nahi katega), aur catch me wahi purana order wapas milega.
-        val placed = try {
-            firestore.runTransaction { tx ->
+        // Android Transaction me create() bhi nahi hai. Isliye wahi
+        // checkout dobara aaya hai kya, ye QUERY se check hota hai
+        // (customerUid filter rules me provable hai; order na ho to
+        // khaali list, koi deny nahi). Mile to wahi order wapas —
+        // dusra order nahi, stock dobara nahi katega.
+        if (clientOrderId.isNotBlank()) {
+            val existingSnap = ordersCollection
+                .whereEqualTo("customerUid", user.uid)
+                .whereEqualTo("clientOrderId", clientOrderId)
+                .limit(1)
+                .get().await()
+                .documents.firstOrNull()
+            if (existingSnap != null) return documentToOrder(existingSnap)
+        }
+        val placed = firestore.runTransaction { tx ->
             val shopSnap = tx.get(shopRef)
             require(shopSnap.exists()) { "दुकान नहीं मिली।" }
             val isDemoShop = shopSnap.getBoolean("isDemoShop") == true ||
@@ -393,36 +403,9 @@ class ShopService {
             }
             if (distanceKm > 0) data["deliveryDistanceKm"] = distanceKm
             if (clientOrderId.isNotBlank()) data["clientOrderId"] = clientOrderId
-            // Fixed client ID par create-only: wahi checkout dobara
-            // aaye to dusra order bane hi nahi (ALREADY_EXISTS).
-            if (clientOrderId.isNotBlank()) tx.create(doc, data) else tx.set(doc, data)
+            tx.set(doc, data)
             PlacedOrder(items, subtotal, deliveryFee, smallOrderFee, pickupOtp, deliveryOtp, shopNameEn, createdAt)
-            }.await()
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code != FirebaseFirestoreException.Code.ALREADY_EXISTS ||
-                clientOrderId.isBlank()
-            ) throw e
-            // Wahi checkout dobara aaya — pehle wala order hi wapas
-            // karo. Ab document maujood hai, isliye apna order padhna
-            // rules me allowed hai. Dusre ka ho to read deny hoga.
-            val existingSnap = doc.get().await()
-            require(existingSnap.exists() &&
-                existingSnap.getString("customerUid") == user.uid) {
-                "ऑर्डर नहीं हो सका — फिर कोशिश करें।"
-            }
-            val existing = documentToOrder(existingSnap)
-            PlacedOrder(
-                items = existing.items,
-                subtotal = existing.subtotalPaise,
-                deliveryFee = existing.deliveryFeePaise,
-                smallOrderFee = existing.smallOrderFeePaise,
-                pickupOtp = existing.pickupOtp,
-                deliveryOtp = existing.deliveryOtp,
-                shopName = existing.shopName,
-                createdAt = existing.createdAt,
-                alreadyExisted = true
-            )
-        }
+        }.await()
 
         return CustomerOrder(
             orderId = doc.id,
@@ -614,4 +597,3 @@ class ShopService {
     }
 }
 
-// CI retrigger: order-fail fix verify.
